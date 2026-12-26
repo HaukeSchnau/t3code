@@ -1,23 +1,26 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AskReplyContextRecord,
-  CommandId,
   ComposerContextId,
   type ComposerContextRecord,
+} from "@t3tools/contracts/composerContext";
+import {
+  CommandId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
-  THREAD_ASK_SHOWN_LIMIT,
   ThreadAskId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { THREAD_ASK_SHOWN_LIMIT, type ThreadAsk } from "@t3tools/contracts/threadAsks";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-  type ThreadAsk,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   askReplyMessage,
   formatComposerContextReference,
@@ -25,7 +28,6 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-
 import {
   boundAskReplies,
   decideThreadAskCommand,

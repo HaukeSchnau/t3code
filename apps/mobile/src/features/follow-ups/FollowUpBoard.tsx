@@ -14,20 +14,18 @@ import {
   isFollowUpClosed,
 } from "@t3tools/client-runtime/state/follow-ups";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FollowUp,
   FollowUpFlowWeek,
   FollowUpMapNode,
   FollowUpPriority,
   FollowUpSaveInput,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";

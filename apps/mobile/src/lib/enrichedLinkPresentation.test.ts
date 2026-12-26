@@ -1,21 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ThreadAskId,
-  type AskReplyContextRecord,
-  type ComposerContextId,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ThreadAskId } from "@t3tools/contracts/baseSchemas";
+import { type AskReplyContextRecord } from "@t3tools/contracts/composerContext";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
-import type { MessageResolver } from "../i18n/messages";
 import {
+  ENRICHED_INLINE_FILE_LINK_REGEX,
+  threadChipTargets,
   enrichedContextLinkPresentation,
   enrichedFollowUpLinkPresentation,
   enrichedLinkUrl,
   ENRICHED_INLINE_CODE_LINK_REGEX,
-  ENRICHED_INLINE_FILE_LINK_REGEX,
-  threadChipTargets,
 } from "./enrichedLinkPresentation";
+import type { MessageResolver } from "../i18n/messages";
 import { markdownForNativeRendering } from "./markdownDocument";
 
 describe("Enriched link presentation", () => {

@@ -188,7 +188,8 @@ upstream's migrating layer, because it first takes the server ownership lock
 (`serverOwnership.ts`), so no server can be running underneath. Attached commands open
 `statev2.sqlite` when it exists and `state.sqlite` otherwise. They never create `statev2.sqlite`
 or call `initializeV2Database`, because the next v2 server start would then skip importing the v1
-state. They run migrations only on a database without a migrations table. Only the server migrates
+state. They run migrations only on a database without a migrations table. Like upstream's CLI layer,
+they use no SQLite workers and leave WAL checkpoints to the server. Only the server migrates
 a database in use. Remove this once upstream stops migrating from CLI
 processes or the idle check no longer opens the database.
 

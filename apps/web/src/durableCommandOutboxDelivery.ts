@@ -20,18 +20,16 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { CommandId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
-  type EnvironmentId,
   type UploadChatAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
 import { readFileAsDataUrl } from "./components/ChatView.logic";
 import { fileAttachmentCapabilityBlockReason } from "./components/chat/composerAttachmentFiles";
 import type { DurableComposerCommand, DurableComposerEntry } from "./durableCommandOutbox";

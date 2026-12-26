@@ -1,13 +1,7 @@
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { CommandOutboxState } from "@t3tools/client-runtime/state/command-outbox";
 import { describe, expect, it } from "vite-plus/test";
-
 import type { DurableComposerEntry } from "../../durableCommandOutbox";
 import { presentDurableOutboxEntries, retryCountdownText } from "./durableOutboxPresentation";
 

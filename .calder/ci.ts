@@ -188,7 +188,8 @@ const githubScripts = Task.make("github-scripts", {
       ".github/scripts/check-nightly-release.test.cjs " +
       ".github/scripts/vercel-deployment-output.test.cjs " +
       ".github/scripts/thread-transfer-report.test.cjs " +
-      ".github/scripts/mobile-preview-comment.test.cjs",
+      ".github/scripts/publish-release.test.cjs " +
+      ".github/scripts/release-version.test.cjs",
   ),
 }).pipe(Step.timeout("10 minutes"));
 
@@ -328,6 +329,7 @@ const integrationPackages = [
   "packages/issue-tracker-linear",
   "packages/provider-acp",
   "packages/provider-acp-registry",
+  "packages/provider-copilot",
   "packages/provider-core",
   "packages/provider-cursor",
   "packages/provider-fx",
@@ -341,6 +343,7 @@ const integrationPackages = [
   "packages/secret-provider-onepassword",
   "packages/source-control-azure-devops",
   "packages/source-control-bitbucket",
+  "packages/source-control-bitbucket-data-center",
   "packages/source-control-core",
   "packages/source-control-cursor-origin",
   "packages/source-control-definitions",
@@ -419,7 +422,6 @@ const releaseSmoke = Task.make("release-smoke", {
     Files.imports([
       "scripts/release-smoke.ts",
       "scripts/update-release-package-versions.ts",
-      "scripts/resolve-nightly-release.ts",
       "scripts/merge-update-manifests.ts",
     ]),
   ),

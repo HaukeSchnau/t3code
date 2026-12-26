@@ -1,15 +1,11 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { selectOpenProjectScopeMember } from "@t3tools/client-runtime/state/home-project-scopes";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  repositoryGroupingKeyOf,
-  type EnvironmentId,
-  type ScopedProjectRef,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf, type ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
-
+import { selectOpenProjectScopeMember } from "@t3tools/client-runtime/state/home-project-scopes";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
 

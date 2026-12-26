@@ -5,8 +5,8 @@
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
-
-import type { ThreadId, WorldId, WorldSettings } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorldId, WorldSettings } from "@t3tools/contracts/world";
 
 const worldsRoot = (baseDir: string) => NodePath.join(baseDir, "worlds");
 

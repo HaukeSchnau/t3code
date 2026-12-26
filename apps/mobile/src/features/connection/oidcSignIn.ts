@@ -1,6 +1,7 @@
 import type { PeerFanOut } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PeerLinkSummary } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import {
   buildOidcSignInUrl,
   describeOidcSignInError,
@@ -12,11 +13,11 @@ import * as ExpoCrypto from "expo-crypto";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SecureStore from "expo-secure-store";
 import { getMessages, msg } from "gt-react-native";
 import * as WebBrowser from "expo-web-browser";
-
 import {
   readOidcSignInOffer,
   resolvePeerSignIn,

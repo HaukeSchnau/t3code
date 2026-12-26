@@ -3,20 +3,18 @@ import type {
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
+  collectLimitNotices as collectLimitNoticesWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
   type LimitPresentations,
-  providersWithLimits,
+  limitsNotice as limitsNoticeWith,
   type ResetCreditChoice,
   resetCountdown,
-  throttledFor,
-  unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
 const MINUTE = 60_000;
@@ -59,140 +57,67 @@ export function collectExternalUsageLinks(presentations: LimitPresentations, res
   );
 }
 
+const limitNoticeCopy = (resolve: M) => ({
+  needsUsageAccess: () => resolve(msg("Allow usage access to show this agent's limits.")),
+  unsupported: () => resolve(msg("This account has no subscription limits.")),
+  probeFailed: () => resolve(msg("Could not read limits.")),
+  noLimitsReported: () => resolve(msg("No limits reported.")),
+  unreadProviders: (source: string, providers: string) =>
+    resolve(msg`${{ source }}: No Codex, Claude, or Grok accounts. Skipped ${{ providers }}.`),
+  noAccountsReported: (source: string) => resolve(msg`${{ source }}: No accounts reported.`),
+  readsRateLimited: (waitMs: number) =>
+    resolve(
+      msg`Usage reads are rate-limited. Next read in ${{ duration: formatDuration(waitMs, resolve) }}.`,
+    ),
+  accountsSignedOut: (source: string, count: number) =>
+    resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ source }}: ${{ count }} account needs a new sign-in on the hub.`,
+          other: part`${{ source }}: ${{ count }} accounts need a new sign-in on the hub.`,
+        },
+      )}`,
+    ),
+  accountsUnread: (source: string, count: number) =>
+    resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ source }}: Could not read ${{ count }} account.`,
+          other: part`${{ source }}: Could not read ${{ count }} accounts.`,
+        },
+      )}`,
+    ),
+  accountsRateLimited: (source: string, count: number, waitMs: number) => {
+    const duration = formatDuration(waitMs, resolve);
+    return resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ source }}: Reads of ${{ count }} account are rate-limited. Next read in ${{ duration }}.`,
+          other: part`${{ source }}: Reads of ${{ count }} accounts are rate-limited. Next read in ${{ duration }}.`,
+        },
+      )}`,
+    );
+  },
+});
+
 /** @public */
 export function limitsNotice(
   limits: ServerProviderUsageLimits,
   resolve: M = mSource,
 ): string | null {
-  if (limits.needsUsageAccess) {
-    return resolve(msg("Allow usage access to show this agent's limits."));
-  }
-  if (limits.unavailable?.reason === "unsupported") {
-    return limits.unavailable.message ?? resolve(msg("This account has no subscription limits."));
-  }
-  if (limits.unavailable?.reason === "probeFailed") {
-    return limits.unavailable.message ?? resolve(msg("Could not read limits."));
-  }
-  return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
+  return limitsNoticeWith(limits, limitNoticeCopy(resolve));
 }
 
-function nextReadIn(waits: readonly number[], resolve: M): string {
-  return formatDuration(Math.ceil(Math.min(...waits) / MINUTE) * MINUTE, resolve);
-}
-
-/**
- * Reads the provider is throttling show their last reading and when the next read happens.
- * Hub accounts are counted, not named: the pooled views never print an account's email.
- * @public
- */
+/** @public */
 export function collectLimitNotices(
   presentations: LimitPresentations,
   now: number,
   resolve: M = mSource,
 ): readonly string[] {
-  const label = (environmentLabel: string, subject: string) =>
-    presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
-  const notices = new Set<string>();
-  // A failed hub read needs no notice when another report already shows the account's row.
-  const failedAccounts = unshownFailedHubAccounts(presentations);
-  for (const presentation of presentations.values()) {
-    const environmentLabel = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      const limits = provider.usageLimits;
-      // A bare unsupported means the account has no limits; an external usage link shows its message.
-      if (
-        limits?.unavailable?.reason === "unsupported" &&
-        (!limits.unavailable.message || limits.externalUsage)
-      ) {
-        continue;
-      }
-      const throttled = limits ? throttledFor(limits, now) : null;
-      const duration = throttled === null ? null : nextReadIn([throttled], resolve);
-      const notice =
-        duration !== null
-          ? resolve(msg`Usage reads are rate-limited. Next read in ${{ duration }}.`)
-          : limits
-            ? limitsNotice(limits, resolve)
-            : null;
-      const name = provider.displayName?.trim() || String(provider.driver);
-      if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
-    }
-    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      const subject = label(environmentLabel, source.label);
-      if (source.error) {
-        notices.add(`${subject}: ${source.error}`);
-        continue;
-      }
-      if (source.accounts.length === 0 && source.unreadProviders?.length) {
-        notices.add(
-          resolve(
-            msg`${{ source: subject }}: No Codex, Claude, or Grok accounts. Skipped ${{ providers: source.unreadProviders.join(", ") }}.`,
-          ),
-        );
-        continue;
-      }
-      if (
-        (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
-        0
-      ) {
-        notices.add(resolve(msg`${{ source: subject }}: No accounts reported.`));
-        continue;
-      }
-      const throttled = source.accounts.flatMap((account) => {
-        const wait = throttledFor(account.usageLimits, now);
-        return wait === null ? [] : [wait];
-      });
-      const signedOut = source.accounts.filter((account) => account.signInRequired).length;
-      const unread = source.accounts.filter(
-        (account) =>
-          !account.signInRequired &&
-          failedAccounts.has(account) &&
-          throttledFor(account.usageLimits, now) === null,
-      ).length;
-      if (signedOut > 0) {
-        notices.add(
-          resolve(
-            msg`${plural(
-              { count: signedOut },
-              {
-                one: part`${{ source: subject }}: ${{ count: signedOut }} account needs a new sign-in on the hub.`,
-                other: part`${{ source: subject }}: ${{ count: signedOut }} accounts need a new sign-in on the hub.`,
-              },
-            )}`,
-          ),
-        );
-      }
-      if (unread > 0) {
-        notices.add(
-          resolve(
-            msg`${plural(
-              { count: unread },
-              {
-                one: part`${{ source: subject }}: Could not read ${{ count: unread }} account.`,
-                other: part`${{ source: subject }}: Could not read ${{ count: unread }} accounts.`,
-              },
-            )}`,
-          ),
-        );
-      }
-      if (throttled.length > 0) {
-        const count = throttled.length;
-        const duration = nextReadIn(throttled, resolve);
-        notices.add(
-          resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`${{ source: subject }}: Reads of ${{ count }} account are rate-limited. Next read in ${{ duration }}.`,
-                other: part`${{ source: subject }}: Reads of ${{ count }} accounts are rate-limited. Next read in ${{ duration }}.`,
-              },
-            )}`,
-          ),
-        );
-      }
-    }
-  }
-  return [...notices];
+  return collectLimitNoticesWith(presentations, now, limitNoticeCopy(resolve));
 }
 
 /** @public */

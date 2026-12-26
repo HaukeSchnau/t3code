@@ -15,27 +15,30 @@ import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-  ProjectId,
-  SpeechBenchmarkTier,
-  SpeechPostProcessingIntent,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CLOUD_SPEECH_LABELS,
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechStatus,
+  type SpeechBenchmarkTier,
+  type SpeechPostProcessingIntent,
+} from "@t3tools/contracts/speech";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { type M, useMessages, msg, useGT } from "gt-react";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
+import { useMessages, msg, useGT, type M } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
-
 import {
   getClientSettings,
   readEnvironmentSettings,
@@ -47,14 +50,13 @@ import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
-import { publishRecording } from "./activeRecording";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
   chooseAudioDestination,
-  readCleanupGrant,
   useAudioChoice,
   useRawAudioChoice,
+  readCleanupGrant,
 } from "./voiceConsent";
 import {
   IDLE_VOICE_STATE,
@@ -65,6 +67,7 @@ import {
   type VoiceInputSessionActivity,
   type VoiceInputTarget,
 } from "./voiceInputSession";
+import { publishRecording } from "./activeRecording";
 
 /** A product name, shown untranslated. */
 export const APPLE_SPEECH_LABEL = "Apple Speech";
@@ -113,7 +116,9 @@ export type VoiceInputPersistentDraft = {
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly attachAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -478,18 +483,23 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return {
       ownerKey: owner,
       attachRecording: rawAudio
-        ? async (uri, { signal }) => {
-            const response = await fetch(uri, { signal });
-            const samples = new Float32Array(await response.arrayBuffer());
-            signal.throwIfAborted();
-            const current = latestRef.current.input;
-            if (!live() || current.disabled || !current.attachAudio) {
-              throw new VoiceTranscriptionError({
-                code: "unavailable",
-                ...translatableMessage(msg("This draft is no longer available.")),
-              });
-            }
-            await current.attachAudio(encodeSpeechWav(samples));
+        ? (uri, { signal }) => {
+            // The recording has ended: what joins the draft while it is read goes behind it.
+            const addition = beginAttachmentAddition();
+            const attach = async () => {
+              const response = await fetch(uri, { signal });
+              const samples = new Float32Array(await response.arrayBuffer());
+              signal.throwIfAborted();
+              const current = latestRef.current.input;
+              if (!live() || current.disabled || !current.attachAudio) {
+                throw new VoiceTranscriptionError({
+                  code: "unavailable",
+                  ...translatableMessage(msg("This draft is no longer available.")),
+                });
+              }
+              await current.attachAudio(encodeSpeechWav(samples), addition);
+            };
+            return attach().finally(() => endAttachmentAddition(addition));
           }
         : null,
       label: latestRef.current.input.label ?? null,

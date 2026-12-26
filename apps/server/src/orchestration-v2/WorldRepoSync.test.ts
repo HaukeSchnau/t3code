@@ -1,15 +1,14 @@
 import { assert, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
-  type ThreadWorldRepo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type ThreadWorldRepo } from "@t3tools/contracts/world";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as WorldRepoSync from "./WorldRepoSync.ts";

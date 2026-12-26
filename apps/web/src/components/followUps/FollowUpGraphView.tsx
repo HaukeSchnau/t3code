@@ -1,11 +1,11 @@
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, FollowUp, FollowUpId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FollowUp, FollowUpId } from "@t3tools/contracts/followUps";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
-
 import { type ForceLayout, forceLayout } from "~/lib/forceLayout";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";

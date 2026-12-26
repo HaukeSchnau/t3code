@@ -32,7 +32,8 @@ Between 15 and 24 December 2026 that lost results in these ways:
   rules the thread list uses: a `t3_watch` always, a pull request's while its checks run. A watch
   records no run, so it belongs to the last run that had started when it opened, or for a pull
   request when the agent last pushed, reran checks or watched again (`heldSince`), and so does its
-  wake. A follow-up is therefore neither held nor answered by another task's watch.
+  wake. A queued wake that upstream moves to a watch turned off and on again belongs to the run that
+  turned it on. A follow-up is therefore neither held nor answered by another task's watch.
 - `watchOwners.ts` holds that rule. `Orchestrator.withOpenWatches` applies it to a child on the same
   machine, so its task stays open for its watches too. A delegated child's `t3_watch` without a
   deadline gets one of 4 hours, or a forgotten one would hold the parent for good.

@@ -1,6 +1,5 @@
-import type { PlacementPreview, PlacementPreviewResult } from "@t3tools/contracts";
+import type { PlacementPreview, PlacementPreviewResult } from "@t3tools/contracts/placement";
 import { mSource, msg } from "gt-react-native";
-
 import type { MessageResolver } from "../../i18n/messages";
 
 /** Auto on a new task: the server's placement picks its machine on send (patches/fleet-placement.md). */

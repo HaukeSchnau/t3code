@@ -4,11 +4,10 @@
  * foreground (patches/usage-limits-refresh.md). A read within 30 seconds of the last one, or of
  * an account the provider throttled, reuses the reading.
  */
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";

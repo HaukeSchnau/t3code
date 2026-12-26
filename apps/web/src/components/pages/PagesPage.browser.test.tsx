@@ -1,10 +1,8 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   type HtmlRenderListPagesInput,
   type HtmlRenderPage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/htmlRenderPages";
 import { expect, it, vi } from "vite-plus/test";
 
 // The server's page list over `state.pages`, newest first, read again whenever they change.

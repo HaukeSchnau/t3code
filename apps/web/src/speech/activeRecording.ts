@@ -1,5 +1,5 @@
 import type { VoiceInputPhase } from "@t3tools/client-runtime/voice-input";
-import type { DesktopDictationGesture } from "@t3tools/contracts";
+import type { DesktopDictationGesture } from "@t3tools/contracts/ipc";
 import { useSyncExternalStore } from "react";
 
 /** The editor dictation running in T3, which the desktop pill mirrors while T3 is in the background. */

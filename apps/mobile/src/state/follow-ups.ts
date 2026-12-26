@@ -5,12 +5,11 @@ import {
   type FollowUpHome,
   type LinkedFollowUp,
 } from "@t3tools/client-runtime/state/follow-ups";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { followUpLinkHrefs } from "@t3tools/shared/followUpLinks";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
-
+import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom } from "./presentation";
 import { serverEnvironment } from "./server";

@@ -1,6 +1,6 @@
-import { EnvironmentId, type FollowUp, FollowUpId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type FollowUp, FollowUpId } from "@t3tools/contracts/followUps";
 import { describe, expect, it } from "vite-plus/test";
-
 import { buildFollowUpGraph } from "./followUps.logic";
 
 const followUp = (id: string, overrides: Partial<FollowUp> = {}): FollowUp => ({

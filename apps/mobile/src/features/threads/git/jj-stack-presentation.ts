@@ -3,9 +3,8 @@ import {
   jjBreadcrumbParts,
   type JjStackView,
 } from "@t3tools/client-runtime/state/vcs";
-import type { VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { mSource, msg } from "gt-react-native";
-
 import type { MessageResolver } from "../../../i18n/messages";
 
 /** The thread's jj stack, or null when the workspace is not a jj repository. */

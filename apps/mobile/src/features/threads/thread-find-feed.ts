@@ -1,5 +1,5 @@
-import type { OrchestrationV2SearchThreadInput, RunId } from "@t3tools/contracts";
-
+import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   deriveThreadFeedPresentation,
   type ThreadFeedActivity,

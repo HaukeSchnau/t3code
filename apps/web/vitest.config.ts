@@ -15,6 +15,7 @@ import {
 } from "../../packages/shared/src/testing/isolatedTestFiles.ts";
 import { cliTestFiles } from "../../scripts/lib/cli-test-files.ts";
 import viteConfig from "./vite.config";
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
 
 const include = ["src/**/*.test.{ts,tsx}"];
 // Anything that renders React or touches the DOM runs in headless Chromium instead.
@@ -110,6 +111,7 @@ const browserTestProject = {
     ],
   },
   test: {
+    ...testWorkerLimit(),
     name: "browser",
     include: browserInclude,
     ...browserTimeouts,

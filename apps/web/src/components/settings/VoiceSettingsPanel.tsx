@@ -1,7 +1,6 @@
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -17,23 +16,21 @@ import {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
 import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  type EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
-  type ProjectId,
   type SpeechAcceleration,
   type SpeechBenchmarkTier,
   type SpeechCustomWords,
   type SpeechModelUnloadTimeout,
-  type VoiceShortcutMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Option from "effect/Option";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
@@ -63,7 +60,6 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
-
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
 import { cn } from "~/lib/utils";
@@ -127,7 +123,6 @@ import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import { DictationKeySettings } from "./DictationKeySettings";
 import {
   ModelBenchmarks,
   orderSpeechLanguages,
@@ -148,9 +143,10 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { DictationKeySettings } from "./DictationKeySettings";
 
 const OFF = "off";
 const UNSET = "unset";
@@ -574,7 +570,13 @@ function ProjectDictionaryRow() {
 function CleanupModelRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
+  const {
+    environment,
+    connectedEnvironments,
+    configPending,
+    targets: scopeTargets,
+    target,
+  } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -613,7 +615,11 @@ function CleanupModelRow() {
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "speechPostProcessingModelSelection",
+    settings,
+    instanceEntries,
+  );
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -636,7 +642,7 @@ function CleanupModelRow() {
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
-            <T>Connect an environment first.</T>
+            {configPending ? <T>Loading…</T> : <T>Connect an environment first.</T>}
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
@@ -679,11 +685,15 @@ function CleanupModelRow() {
               onCheckedChange={(checked) =>
                 updateSettings({
                   speechPostProcessingModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
+                    ? separateModelSeed({
+                        key: "speechPostProcessingModelSelection",
+                        targets: scopeTargets,
+                        source: target,
+                        settings,
+                        providers: textGenerationProviders,
+                        entries: instanceEntries,
+                        preferred: selection,
+                      })
                     : null,
                 })
               }
@@ -1544,6 +1554,7 @@ export function VoiceSettingsPanel() {
     "dictation-key",
     "dictation-in-other-apps",
     "dictation-reads-field",
+    "speech-translate-to-english",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1561,6 +1572,10 @@ export function VoiceSettingsPanel() {
       searchTargetFallbacks={{
         "speech-language":
           model || destination.cloudProvider || destination.device
+            ? undefined
+            : "voice-transcription-destination",
+        "speech-translate-to-english":
+          prepared && (catalog.loading || model?.supportsTranslation)
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
@@ -1945,6 +1960,7 @@ export function VoiceSettingsPanel() {
           <AdvancedGroup title={gt`Recognition`}>
             {model?.supportsTranslation ? (
               <SettingsRow
+                {...setting("speech-translate-to-english")}
                 title={gt`Translate to English`}
                 devicePreference
                 description={gt`Speak any language and get English text.`}

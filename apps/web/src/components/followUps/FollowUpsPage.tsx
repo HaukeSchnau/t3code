@@ -1,11 +1,11 @@
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, FollowUp, FollowUpId, FollowUpType } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FollowUp, FollowUpId, FollowUpType } from "@t3tools/contracts/followUps";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ListTodoIcon, PlugZapIcon } from "lucide-react";
-import { AsyncResult } from "effect/reactivity";
-
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";

@@ -1,6 +1,5 @@
-import type { DesktopDictationPill } from "@t3tools/contracts";
+import type { DesktopDictationPill } from "@t3tools/contracts/ipc";
 import { contextBridge, ipcRenderer } from "electron";
-
 import { DICTATION_PILL_CLICK_CHANNEL, DICTATION_PILL_STATE_CHANNEL } from "./ipc/channels.ts";
 
 contextBridge.exposeInMainWorld("dictationPill", {

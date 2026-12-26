@@ -1,5 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { triagePageSend } from "../needs-you/triageSession";
 import type { HtmlRenderBridgeTarget } from "../threads/HtmlRenderWebView";
 

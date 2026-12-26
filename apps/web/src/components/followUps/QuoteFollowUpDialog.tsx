@@ -3,11 +3,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useId, useRef, useState } from "react";
-
 import { readThreadShell } from "~/state/entities";
 import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
 import { DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";

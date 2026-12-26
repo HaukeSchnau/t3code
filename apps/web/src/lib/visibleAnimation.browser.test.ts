@@ -17,7 +17,7 @@ describe("trackWindowAnimationState", () => {
     const pulse = document.createElement("span");
     pulse.className = "motion-safe:animate-status-pulse";
     const shine = document.createElement("span");
-    shine.className = "live-tool-shine";
+    shine.className = "live-activity-focus";
     shine.textContent = "Running";
     document.body.append(pulse, shine);
     cleanup.defer(() => {
@@ -31,8 +31,8 @@ describe("trackWindowAnimationState", () => {
         const style = getComputedStyle(element);
         return `${style.animationName} ${style.animationPlayState}`;
       });
-    const running = ["status-pulse running", "live-tool-shine running"];
-    const paused = ["status-pulse paused", "live-tool-shine paused"];
+    const running = ["status-pulse running", "live-activity-focus running"];
+    const paused = ["status-pulse paused", "live-activity-focus paused"];
 
     await vi.waitFor(() => expect(states()).toEqual(running));
     focused = false;

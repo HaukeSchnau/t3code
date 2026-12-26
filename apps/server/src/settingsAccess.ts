@@ -1,19 +1,20 @@
 import {
   ClientServerSettingsPatch,
-  isSecretReference,
-  type ProviderInstanceMutation,
   ServerSettings,
-  type ServerSettingsApplyInput,
   ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { type ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
+import {
+  type ServerSettingsApplyInput,
   type ServerSettingsSnapshot,
   type StoredSettingsUpdateResult,
   type StoredSettingsChange,
   type StoredSettingsDocument,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsCli";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import {
   ATOMIC_SETTINGS_KEYS,

@@ -1,7 +1,6 @@
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-
 import type { WaitingTurnStart } from "../orchestration-v2/EffectOutbox.ts";
 import { type RebalanceShell, staysWithItsParent } from "./rebalance.ts";
 

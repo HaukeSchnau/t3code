@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- plain Promise code shared by React clients; debounces run outside any Effect runtime.
-import type { EnvironmentId, HtmlRenderState, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderState } from "@t3tools/contracts/htmlRender";
 
 export interface HtmlRenderStateTarget {
   readonly environmentId: EnvironmentId;

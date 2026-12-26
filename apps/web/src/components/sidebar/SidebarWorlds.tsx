@@ -1,8 +1,8 @@
-import type { ProjectIconColor, ThreadWorldRepo } from "@t3tools/contracts";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
+import type { ThreadWorldRepo } from "@t3tools/contracts/world";
 import { worldRepoName, worldScopeKey } from "@t3tools/client-runtime/state/worlds";
 import { useGT } from "gt-react";
 import { MessageSquareDashedIcon } from "lucide-react";
-
 import { cn } from "~/lib/utils";
 import { projectIconColorClassName } from "../../projectIconColors";
 import { ProjectFavicon } from "../ProjectFavicon";

@@ -1,6 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
-
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -21,7 +20,6 @@ import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
   GitManagerServiceError,
-  ThreadWorldRepo,
   VcsStatusInput,
   VcsBranchStatus,
   VcsStatusLocalResult,
@@ -30,23 +28,22 @@ import type {
   VcsStatusResult,
   VcsStatusStreamEvent,
   VcsStatusSubscriptionInput,
-  WorldThreadStatus,
-} from "@t3tools/contracts";
-import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts/settings";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-
+import type { ThreadWorldRepo, WorldThreadStatus } from "@t3tools/contracts/world";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import * as JjStatusReader from "../jj/JjStatusReader.ts";
-import { threadWorldRepos } from "../world/worldStatus.ts";
-import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import * as JjStatusReader from "../jj/JjStatusReader.ts";
+import { threadWorldRepos } from "../world/worldStatus.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
@@ -434,10 +431,31 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const changesPubSub = yield* Effect.acquireRelease(
-    PubSub.unbounded<VcsStatusChange>(),
-    (pubsub) => PubSub.shutdown(pubsub),
-  );
+  type CwdChannel<A> = { readonly pubsub: PubSub.PubSub<A>; subscribers: number };
+  const channelLocks = yield* KeyedLock.make<string>();
+  const subscribeForCwd = <A>(channels: Map<string, CwdChannel<A>>, cwd: string) =>
+    Effect.acquireRelease(
+      channelLocks.withLock(
+        cwd,
+        Effect.gen(function* () {
+          let entry = channels.get(cwd);
+          if (entry === undefined) {
+            entry = { pubsub: yield* PubSub.unbounded<A>(), subscribers: 0 };
+            channels.set(cwd, entry);
+          }
+          entry.subscribers += 1;
+          return entry;
+        }),
+      ),
+      (entry) =>
+        Effect.suspend(() => {
+          entry.subscribers -= 1;
+          if (entry.subscribers !== 0) return Effect.void;
+          if (channels.get(cwd) === entry) channels.delete(cwd);
+          return PubSub.shutdown(entry.pubsub);
+        }),
+    ).pipe(Effect.flatMap(({ pubsub }) => PubSub.subscribe(pubsub)));
+  const changesPubSubs = new Map<string, CwdChannel<VcsStatusChange>>();
   let statusRevision = 0;
   // Per polled cwd, bumped on every published change so an idle poller can tell nothing moved.
   const pollerActivity = new Map<string, { changes: number }>();
@@ -448,19 +466,41 @@ export const make = Effect.gen(function* () {
   const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
     Effect.suspend(() => {
       noteActivity(cwd);
-      return PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
+      const revision = ++statusRevision;
+      const entry = changesPubSubs.get(cwd);
+      if (entry === undefined) return Effect.void;
+      return PubSub.publish(entry.pubsub, { cwd, revision, event });
     });
+  type BranchChangeEvent = {
+    readonly cwd: string;
+    readonly refName: string | null;
+    readonly isRepo: boolean;
+    readonly revision: number;
+  };
   const branchChangesPubSub = yield* Effect.acquireRelease(
-    PubSub.unbounded<{
-      readonly cwd: string;
-      readonly refName: string | null;
-      readonly isRepo: boolean;
-      readonly revision: number;
-    }>(),
+    PubSub.unbounded<BranchChangeEvent>(),
     (pubsub) => PubSub.shutdown(pubsub),
   );
+  const branchChangesByCwd = new Map<string, CwdChannel<BranchChangeEvent>>();
   const broadcasterScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
     Scope.close(scope, Exit.void),
+  );
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach([...changesPubSubs.values()], ({ pubsub }) => PubSub.shutdown(pubsub), {
+      discard: true,
+    }).pipe(
+      Effect.andThen(
+        Effect.forEach([...branchChangesByCwd.values()], ({ pubsub }) => PubSub.shutdown(pubsub), {
+          discard: true,
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          changesPubSubs.clear();
+          branchChangesByCwd.clear();
+        }),
+      ),
+    ),
   );
   const detailedSubscribers = new Map<string, number>();
   const branches = new Map<
@@ -489,7 +529,12 @@ export const make = Effect.gen(function* () {
     const revision = ++branchRevision;
     branches.set(cwd, { refName, isRepo, revision, observation });
     noteActivity(cwd);
-    yield* PubSub.publish(branchChangesPubSub, { cwd, refName, isRepo, revision });
+    const branchEvent: BranchChangeEvent = { cwd, refName, isRepo, revision };
+    yield* PubSub.publish(branchChangesPubSub, branchEvent);
+    const scopedBranchPubSub = branchChangesByCwd.get(cwd);
+    if (scopedBranchPubSub !== undefined) {
+      yield* PubSub.publish(scopedBranchPubSub.pubsub, branchEvent);
+    }
   });
   const localRefreshLocks = yield* KeyedLock.make<string>();
   const cacheRef = yield* Ref.make(new Map<string, CachedVcsStatus>());
@@ -771,9 +816,9 @@ export const make = Effect.gen(function* () {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
     upstreamReads.delete(cwd);
     const local = yield* refreshLocalStatusCore(cwd);
-    const cached = yield* getCachedStatus(cwd);
+    let cached = yield* getCachedStatus(cwd);
     // Divergence is local Git data; a slow forge lookup must not delay turn-end updates.
-    if (cached?.remote?.value?.hasUpstream) {
+    for (let reads = 0; reads < 3 && cached?.remote?.value?.hasUpstream; reads += 1) {
       const divergence = yield* workflow.upstreamDivergence(cwd);
       const latest = yield* getCachedStatus(cwd);
       if (divergence && latest?.remote?.value && latest.remote.branch === divergence.refName) {
@@ -782,17 +827,20 @@ export const make = Effect.gen(function* () {
           aheadCount: divergence.aheadCount,
           behindCount: divergence.behindCount,
         };
+        const fingerprint = fingerprintStatusPart(value);
+        // No write lock here, so different counts that landed during the read can be newer.
+        if (latest.remote !== cached.remote && latest.remote.fingerprint !== fingerprint) {
+          cached = latest;
+          continue;
+        }
         yield* updateCachedRemoteStatus(
           cwd,
-          {
-            branch: divergence.refName,
-            value,
-            fingerprint: fingerprintStatusPart(value),
-          },
+          { branch: divergence.refName, value, fingerprint },
           { publish: true },
         );
         upstreamReads.set(cwd, divergence.details);
       }
+      break;
     }
     return local;
   });
@@ -1671,7 +1719,7 @@ export const make = Effect.gen(function* () {
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
-        const subscription = yield* PubSub.subscribe(changesPubSub);
+        const subscription = yield* subscribeForCwd(changesPubSubs, cwd);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         // Nothing reconciled index or worktree edits while no subscriber was open, so totals
@@ -1704,7 +1752,7 @@ export const make = Effect.gen(function* () {
         const initial = { local: initialLocal, remote: initialRemote };
         return withBoundedBacklog(
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((change) => change.cwd === cwd && change.revision > snapshotRevision),
+            Stream.filter((change) => change.revision > snapshotRevision),
           ),
           {
             first: [{ _tag: "snapshot", ...initial } satisfies VcsStatusStreamEvent],
@@ -1758,13 +1806,13 @@ export const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-        const subscription = yield* PubSub.subscribe(branchChangesPubSub);
+        const subscription = yield* subscribeForCwd(branchChangesByCwd, cwd);
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         const branch = yield* refreshBranchStatusCore(cwd);
         const initial = { refName: branch.refName, isRepo: branch.isRepo };
         return withBoundedBacklog(
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((event) => event.cwd === cwd && event.revision > branch.revision),
+            Stream.filter((event) => event.revision > branch.revision),
           ),
           {
             first: [initial],

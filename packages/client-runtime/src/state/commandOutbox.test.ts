@@ -1,6 +1,5 @@
-import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import {
   classifyCommandDeliveryFailure,

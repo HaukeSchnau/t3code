@@ -28,7 +28,7 @@ describe("resolveThreadSyncPhase", () => {
     },
   );
 
-  it("reports a failed sync instead of syncing over cached messages", () => {
+  it("reports a failed sync over cached messages and on a first load", () => {
     expect(
       resolveThreadSyncPhase({
         detailExists: true,
@@ -44,7 +44,7 @@ describe("resolveThreadSyncPhase", () => {
         status: "synchronizing",
         hasError: true,
       }),
-    ).toBe("loading");
+    ).toBe("failed");
   });
 
   it("does not report a sync phase without a shell or after going live", () => {

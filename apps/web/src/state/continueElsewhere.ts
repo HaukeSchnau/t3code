@@ -1,6 +1,5 @@
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { openThreadMoveDialog } from "../components/chat/threadMoveDialogState";
 import { openThreadHandoffDialog } from "./threadHandoff";
 

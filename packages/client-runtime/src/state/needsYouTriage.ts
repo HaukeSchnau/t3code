@@ -1,11 +1,13 @@
 import {
   AskReplyContextRecord,
-  type HtmlRenderPage,
   type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import { type HtmlRenderPage } from "@t3tools/contracts/htmlRenderPages";
+import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
-  type ThreadOpenAsk,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
 import * as Schema from "effect/Schema";
 import {
   HTML_RENDER_MIN_HEIGHT,
@@ -14,7 +16,6 @@ import {
   type HtmlRenderVersionEntry,
 } from "@t3tools/shared/htmlRender";
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
-
 import { HtmlRenderHostRefusal } from "../htmlRender/host.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { buildPendingUserInputAnswers, type PendingUserInputQuestion } from "./pendingUserInput.ts";

@@ -1,19 +1,23 @@
 import {
   CommandId,
+  ThreadAskId,
+  type RunId,
+  type RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isDelegatedAppThread,
   isListedThreadLineage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   THREAD_ASK_OPTION_MAX_LENGTH,
   THREAD_ASK_OPTIONS_MAX,
   THREAD_ASK_QUESTION_MAX_LENGTH,
   THREAD_ASK_TEXT_MAX_LENGTH,
-  ThreadAskId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2UserInputQuestion,
-  type RunId,
-  type RuntimeRequestId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadAsks";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -23,7 +27,6 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-
 import { forkParked } from "../serverActivation.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";

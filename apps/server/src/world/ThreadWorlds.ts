@@ -8,19 +8,16 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  type ThreadId,
   type WorldId,
   type WorldListItem,
   type WorldSettings,
   type WorldThreadMember,
   type WorldThreadStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/world";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as Digest from "effect/crypto/Digest";
@@ -34,7 +31,6 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-
 import {
   readShelvedTaskWorldSourceDir,
   shelvedDirFor,

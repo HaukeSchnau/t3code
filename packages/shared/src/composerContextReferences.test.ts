@@ -1,16 +1,14 @@
 import {
-  ComposerContextId,
-  type ComposerContextRecord,
   EnvironmentId,
   MessageId,
+  ThreadId,
   RunId,
   RuntimeRequestId,
-  type ThreadAsk,
   ThreadAskId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { describe, expect, it } from "vite-plus/test";
-
 import { serializeAssistantCitation } from "./assistantCitations.ts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -18,9 +16,6 @@ import {
   formatComposerContextHref,
   isImageReferencesOnly,
   parseComposerContextHref,
-  askReplyMessage,
-  askReplyStanding,
-  lostQuestionsAnsweredBy,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
   sanitizeComposerContextLabel,
@@ -29,6 +24,9 @@ import {
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
   toComposerContextId,
+  askReplyMessage,
+  askReplyStanding,
+  lostQuestionsAnsweredBy,
   withLostQuestionReferences,
 } from "./composerContextReferences.ts";
 

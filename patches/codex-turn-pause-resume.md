@@ -30,7 +30,9 @@ fork's retry now only covers overloads upstream does not retry, such as a `/comp
   run it continues and makes the dispatch idempotent. The attempt number is the length of that chain
   of overloaded runs, and the wait counts from the failed run's `completedAt`. A retry with agent
   output, or any continuation the user started, begins a new sequence. Other errors never match.
-- Web and desktop: `ChatView.tsx` prefers the Codex resumable run, upstream's
+- Web and desktop: `chat/threadSelections.ts` reads the Codex state from the thread's structure,
+  since `ChatView.tsx`'s outline carries no turn items. `ChatView.tsx` prefers the Codex resumable
+  run, upstream's
   `chat/useComposerResume.ts` sends the empty message, `canPauseTurn` goes through `ChatComposer.tsx` and
   `ComposerFooterPrimaryActions` (`chat/ComposerFooterControls.tsx`) to
   `ComposerPrimaryActions.tsx`, and `chat/ChatBannerLane.tsx` gives `ThreadErrorBanner.tsx` the

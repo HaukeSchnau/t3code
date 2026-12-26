@@ -8,22 +8,20 @@ import {
   resolveSnoozePresets,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   FollowUpId,
-  ThreadId,
   type FollowUp,
   type FollowUpLink,
   type FollowUpMap,
   type FollowUpSaveInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
 import { parseFollowUpLinkHref } from "@t3tools/shared/followUpLinks";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { useGT, useMessages, plural, part } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";

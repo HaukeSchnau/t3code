@@ -1,6 +1,5 @@
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import type { ScopedProjectRef } from "@t3tools/contracts";
-
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { getClientSettings } from "../../hooks/useSettings";
 import type { MessageResolver } from "../../i18n/messages";
 import { appAtomRegistry } from "../../rpc/atomRegistry";

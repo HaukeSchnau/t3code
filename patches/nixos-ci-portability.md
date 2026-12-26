@@ -33,8 +33,12 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   login shell keeps that `PATH`.
 - `apps/desktop/src/wsl/DesktopWslEnvironment.test.ts`: the busy-runtime holder renames a shell instead of
   `cat`. A multi-call coreutils picks its program from argv[0].
+- `DesktopExitChildren.test.ts`: its titled helpers run Node instead of `sleep`, for the same reason.
 - `packages/provider-acp/src/server/clientTerminals.test.ts`: the Devin shell test passes PATH in the session
   environment, which replaces the inherited one.
+- `packages/provider-opencode/src/server/driver.test.ts`: `npm view`, which looks up the latest version,
+  runs with `npm_config_offline`, because npm retries for over a minute in Calder's job sandbox, which has no
+  network.
 - `packages/provider-opencode/src/server/OpenCodeServerLedger.test.ts` and
   `apps/server/src/cloud/RelayClientLedger.test.ts`: Linux runs the macOS `ps` path only
   where `/bin/ps` exists.
@@ -86,8 +90,10 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   bash takes itself for an SSH session, sources `/etc/bashrc` and resets PATH to the system profile, which
   lacks the CI shell's `jq`.
 - `scripts/aur-release.test.ts`: the fake `gh` starts with `#!/usr/bin/env bash` instead of `#!/bin/bash`.
-- `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command is `/bin/sh` instead of
-  `/bin/true`, which NixOS does not have.
+- `apps/server/src/serviceLauncher.test.ts`: the fake `cp` hands over to the next `cp` on PATH instead of
+  `/bin/cp`, which NixOS does not have.
+- `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command and the copied
+  binary are `/bin/sh` instead of `/bin/true`, which NixOS does not have.
 - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: the watcher that stops a Claude CLI's
   process group looks for `sleep` in `/usr/bin:/bin:/run/current-system/sw/bin` before the inherited
   PATH. Upstream lists only `/usr/bin:/bin`, so on NixOS the lookup fell through to the inherited PATH,

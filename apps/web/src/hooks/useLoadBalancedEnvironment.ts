@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useMessages } from "gt-react";
-import type { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Atom from "effect/reactivity/Atom";
+import { serverEnvironment } from "../state/server";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { useEnvironmentQuery } from "../state/query";
-import { serverEnvironment } from "../state/server";
+import { useMessages } from "gt-react";
 
 // Live settings: a remote environment's serverConfig keeps its connect-time settings.
 const placementWeightsAtom = environmentAtomList("placement-weights", (environmentId) =>

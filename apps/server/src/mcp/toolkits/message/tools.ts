@@ -1,16 +1,17 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { SEND_TO_USER_MAX_LENGTH, SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import {
-  OrchestratorMcpFailure,
   THREAD_ASK_OPTION_MAX_LENGTH,
   THREAD_ASK_OPTIONS_MAX,
   THREAD_ASK_TEXT_MAX_LENGTH,
   THREAD_ASK_WHY_MAX_LENGTH,
-  ThreadAskId,
-} from "@t3tools/contracts";
-import { SEND_TO_USER_MAX_LENGTH, SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+} from "@t3tools/contracts/threadAsks";
+import { ThreadAskId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
-
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 

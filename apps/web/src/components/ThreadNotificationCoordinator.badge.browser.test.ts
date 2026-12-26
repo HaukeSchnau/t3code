@@ -1,20 +1,17 @@
 import type { AnyRouter } from "@tanstack/react-router";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type EnvironmentThreadShell,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import {
-  EnvironmentId,
-  NEEDS_YOU_WS_METHODS,
-  type NeedsYouSubject,
-  ThreadId,
-} from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import { NEEDS_YOU_WS_METHODS, type NeedsYouSubject } from "@t3tools/contracts/needsYou";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
-
 import { stubGlobal } from "../../test/render";
 
 const state = vi.hoisted(() => ({
@@ -117,6 +114,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -825,3 +823,74 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   await publish("one", subject("run:r", 1, { source: "run", kind: "completed" }));
   expect(titles()).toEqual(["Thread completed"]);
 });
+
+/** The thread as a parent with a side chat, whose result the server publishes as its own subject. */
+const withSideChat = () => ({
+  status: "live",
+  snapshot: Option.some({
+    threads: [
+      toV2ThreadShell({ ...thread, id: "parent" }),
+      {
+        ...toV2ThreadShell({ ...thread, id: "side-chat", title: "Side question", openAsks: [] }),
+        lineage: {
+          rootThreadId: "parent",
+          parentThreadId: "parent",
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
+      },
+    ],
+  }),
+});
+const sideChatDone = subject("run:side", 1, {
+  source: "run",
+  kind: "completed",
+  threadId: ThreadId.make("side-chat"),
+});
+
+it("opens a finished side chat's notification in its parent", async () => {
+  await using app = setup();
+  state.shells.set("one", withSideChat());
+  app.start();
+  await publish("one", sideChatDone);
+  expect(titles()).toEqual(["Thread completed"]);
+  expect(TestNotification.sent[0]?.options.body).toBe("Side question");
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
+  });
+});
+
+it.each(["macOS notification", "toast"])(
+  "closes a side chat's %s when its parent opens with it in the panel",
+  async (surface) => {
+    await using app = setup();
+    using _bridge = stubGlobal("desktopBridge", {
+      getClientPlatform: () => "darwin",
+      revealWindow: async () => {},
+    });
+    const parentRef = {
+      environmentId: EnvironmentId.make("one"),
+      threadId: ThreadId.make("parent"),
+    };
+    useRightPanelStore.getState().openThread(parentRef, ThreadId.make("side-chat"));
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => useRightPanelStore.getState().removeThread(parentRef));
+    state.inApp = true;
+    focused = surface === "toast";
+    state.toast.mockReturnValue("side-chat-toast");
+    state.shells.set("one", withSideChat());
+    app.start();
+    app.openThread("one", "elsewhere");
+    await publish("one", sideChatDone);
+    const sent = surface === "toast" ? state.toast.mock.calls : TestNotification.sent;
+    expect(sent).toHaveLength(1);
+
+    focused = true;
+    window.dispatchEvent(new Event("focus"));
+    app.openThread("one", "parent");
+    if (surface === "toast") expect(state.closeToast).toHaveBeenCalledWith("side-chat-toast");
+    else expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+  },
+);

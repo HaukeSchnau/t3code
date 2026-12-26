@@ -5,14 +5,14 @@ import {
   worldOfScopeKey,
   worldScopeKey,
 } from "@t3tools/client-runtime/state/worlds";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react-native";
-
 import type { MessageResolver } from "../../i18n/messages";
 
 export {
   buildHomeProjectScopes,
   findHomeProjectScope,
+  homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
   sortHomeProjectScopes,
   type HomeProjectScope,

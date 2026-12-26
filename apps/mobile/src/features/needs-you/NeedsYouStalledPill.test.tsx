@@ -20,7 +20,7 @@ vi.mock("../threads/useMessageTimeFormatter", async () => {
   return { useMessageTimeFormatter: () => (input: string) => format(input, NOW) };
 });
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 
 import { NeedsYouStalledPill } from "./NeedsYouStalledPill";

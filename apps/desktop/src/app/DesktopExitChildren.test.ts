@@ -17,7 +17,15 @@ const isRunning = (pid: number) => {
 describe.runIf(NodeFS.existsSync("/proc/self/task"))("stopChildProcessesBeforeExit", () => {
   it("kills zygote children before returning and leaves other helpers running", async () => {
     const spawnTitled = async (title: string) => {
-      const child = NodeChildProcess.spawn("sleep", ["60"], { argv0: title, stdio: "ignore" });
+      // Not `sleep`: a multi-call coreutils picks its program from argv[0] and exits on this title.
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        ["-e", "setTimeout(() => {}, 60_000)"],
+        {
+          argv0: title,
+          stdio: "ignore",
+        },
+      );
       await new Promise((resolve) => child.once("spawn", resolve));
       return child;
     };

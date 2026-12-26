@@ -6,14 +6,13 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  WorktreeMcpHandoffInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WorktreeMcpHandoffInput } from "@t3tools/contracts/worktreeMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -24,7 +23,6 @@ import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -33,7 +31,6 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import * as JjStatusReader from "../jj/JjStatusReader.ts";
 import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -50,13 +47,14 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as JjCli from "../vcs/JjCli.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import type * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as WorktreeMcpService from "./WorktreeMcpService.ts";
+import * as JjStatusReader from "../jj/JjStatusReader.ts";
+import * as JjCli from "../vcs/JjCli.ts";
 import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
 import * as WorldHomeFiles from "../world/WorldHomeFiles.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
-import type * as McpInvocationContext from "./McpInvocationContext.ts";
-import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 
 const environmentId = EnvironmentId.make("environment-worktree-test");
 const threadId = ThreadId.make("thread-worktree-test");
@@ -153,16 +151,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
       hasPrimaryRemote: true,
       nextCursor: null,
       totalCount: options.existingBranchWorktreePath === undefined ? 0 : 1,
-    }),
-  );
-  const localStatus = vi.fn((_: unknown) =>
-    Effect.succeed({
-      isRepo: true,
-      hasPrimaryRemote: true,
-      isDefaultRef: false,
-      refName: options.currentBranch === undefined ? "dev" : options.currentBranch,
-      hasWorkingTreeChanges: false,
-      workingTree: { files: [], insertions: 0, deletions: 0 },
     }),
   );
   const refreshAfterCheckout = vi.fn((_: string) => Effect.void);
@@ -322,7 +310,10 @@ const makeHarness = (options: HarnessOptions = {}) => {
         ...real,
         listRefs: options.realRefs ? real.listRefs : listRefs,
         listLocalBranchNames,
-        localStatus,
+        repositoryRoot: (cwd) => Effect.succeed(cwd),
+        currentBranch: () =>
+          Effect.succeed(options.currentBranch === undefined ? "dev" : options.currentBranch),
+        prepareWorktreeCheckout: () => Effect.succeed(Effect.succeed(null)),
         fetchWorktreeBaseCommit,
         createWorktree,
         removeWorktree,
@@ -461,20 +452,19 @@ describe("t3_worktree_handoff", () => {
     ({ workspaceBackend, worktreePath }) => {
       const harness = makeHarness({ workspaceBackend });
       return Effect.gen(function* () {
-        const result = yield* runHandoff(harness, {
-          branch: "feature/continue",
-          continuationPrompt: "Keep going.",
-        });
-        expect(result.continuation).toEqual({ status: "scheduled", delivery: "queued" });
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* WorktreeMcpService.WorktreeMcpService;
+        const caller = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* service.handoff(harness.scope, { branch: "feature/continue" }, caller.id);
         expect(harness.dispatch).toHaveBeenCalledTimes(1);
         expect(harness.dispatch).toHaveBeenCalledWith(
           expect.objectContaining({
             type: "thread.metadata.update",
             worktreePath,
-            continuation: expect.objectContaining({ text: "Keep going." }),
+            continuation: expect.objectContaining({ resumeRunId: caller.id }),
           }),
         );
-      });
+      }).pipe(Effect.provide(harness.layer));
     },
   );
 
@@ -527,6 +517,7 @@ describe("t3_worktree_handoff", () => {
       });
       expect(harness.createWorktree).toHaveBeenCalledWith(
         expect.objectContaining({ refName: "dev", baseRefName: "dev" }),
+        expect.anything(),
       );
       expect(result.startedFromOrigin).toBe(false);
     });
@@ -607,12 +598,7 @@ describe("t3_worktree_handoff", () => {
         ),
       });
 
-      const fiber = yield* Effect.forkChild(
-        runHandoff(harness, {
-          branch: "feature/interrupted",
-          continuationPrompt: "Keep going in the worktree.",
-        }),
-      );
+      const fiber = yield* Effect.forkChild(runHandoff(harness, { branch: "feature/interrupted" }));
       yield* Deferred.await(reached);
       const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber));
       yield* Effect.yieldNow;
@@ -633,7 +619,10 @@ describe("t3_worktree_handoff", () => {
         path: "/home/user/.ssh/checkout",
       });
       const result = yield* runHandoff(harness, input);
-      expect(harness.createWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: null }));
+      expect(harness.createWorktree).toHaveBeenCalledWith(
+        expect.objectContaining({ path: null }),
+        expect.anything(),
+      );
       expect(result.worktreePath).toBe("/worktrees/project/feature/elsewhere");
     });
   });

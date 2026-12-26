@@ -7,11 +7,10 @@ import {
   CommandId,
   MessageId,
   type EnvironmentId,
-  type OrchestrationMessageContext,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
-
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thread-outbox";

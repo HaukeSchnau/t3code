@@ -77,6 +77,9 @@ kept.
   session, says "for now", and the thread is checked again when that ends. Writing a notice updates
   the thread, which restarts the settle grace, so each "for now" notice also schedules a check after
   the grace. A keep that waits only for that grace writes no notice, so notices never feed it.
+- Upstream deletes reinstallable folders (`node_modules`, tagged caches) from a due worktree it keeps
+  for local changes. A worktree that only this rule made due keeps them, since its thread settled
+  moments ago; the retention rules free them later.
 - Automatic sweeps apply the rule only to queued threads. **Delete now** applies it to every settled
   thread and notes each removal in its thread, but not each keep, which would write into every old
   thread. That keeps the first deploy of the rule from sweeping away the workspaces of every thread
@@ -91,7 +94,9 @@ removal, of a workspace or an expired capture or log, and report it as `removed`
 reconciliation, the removed-workspace records, and the latest-report broadcast. jj still snapshots
 each working copy, as any jj command does, and Git still fetches the default branch, so a preview
 needs the same `settings:write` scope as **Delete now**. A preview reports task folders as kept,
-since their checkouts are only inspected while they are removed. `t3 storage cleanup` without the
+since their checkouts are only inspected while they are removed, and names the reinstallable folders
+it would delete from a kept worktree. A worktree whose removal stopped halfway shows as kept, since
+only a real run restores it first. `t3 storage cleanup` without the
 flag runs **Delete now**.
 
 ## Upstream hooks
@@ -99,7 +104,6 @@ flag runs **Delete now**.
 - `storageCleanup.ts`: the settle rule (`WorktreePass`, `pendingSettlements`, `finishSettlements`,
   `noteSettleOutcome`), the preview (`preview`, `removedInPreview`, and `cleanFiles`'s `dryRun`),
   and the worker's request kinds.
-  The layer now needs `EventSinkV2` and `IdAllocatorV2` for the notes.
 - contracts `settings.ts` (`worktreeOnSettle`, `StorageCleanupReport.dryRun`), `rpc.ts` (the
   `dryRun` payload), `environment.ts` (the `worktreeOnSettle` capability), `environmentHttp.ts` and
   `status/http.ts` (`POST /api/server/storage-cleanup`), fork-owned `cli/storage.ts`, and web

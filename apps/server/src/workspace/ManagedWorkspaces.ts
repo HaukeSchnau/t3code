@@ -6,17 +6,12 @@
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-
-import {
-  type ChatAttachment,
-  type GitCommandError,
-  type ManagedWorkspaceLaunchStrategy,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type TaskFolderError,
-  type ThreadId,
-  type VcsRemoveWorktreeInput,
-} from "@t3tools/contracts";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { type GitCommandError, type VcsRemoveWorktreeInput } from "@t3tools/contracts/git";
+import { type ManagedWorkspaceLaunchStrategy } from "@t3tools/contracts/workspace";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +19,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import { taskWorldHeld } from "../capsules/shelvedDir.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";

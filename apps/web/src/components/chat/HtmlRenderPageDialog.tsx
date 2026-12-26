@@ -1,16 +1,12 @@
-import type {
-  EnvironmentId,
-  HtmlRenderPage,
-  OrchestrationMessageContext,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderPage } from "@t3tools/contracts/htmlRenderPages";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { HTML_RENDER_MIN_HEIGHT, htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { useEffect } from "react";
 import { msg, useMessages } from "gt-react";
-
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { markHtmlRenderSeen } from "~/state/htmlRender";
-
 import { toastManager } from "../ui/toast";
 import { useHtmlRenderPageBridge } from "./HtmlRenderFrame";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";

@@ -1,6 +1,6 @@
-import type { EnvironmentId, HtmlRenderState, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderState } from "@t3tools/contracts/htmlRender";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
 import { makeHtmlRenderStateStore, type HtmlRenderStateTarget } from "./stateStore.ts";
 
 const target: HtmlRenderStateTarget = {

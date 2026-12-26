@@ -17,12 +17,8 @@ import {
   worldSummary,
   worldUsageLabels,
 } from "@t3tools/client-runtime/state/worlds";
-import type {
-  EnvironmentId,
-  ThreadId,
-  WorldHomeChange,
-  WorldThreadStatus,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorldHomeChange, WorldThreadStatus } from "@t3tools/contracts/world";
 import { useNavigate } from "@tanstack/react-router";
 import {
   BanIcon,
@@ -42,7 +38,6 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useGT, useMessages } from "gt-react";
-
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";

@@ -1,20 +1,21 @@
 import {
   type RepositoryIdentity,
   type ScopedProjectRef,
+  repositoryGroupingKeyOf,
+} from "@t3tools/contracts/environment";
+import {
   type ThreadWorldRepo,
   type WorldHomeChange,
   type WorldRefusal,
   type WorldThreadRepo,
   type WorldThreadStatus,
   type WorldThreadUsage,
-  isListedThreadLineage,
-  repositoryGroupingKeyOf,
   worldRepositoryNamespace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/world";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { isPickableProjectMember } from "./projectGrouping.ts";
 

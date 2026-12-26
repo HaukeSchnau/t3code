@@ -1,6 +1,6 @@
-import { EnvironmentId, MessageId, ThreadId, type FollowUpOrigin } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type FollowUpOrigin } from "@t3tools/contracts/followUps";
 import { describe, expect, it } from "vite-plus/test";
-
 import { captureOriginFromParams, followUpCaptureInput } from "./followUpCapture";
 
 const origin: FollowUpOrigin = {

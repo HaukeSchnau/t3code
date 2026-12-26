@@ -1,9 +1,8 @@
-import { ThreadMoveTrigger } from "@t3tools/contracts";
+import { ThreadMoveTrigger } from "@t3tools/contracts/capsules";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-
 import * as Metrics from "../observability/Metrics.ts";
 
 export type Role = "source" | "target";

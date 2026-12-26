@@ -1,9 +1,9 @@
-import { CommandId, type ThreadWorldRepo } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadWorldRepo } from "@t3tools/contracts/world";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-
 import { forkParked } from "../serverActivation.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import { threadWorldReposKey } from "../world/worldStatus.ts";

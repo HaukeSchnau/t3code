@@ -151,7 +151,7 @@ clients can show how work connects without asking an agent. The name stays "foll
   native tab bars (`T3SidebarTabBarView.swift`,
   `T3WorkspaceNavigationModule.kt`, so a new tab needs a native build); the `FollowUp` route in
   `Stack.tsx`.
-- Quote to follow-up: `AssistantSelectionToolbar.tsx` on web; on mobile `ThreadFeed.tsx`,
+- Quote to follow-up: `AssistantSelectionToolbar.tsx` and `AssistantSelectionMenu.tsx` on web; on mobile `ThreadFeed.tsx`,
   `EnrichedMarkdownText.tsx` and `SelectableMarkdownText.types.ts` pass a selection menu item to
   the markdown library.
 - Phone capture: the `FollowUpCapture` route in `Stack.tsx`, the app shortcuts (iOS now publishes

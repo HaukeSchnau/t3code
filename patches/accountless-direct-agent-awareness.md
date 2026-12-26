@@ -12,16 +12,13 @@ authorization boundary and is intentionally not removed.
   relay config, so `hasCloudPublicConfig()` is false: `main.tsx` never loads a Clerk shell, Settings
   and the welcome wizard show no T3 Connect sign-in or cloud environments, `/connect` redirects
   home, and the managed relay client gets the disabled `relay.invalid` URL.
-- `routes/__root.tsx` lazy-loads `ConnectOnboardingDialog` only when `hasCloudPublicConfig()` is
-  true. Upstream imports it statically, which puts `@clerk/react` in the startup graph of every
-  build. Fork builds never use it, and the lazy import removes 154 KB (41 KB gzip) of startup
-  JavaScript. Clerk code still loads, without effect, when Settings, `/welcome`, or `/connect`
-  opens. Drop the gate once upstream lazy-loads the dialog.
 - Desktop keeps upstream's Clerk bridge. It holds Electron's single-instance lock and routes
   deeplinks from a second launch, and it stays inert without a publishable key: the renderer never
   mounts Clerk. Passkeys stay off; see `desktop-distribution.md`.
-- Pairing links in Connections settings always open the backend's own `/pair` page. The fork ships
-  no hosted web app, and an `app.t3.codes` link would load upstream's client against this server.
+- Pairing links in Sharing & access always open the backend's own `/pair` page, on every client. The
+  fork ships no hosted web app, and an `app.t3.codes` link would load upstream's client against this
+  server. `resolveHostedPairingUrl` in `packages/client-runtime/src/environmentAccess.ts`, which web
+  and both mobile clients share, returns null for that address.
 - Mobile keeps upstream's T3 Connect code in the tree and switched off. Fork builds set no Clerk or
   relay config, so `hasCloudPublicConfig` is false: `CloudAuthProvider` mounts no `ClerkProvider`,
   Settings shows no account row, and the managed relay client gets the disabled `relay.invalid` URL.
@@ -107,10 +104,8 @@ the publisher layers in `server.ts`. `relay/AgentAwarenessRelay.ts` only gains a
 `projectThreadAwarenessV2`, so relay fixes such as removing settled threads from the Live
 Activity apply to both.
 
-Take upstream's web cloud files as they are during syncs. The web deltas left here are the `/pair`
-link (`resolveAdvertisedEndpointPairingUrl` in `settings/ConnectionsSettings.logic.ts` and the
-per-link fallback in `settings/AuthorizedClientsSettings.tsx`) and the lazy
-`ConnectOnboardingDialog` in `routes/__root.tsx`.
+Take upstream's web cloud files as they are during syncs. The `/pair` link's one delta is in
+`packages/client-runtime/src/environmentAccess.ts` (above).
 
 Take upstream's mobile cloud files as they are during syncs, keeping the `CloudAuthProvider` gate.
 The other mobile deltas live in upstream-owned files, so check each one survives a merge:

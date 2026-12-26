@@ -53,6 +53,10 @@ Recovery decides only what ends with the process or the thread:
 - A usage limit's resume is cancelled, because its worker sends it again.
 - A wake whose output died with its provider process is cancelled. A restart continuation, or the
   next turn's note, reports its work.
+- The prompt of a workflow step that ended is cancelled. One whose step still runs is recorded as
+  that step's turn, as upstream does for its resend, so a cancel of the workflow reaches it.
+- A prompt cut while T3 still prepared its workspace keeps upstream's behavior: the user's goes to
+  the held queue, and a delegated, scheduled or workflow one is cancelled.
 - A stopped run, and any in an archived or deleted thread, is cancelled. A settled thread has none:
   T3 settles no thread with a run going, and settling cancels the automatic ones in its queue.
 - After three more starts that a restart cut, a prompt is cancelled. A delegate's result is held in the

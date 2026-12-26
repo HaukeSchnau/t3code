@@ -1,6 +1,5 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
-
 import * as Librarian from "../../../librarian/Librarian.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LibrarianToolkit } from "./tools.ts";

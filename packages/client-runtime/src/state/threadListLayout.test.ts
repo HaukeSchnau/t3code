@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -280,6 +281,20 @@ describe("buildThreadListItems", () => {
     ).toEqual([0, keyReads.active]);
     expect(layout.items.slice(0, order.length).map((item) => item.thread)).toEqual(order);
   });
+});
+
+it("keeps a group in Pinned for moves while its pinned member needs you", () => {
+  const group = { id: "group-a", name: "Alpha" };
+  const threads = [
+    { ...pinned!, pinnedAt: "2026-06-01T00:00:00.000Z", hasPendingApprovals: true, group },
+    { ...active!, group },
+  ];
+  const ids = (section: "pinned" | "active") =>
+    getThreadListOrderedSection({ threads, section, now: NOW, needsYouSection: true }).map(
+      (thread) => thread.id,
+    );
+  // The unpinned member lists under Pinned, so it is no neighbor to move past in Active.
+  expect([ids("pinned"), ids("active")]).toEqual([[], []]);
 });
 
 it("runs a group heading's Pin and Snooze on the group's current threads", () => {

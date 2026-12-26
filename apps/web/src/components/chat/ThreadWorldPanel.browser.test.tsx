@@ -1,7 +1,7 @@
-import { ThreadId, WorldId, type WorldListItem, type WorldThreadStatus } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WorldId, type WorldListItem, type WorldThreadStatus } from "@t3tools/contracts/world";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-
 import { render } from "../../../test/render";
 import { TaskWorldPickerContent } from "./TaskWorldPicker";
 import { ThreadWorldPanelContent } from "./ThreadWorldPanel";

@@ -3,17 +3,15 @@ import { groupHtmlRenderPages } from "@t3tools/client-runtime/state/html-render"
 import {
   HTML_RENDER_PAGE_LIST_MAX_LIMIT,
   type HtmlRenderPage,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/htmlRenderPages";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { AppWindowIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-
 import { useThreadShell } from "~/state/entities";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useEnvironmentQuery } from "~/state/query";
-
 import { PageListRow } from "../pages/PageListRow";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";

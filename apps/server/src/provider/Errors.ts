@@ -1,10 +1,8 @@
-import {
-  missingWorkspaceMessage,
-  ProviderSetupError,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
+import { missingWorkspaceMessage } from "@t3tools/contracts/orchestrationV2";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
+import * as Predicate from "effect/Predicate";
 
 export class ProviderInstanceNotFoundError extends Schema.TaggedError<ProviderInstanceNotFoundError>()(
   "ProviderInstanceNotFoundError",

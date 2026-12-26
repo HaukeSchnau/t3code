@@ -18,29 +18,26 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatFileAttachment,
-  ChatImageAttachment,
   CommandId,
   EnvironmentId,
-  ManagedWorkspaceLaunchStrategy,
   MessageId,
-  ModelSelection,
-  OrchestrationMessageContext,
   ProjectId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadGroup,
   ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ManagedWorkspaceLaunchStrategy } from "@t3tools/contracts/workspace";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Struct from "effect/Struct";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useSyncExternalStore } from "react";
-
 import {
   markPromotedDraftThreadByRef,
   type ComposerFileAttachment,

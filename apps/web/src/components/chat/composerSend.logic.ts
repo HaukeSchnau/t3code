@@ -1,7 +1,7 @@
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
 export function composerDraftContentChanged(

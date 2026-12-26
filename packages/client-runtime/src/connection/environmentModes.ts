@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -9,7 +9,6 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
 
 export const EnvironmentMode = Schema.Struct({

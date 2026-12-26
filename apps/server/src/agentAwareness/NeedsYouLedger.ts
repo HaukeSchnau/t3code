@@ -2,8 +2,8 @@ import type {
   NeedsYouSubject,
   NeedsYouSubjectKind,
   NeedsYouSubjectSource,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/needsYou";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

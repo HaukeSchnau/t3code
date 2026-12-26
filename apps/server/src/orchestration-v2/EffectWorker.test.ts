@@ -4,7 +4,6 @@ import {
   CheckpointScopeId,
   CommandId,
   MessageId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -12,11 +11,14 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  VcsProcessExitError,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -29,7 +31,6 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
-
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -39,7 +40,6 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
@@ -48,6 +48,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const providerThreadId = ProviderThreadId.make("provider-thread:effect-worker-restart");
@@ -476,7 +477,10 @@ it.effect("a steer never reads every run of the thread", () =>
   }),
 );
 
-it.effect("keeps requeueing a failed claim while the database is locked", () =>
+it.effect.each([
+  ["locked", new SqlError.LockTimeoutError({ cause: null })],
+  ["full", SqlError.classifySqliteError({ errcode: 13, errno: 13 })],
+] as const)("keeps requeueing a failed claim while the database is %s", ([state, reason]) =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const effectId = "effect:worker-requeue-lock-timeout";
@@ -504,9 +508,7 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
               return yield* new EffectOutbox.EffectOutboxError({
                 operation: "retry",
                 effectId,
-                cause: new SqlError.SqlError({
-                  reason: new SqlError.LockTimeoutError({ cause: null }),
-                }),
+                cause: new SqlError.SqlError({ reason }),
               });
             }
             const result = yield* outbox.retry(input);
@@ -523,7 +525,7 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
             new EffectWorker.OrchestrationEffectExecutionError({
               effectId,
               effectType: "provider-runtime.continue",
-              cause: "simulated database is locked",
+              cause: `simulated database is ${state}`,
             }),
           ),
       }),

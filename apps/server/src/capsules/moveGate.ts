@@ -1,5 +1,5 @@
-import type { OrchestrationV2ThreadProjection, PlacementReport } from "@t3tools/contracts";
-
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { PlacementReport } from "@t3tools/contracts/placement";
 import type { WaitingTurnStart } from "../orchestration-v2/EffectOutbox.ts";
 import { neverStarted } from "../orchestration-v2/RestartBackgroundNote.ts";
 import type { AgentWatchRecord } from "../orchestration-v2/watchOwners.ts";

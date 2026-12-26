@@ -1,8 +1,6 @@
-import {
-  AuthStandardClientScopes,
-  EnvironmentHttpApi,
-  type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { type ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { buildOidcSignInResultUrl } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -13,7 +11,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { HttpClient, HttpClientRequest, HttpServerResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as JoseError from "effect/jose/JoseError";
 import * as Jwks from "effect/jose/Jwks";
@@ -21,7 +21,6 @@ import * as Jwt from "effect/jose/Jwt";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";

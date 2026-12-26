@@ -1,13 +1,12 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ThreadId,
   type ServerIdleBusyThread,
   type ServerIdleStatus,
   type ServerReleaseRunningTool,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import { PROCESS_BOUND_EFFECT_TYPES } from "../orchestration-v2/EffectOutbox.ts";
 
 interface ThreadRow {

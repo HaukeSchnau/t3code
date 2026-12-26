@@ -3,7 +3,7 @@ import type {
   PullRequestCapabilities,
   PullRequestCheckStatus,
   PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
 import {
   type ProviderChangeRequest,
@@ -16,7 +16,6 @@ import {
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import { toIsoUtc } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Effect from "effect/Effect";
-
 import { definition } from "../shared/definition.ts";
 import * as TangledClient from "./TangledClient.ts";
 import type { Pipelines, Pull, Workflow } from "./tangledRecords.ts";

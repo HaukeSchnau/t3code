@@ -1,9 +1,9 @@
 import {
   AgentAwarenessServiceError,
   type AgentAwarenessRegistrationResult,
-  type NeedsYouSubjectKind,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentAwareness";
+import { type NeedsYouSubjectKind } from "@t3tools/contracts/needsYou";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAgentActivityAggregateState,
   type RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateType,
@@ -19,7 +19,6 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ApnsProvider from "./ApnsProvider.ts";
 import { appIconBadgeSetting } from "./appIconBadgeSetting.ts";

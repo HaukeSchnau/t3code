@@ -1,11 +1,10 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   fileProjectsIntoWorlds,
   declaredWorldsFromConfigs,
   worldScopeKey,
 } from "@t3tools/client-runtime/state/worlds";
 import { describe, expect, it } from "vite-plus/test";
-
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
 import {

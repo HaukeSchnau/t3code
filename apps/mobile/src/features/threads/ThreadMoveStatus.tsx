@@ -1,8 +1,7 @@
 import { threadMoveLine } from "@t3tools/client-runtime/state/thread-moves";
-import type { ThreadMove } from "@t3tools/contracts";
+import type { ThreadMove } from "@t3tools/contracts/capsules";
 import { useMessages } from "gt-react-native";
 import { View } from "react-native";
-
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { formatBytes } from "@t3tools/shared/formatBytes";

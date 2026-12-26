@@ -2,28 +2,26 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  MessageId,
+  type RunId,
+  type ThreadId,
+  ThreadAskId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2Run,
   isDelegatedAppThread,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isListedThreadLineage,
-  MessageId,
-  THREAD_ASK_TEXT_MAX_LENGTH,
-  ThreadAskId,
   type OrchestrationV2AppThread,
-  type OrchestrationV2Run,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { THREAD_ASK_TEXT_MAX_LENGTH } from "@t3tools/contracts/threadAsks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type { ProjectionRecords, ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
-
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
-  CONTINUE_PROMPT,
-  compactLabel,
-  failedRunContinuationText,
   type BackgroundWorkLossCause,
   awaitingProviderThreadId,
   cancelledTurnItemWork,
@@ -34,6 +32,9 @@ import {
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
   restartContinuationNote,
+  CONTINUE_PROMPT,
+  compactLabel,
+  failedRunContinuationText,
 } from "./RestartBackgroundNote.ts";
 import { readRunEnding, runStopRequested, type RunEnding } from "./runEnding.ts";
 
