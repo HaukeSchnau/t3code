@@ -122,6 +122,7 @@ const withFakeSystemd = <A, E>(
     liveOwner = false,
     env = {},
     slow = false,
+    runtimeDir = "/run/user/1",
   }: {
     readonly oomPolicy?: boolean;
     readonly managerOomScore?: string;
@@ -131,6 +132,7 @@ const withFakeSystemd = <A, E>(
     readonly env?: NodeJS.ProcessEnv;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
+    readonly runtimeDir?: string;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -218,7 +220,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(HostProcess.Environment, {
         ...env,
         PATH: bin,
-        XDG_RUNTIME_DIR: "/run/user/1",
+        XDG_RUNTIME_DIR: runtimeDir,
       }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
@@ -985,6 +987,62 @@ describe("AgentScope service", () => {
           expect(yield* scope.memory("b")).toBeUndefined();
         }),
       { oomPolicy: false },
+    ),
+  );
+
+  it.effect("confines agents to their own processes, but not terminals", () => {
+    const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-own-processes-"));
+    const launcher = NodePath.join(bin, "own-processes");
+    const agentExec = NodePath.join(bin, "agent-exec");
+    for (const file of [launcher, agentExec]) NodeFS.writeFileSync(file, "", { mode: 0o755 });
+    const runs = (launch: { readonly args: ReadonlyArray<string> }, name: string) =>
+      launch.args.slice(launch.args.findIndex((arg) => arg.endsWith(`/${name}`)));
+    return withFakeSystemd(
+      ({ scope }) =>
+        Effect.gen(function* () {
+          const input = { command: "agent", args: ["--flag"], name: "t" };
+          for (const agent of [
+            yield* scope.wrap({ ...input, threadId: "a" }),
+            yield* scope.wrap({ ...input, shared: true }),
+            // A watch, and a provider's service that outlives this server.
+            yield* scope.wrap(input),
+            yield* scope.wrap({ ...input, shared: true, survivesRestart: true }),
+          ]) {
+            expect(runs(agent, "own-processes")).toEqual([
+              launcher,
+              expect.stringMatching(/\/agent$/),
+              "--flag",
+            ]);
+          }
+          const terminal = yield* scope.wrap({ ...input, survivesRestart: true });
+          expect(terminal.args).not.toContain(launcher);
+          // The launcher is out of sight in a project's environment, so agent-exec does it there.
+          const inProject = yield* scope.wrap({ ...input, command: agentExec, threadId: "a" });
+          expect(runs(inProject, "agent-exec")).toEqual([agentExec, "--own-processes", "--flag"]);
+          NodeFS.rmSync(launcher);
+          const without = yield* scope.wrap({ ...input, threadId: "a" });
+          expect(without.args).not.toContain(launcher);
+          expect(without.args.at(-1)).toBe("--flag");
+        }),
+      { env: { T3CODE_OWN_PROCESSES: launcher, T3CODE_EXECUTION_LAUNCHER: agentExec } },
+    ).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
+    );
+  });
+
+  it.effect("confines agents on a host without a systemd user manager", () =>
+    withFakeSystemd(
+      ({ scope }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({ command: "agent", args: ["--flag"], name: "t" });
+          expect(agent.unit).toBeUndefined();
+          expect(agent.args.slice(-3)).toEqual([
+            "/bin/sh",
+            expect.stringMatching(/\/agent$/),
+            "--flag",
+          ]);
+        }),
+      { runtimeDir: "", env: { T3CODE_OWN_PROCESSES: "/bin/sh" } },
     ),
   );
 
