@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
   MessageId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadAskId,
@@ -155,10 +156,12 @@ export const ThreadAsk = Schema.Struct({
   /** What `answeredBy` picked, as its record said. Absent when it picked nothing. */
   answer: Schema.optional(ThreadAskAnswer),
   /**
-   * On an ask the user skipped: the last run whose prompt told the agent, or null until one did.
-   * Absent on asks dismissed before skips reached the agent.
+   * Present while the agent still has to hear that the user skipped the ask: the last attempt whose
+   * prompt named it, or null until one did. Goes when that attempt completes.
    */
-  skipToldIn: Schema.optional(Schema.NullOr(RunId)),
+  skipToldIn: Schema.optional(Schema.NullOr(RunAttemptId)),
+  /** The conversation was cleared since the agent asked, so the agent doesn't know the ask. */
+  outOfContext: Schema.optional(Schema.Literal(true)),
   /**
    * A page ask's record of what each version of the page showed, newest last and bounded: the
    * line, or null for none. A page's send answers with the line its version showed. Absent on

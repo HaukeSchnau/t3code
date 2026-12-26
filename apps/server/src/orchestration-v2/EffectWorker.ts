@@ -39,7 +39,6 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
-import type { OnSkipsTold } from "./untoldSkips.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as LocalPlacement from "../placement/LocalPlacement.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -134,26 +133,36 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    /** A lost record only tells the agent twice, so it never fails the prompt that went out. */
-    const recordSkipsTold =
-      (effect: EffectOutbox.OrchestrationEffectV2): OnSkipsTold =>
-      (told) =>
-        threads
-          .dispatch({
-            type: "thread.ask.skips-told",
-            commandId: CommandId.make(`${effect.id}:skips-told:${told.askIds.join()}`),
-            threadId: effect.threadId,
-            ...told,
-          })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Failed to record the skipped asks the agent heard of", {
-                threadId: effect.threadId,
-                cause,
-              }),
-            ),
-            Effect.asVoid,
-          );
+    /** A lost record only tells the agent of a skip again, or of an old one, so it never fails the start. */
+    const recordOnAsks = (command: Parameters<typeof threads.dispatch>[0]) =>
+      threads.dispatch(command).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to record on the asks what a start told the agent", {
+            commandId: command.commandId,
+            cause,
+          }),
+        ),
+        Effect.asVoid,
+      );
+    const askRecords = (
+      { id, threadId }: EffectOutbox.OrchestrationEffectV2,
+      runId: RunId,
+    ): ProviderTurnStartService.AskRecords => ({
+      onSkipsNamed: ({ askIds, attemptId }) =>
+        recordOnAsks({
+          type: "thread.ask.skips-named",
+          commandId: CommandId.make(`${id}:skips-named:${attemptId}`),
+          threadId,
+          askIds,
+          attemptId,
+        }),
+      onContextCleared: recordOnAsks({
+        type: "thread.ask.context-cleared",
+        commandId: CommandId.make(`${id}:context-cleared:${runId}`),
+        threadId,
+        runId,
+      }),
+    });
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -166,7 +175,7 @@ export const layerExecutor: Layer.Layer<
           runId,
           willRetry,
           launchSlot,
-          onSkipsTold: recordSkipsTold(effect),
+          ...askRecords(effect, runId),
         })
         .pipe(
           Effect.catchCauseIf(

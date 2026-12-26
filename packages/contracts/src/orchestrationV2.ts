@@ -4462,12 +4462,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     askIds: Schema.Array(ThreadAskId),
   }),
-  /** The provider took the run's prompt, which named these skipped asks. */
+  /** The provider took a prompt of this attempt, which named these skipped asks. */
   Schema.Struct({
-    type: Schema.Literal("thread.ask.skips-told"),
+    type: Schema.Literal("thread.ask.skips-named"),
     commandId: CommandId,
     threadId: ThreadId,
     askIds: Schema.Array(ThreadAskId),
+    attemptId: RunAttemptId,
+  }),
+  /** The run opened a cleared conversation, which knows no ask but its own. */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.context-cleared"),
+    commandId: CommandId,
+    threadId: ThreadId,
     runId: RunId,
   }),
   /**

@@ -7,6 +7,7 @@ import {
   type CheckpointId,
   type MessageId,
   type ProviderTurnId,
+  type ThreadAskId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
@@ -118,7 +119,6 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { type OnSkipsTold, untoldSkips } from "./untoldSkips.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -134,7 +134,7 @@ import {
 import { sessionOwnershipUnverified } from "../provider/Errors.ts";
 import * as FollowUpHints from "../followUps/FollowUpHints.ts";
 import { pendingMoveNote } from "../capsules/moveNote.ts";
-import { quoteMissedReplies, skippedAsksNote } from "./ThreadAskDecider.ts";
+import { isSkipped, quoteMissedReplies, skippedAsksNote } from "./ThreadAskDecider.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -446,13 +446,25 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
+/** What a start tells the thread's asks. Neither can fail the start. */
+export interface AskRecords {
+  /** The provider took the attempt's prompt, which named these skipped asks. */
+  readonly onSkipsNamed?: (named: {
+    readonly askIds: ReadonlyArray<ThreadAskId>;
+    readonly attemptId: RunAttemptId;
+  }) => Effect.Effect<void>;
+  /** The run opened a cleared conversation, which knows no ask but its own. */
+  readonly onContextCleared?: Effect.Effect<void>;
+}
+
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
-    readonly onSkipsTold?: OnSkipsTold;
+    readonly onSkipsNamed?: AskRecords["onSkipsNamed"];
+    readonly onContextCleared?: AskRecords["onContextCleared"];
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1116,7 +1128,8 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
-        readonly onSkipsTold?: OnSkipsTold;
+        readonly onSkipsNamed?: AskRecords["onSkipsNamed"];
+        readonly onContextCleared?: AskRecords["onContextCleared"];
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
@@ -2136,6 +2149,25 @@ export const layer: Layer.Layer<
         );
         return first !== undefined && isScheduledFreshRun(first, projection.turnItems);
       };
+      // The projection can leave out the run that opened a long-lived session.
+      const continuesScheduledSession = Effect.gen(function* () {
+        const { firstRunOrdinal } = providerThread;
+        if (firstRunOrdinal === null || firstRunOrdinal === run.ordinal) return false;
+        const opens = (candidate: typeof run) => candidate.ordinal === firstRunOrdinal;
+        const opening =
+          projection.runs.find(opens) ??
+          (yield* projectionStore.getThreadRecords(input.threadId, ["runs"])).runs.find(opens);
+        if (opening?.freshContext !== true) return false;
+        const { turnItems } = yield* projectionStore.getThreadRecords(
+          input.threadId,
+          ["turnItems"],
+          {
+            turnItemRunIds: [opening.id],
+            turnItemTypes: ["user_message"],
+          },
+        );
+        return isScheduledFreshRun(opening, turnItems);
+      });
       let previousIsScheduled = false;
       if (
         previous !== undefined &&
@@ -2239,17 +2271,15 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      const skippedAsks = compactionMessageIds().has(run.userMessageId)
+      const untold = compactionMessageIds().has(run.userMessageId)
         ? []
-        : untoldSkips(
-            {
-              runs: projection.runs,
-              turnItems: projection.turnItems,
-              asks: projection.thread.asks,
-            },
-            run,
-            providerThread.id,
-          );
+        : (projection.thread.asks ?? []).filter(isSkipped);
+      // A fresh session knows no ask but its own, and a scheduled run's session never told the thread's agent.
+      const skippedAsks = run.freshContext
+        ? untold.filter((ask) => ask.source.runId === run.id)
+        : untold.length > 0 && (yield* continuesScheduledSession)
+          ? []
+          : untold;
       const skippedNote = skippedAsksNote(skippedAsks);
       let namedSkips = false;
       const turnContext = [
@@ -3541,6 +3571,9 @@ export const layer: Layer.Layer<
       if (!runningWrite.committed) {
         return;
       }
+      if (run.freshContext === true && !isScheduledFreshRun(run, projection.turnItems)) {
+        yield* input.onContextCleared ?? Effect.void;
+      }
       // The write merged in what an older run stored since this run read the thread.
       const [pendingBackgroundTasks] = runningWrite.storedEvents.flatMap(({ event }) =>
         event.type === "provider-thread.updated" ? [event.payload.pendingBackgroundTasks] : [],
@@ -3734,8 +3767,10 @@ export const layer: Layer.Layer<
           );
           if (namedSkips) {
             yield* (
-              input.onSkipsTold?.({ askIds: skippedAsks.map((ask) => ask.id), runId: run.id }) ??
-              Effect.void
+              input.onSkipsNamed?.({
+                askIds: skippedAsks.map((ask) => ask.id),
+                attemptId: attempt.id,
+              }) ?? Effect.void
             );
           }
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.

@@ -312,6 +312,7 @@ import {
   dismissOpenAsks,
   isAskAnswer,
   withdrawFailedRunAsks,
+  withoutToldSkips,
   threadAfterUserReply,
   withAskReplyStatus,
   withPageAskBinding,
@@ -923,7 +924,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ask.raise":
     case "thread.ask.withdraw":
     case "thread.ask.answer":
-    case "thread.ask.skips-told":
+    case "thread.ask.skips-named":
+    case "thread.ask.context-cleared":
     case "thread.ask.dismiss":
     case "thread.ask.page-version":
     case "thread.front-page.seen":
@@ -4516,21 +4518,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // A run that started after a failure and completed means the thread went on without a reply.
-  const endFailedRunAsks = Effect.fn("Orchestrator.endFailedRunAsks")(function* (
+  // A completed run was read, with the skips its prompt named. One that started after a failure also
+  // means the thread went on without a reply.
+  const settleAsksOfCompletedRun = Effect.fn("Orchestrator.settleAsksOfCompletedRun")(function* (
     threadId: ThreadId,
     run: OrchestrationV2Run,
   ) {
     const thread = yield* projectionStore.getThread(threadId);
     const current = thread.asks ?? [];
-    const asks = withdrawFailedRunAsks(current, run, yield* DateTime.now);
-    if (asks === current) return;
-    const message = (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: [run.userMessageId],
-    })).messages[0];
-    // Idle compaction and other maintenance run on their own; they do not answer a failure.
-    if (message === undefined || isNativeMaintenanceCommand(message)) return;
     const now = yield* DateTime.now;
+    const told = withoutToldSkips(current, run);
+    const withdrawn = withdrawFailedRunAsks(told, run, now);
+    const message =
+      withdrawn === told
+        ? undefined
+        : (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+            messageIds: [run.userMessageId],
+          })).messages[0];
+    // Idle compaction and other maintenance run on their own; they do not answer a failure.
+    const asks = message === undefined || isNativeMaintenanceCommand(message) ? told : withdrawn;
+    if (asks === current) return;
     yield* writeSystemEvents([
       {
         type: "thread.asks-updated",
@@ -20662,7 +20669,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.ask.raise":
       case "thread.ask.withdraw":
       case "thread.ask.answer":
-      case "thread.ask.skips-told":
+      case "thread.ask.skips-named":
+      case "thread.ask.context-cleared":
       case "thread.ask.dismiss":
       case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
@@ -21198,7 +21206,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
             command.type === "thread.ask.answer" ||
-            command.type === "thread.ask.skips-told" ||
+            command.type === "thread.ask.skips-named" ||
+            command.type === "thread.ask.context-cleared" ||
             command.type === "thread.ask.dismiss" ||
             // A page version that keeps no ask on a page that never asked.
             command.type === "thread.ask.page-version" ||
@@ -21981,9 +21990,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
           ),
         );
-        yield* threadDispatch.withLock(threadId, endFailedRunAsks(threadId, run)).pipe(
+        yield* threadDispatch.withLock(threadId, settleAsksOfCompletedRun(threadId, run)).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to end a failed run's ask", {
+            Effect.logWarning("Failed to settle the asks of a completed run", {
               threadId,
               runId: run.id,
               cause,

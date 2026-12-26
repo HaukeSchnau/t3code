@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
   GuestMessageId,
+  RunAttemptId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { THREAD_ASK_SHOWN_LIMIT, type ThreadAsk } from "@t3tools/contracts/threadAsks";
@@ -35,10 +36,12 @@ import {
   decideThreadAskCommand,
   dismissOpenAsks,
   quoteMissedReplies,
+  isSkipped,
   skippedAsksNote,
   threadAfterCancelledReply,
   threadAfterUserReply,
   withAskReplyStatus,
+  withoutToldSkips,
   withdrawFailedRunAsks,
   withPageAskBinding,
   type ThreadAskCommand,
@@ -282,14 +285,45 @@ describe("decideThreadAskCommand", () => {
       askId,
     });
     expect(skipped.asks?.at(0)).toMatchObject({ id: "ask-0", skipToldIn: null });
-    const told = decide(skipped, {
-      type: "thread.ask.skips-told",
-      commandId: CommandId.make("told"),
+    const attemptId = RunAttemptId.make("attempt-1");
+    const named = decide(skipped, {
+      type: "thread.ask.skips-named",
+      commandId: CommandId.make("prompted"),
       threadId,
       askIds: [askId],
-      runId: RunId.make("run-1"),
+      attemptId,
     });
-    expect(told.asks?.at(0)?.id).toBe("ask-1");
+    expect(named.asks?.at(0)?.id).toBe("ask-0");
+    // Another attempt of the run completes: the prompt that named the skip was replaced.
+    const other = { activeAttemptId: RunAttemptId.make("attempt-2") };
+    expect(withoutToldSkips(named.asks ?? [], other)).toBe(named.asks);
+    const heard = thread({
+      asks: [...withoutToldSkips(named.asks ?? [], { activeAttemptId: attemptId })],
+    });
+    expect(heard.asks?.at(0)?.skipToldIn).toBeUndefined();
+    expect(decide(heard, raise("new", page("render-new"))).asks?.at(0)?.id).toBe("ask-1");
+  });
+
+  it("keeps a skip from an agent whose conversation was cleared since it asked", () => {
+    const cleared = decide(
+      thread({ asks: [open("old", page("render-1"), 1), open("own", turnEnd("run-now"), 2)] }),
+      {
+        type: "thread.ask.context-cleared",
+        commandId: CommandId.make("prompted"),
+        threadId,
+        runId: RunId.make("run-now"),
+      },
+    );
+    const skipped = (from: OrchestrationV2AppThread) =>
+      dismissOpenAsks(from.asks ?? [], now)
+        .filter(isSkipped)
+        .map((ask) => ask.id);
+    expect(skipped(cleared)).toEqual(["own"]);
+    // The agent asks on that page again.
+    expect(skipped(decide(cleared, raise("p2", page("render-1"), "Pick one")))).toEqual([
+      "old",
+      "own",
+    ]);
   });
 
   it("keeps a lost question until the reply that answers it runs, outside the resolved ones", () => {

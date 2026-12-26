@@ -48,7 +48,8 @@ export type ThreadAskCommand = Extract<
       | "thread.ask.raise"
       | "thread.ask.withdraw"
       | "thread.ask.answer"
-      | "thread.ask.skips-told"
+      | "thread.ask.skips-named"
+      | "thread.ask.context-cleared"
       | "thread.ask.dismiss"
       | "thread.ask.page-version";
   }
@@ -69,7 +70,7 @@ function pageSendOf(
 /**
  * Keeps every open ask and only the newest resolved ones. A lost question stays while the reply
  * that answers it waits to run, since the agent gets the question from it with that reply. A skipped
- * one stays until a prompt told the agent.
+ * one stays until the agent heard of it.
  */
 function trimAsks(
   asks: ReadonlyArray<ThreadAsk>,
@@ -77,7 +78,7 @@ function trimAsks(
 ): Array<ThreadAsk> {
   const outsideBudget = (ask: ThreadAsk) =>
     ask.status === "open" ||
-    ask.skipToldIn === null ||
+    ask.skipToldIn !== undefined ||
     (ask.lostQuestion !== undefined &&
       ask.answeredBy !== undefined &&
       waitingReplyIds.has(ask.answeredBy));
@@ -113,10 +114,10 @@ const resolve = (
   now: DateTime.Utc,
 ): ThreadAsk => ({ ...ask, status, resolvedAt: DateTime.formatIso(now) });
 
-/** Ends an ask the user skipped. The agent has to hear of it, unless T3 raised it about a failure. */
+/** Ends an ask the user skipped. The agent has to hear of it when it was the one to ask. */
 const skip = (ask: ThreadAsk, now: DateTime.Utc): ThreadAsk => ({
   ...resolve(ask, "dismissed", now),
-  ...(ask.failedRun === undefined ? { skipToldIn: null } : {}),
+  ...(ask.failedRun === undefined && ask.outOfContext === undefined ? { skipToldIn: null } : {}),
 });
 
 /** The options with their ids. A label `previous` had keeps its id; a new one gets an unused id. */
@@ -300,7 +301,11 @@ export function decideThreadAskCommand(input: {
             open.source.runId === source.runId
             ? thread
             : withAsks(
-                asks.map((ask) => (ask === open ? { ...ask, source, text: command.text } : ask)),
+                asks.map((ask) => {
+                  if (ask !== open) return ask;
+                  const { outOfContext: _askedAgain, ...known } = ask;
+                  return { ...known, source, text: command.text };
+                }),
               );
         }
         next = [...asks, raised];
@@ -343,10 +348,25 @@ export function decideThreadAskCommand(input: {
         ? withAsks(asks.map((ask) => (answered(ask) ? resolve(ask, "answered", now) : ask)))
         : thread;
     }
-    case "thread.ask.skips-told": {
-      const told = (ask: ThreadAsk) => isSkipped(ask) && command.askIds.includes(ask.id);
-      return asks.some(told)
-        ? withAsks(asks.map((ask) => (told(ask) ? { ...ask, skipToldIn: command.runId } : ask)))
+    case "thread.ask.skips-named": {
+      const named = (ask: ThreadAsk) => isSkipped(ask) && command.askIds.includes(ask.id);
+      return asks.some(named)
+        ? withAsks(
+            asks.map((ask) => (named(ask) ? { ...ask, skipToldIn: command.attemptId } : ask)),
+          )
+        : thread;
+    }
+    case "thread.ask.context-cleared": {
+      const forgotten = (ask: ThreadAsk) =>
+        ask.source.runId !== command.runId && ask.outOfContext === undefined;
+      return asks.some(forgotten)
+        ? withAsks(
+            asks.map((ask) => {
+              if (!forgotten(ask)) return ask;
+              const { skipToldIn: _untold, ...known } = ask;
+              return { ...known, outOfContext: true };
+            }),
+          )
         : thread;
     }
     case "thread.ask.dismiss": {
@@ -753,9 +773,24 @@ export function withOpenAsks(
   return open.length === 0 ? prompt : `${prompt}\n\n${openAsksNote(open)}`;
 }
 
-/** Whether the user skipped the ask (Skip, or settling the thread) and the agent must hear. */
-export const isSkipped = (ask: ThreadAsk) =>
-  ask.status === "dismissed" && ask.skipToldIn !== undefined;
+/** Whether the user skipped the ask (Skip, or settling the thread) and the agent still has to hear. */
+export const isSkipped = (ask: ThreadAsk) => ask.skipToldIn !== undefined;
+
+/** The asks after `run` completed: the agent heard of the skips its last prompt named. */
+export function withoutToldSkips(
+  asks: ReadonlyArray<ThreadAsk>,
+  run: Pick<OrchestrationV2Run, "activeAttemptId">,
+): ReadonlyArray<ThreadAsk> {
+  const told = ({ skipToldIn }: ThreadAsk) =>
+    skipToldIn != null && skipToldIn === run.activeAttemptId;
+  return asks.some(told)
+    ? asks.map((ask) => {
+        if (!told(ask)) return ask;
+        const { skipToldIn: _told, ...heard } = ask;
+        return heard;
+      })
+    : asks;
+}
 
 /** Tells the agent which of its asks the user skipped, or "" without any. */
 export const skippedAsksNote = (skipped: ReadonlyArray<ThreadAsk>): string =>

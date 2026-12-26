@@ -14,8 +14,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadAsk } from "@t3tools/contracts/threadAsks";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,8 +28,13 @@ import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { agentMustGet, isAskAnswer, skippedAsksNote, withOpenAsks } from "./ThreadAskDecider.ts";
-import { untoldSkips } from "./untoldSkips.ts";
+import {
+  agentMustGet,
+  isAskAnswer,
+  isSkipped,
+  skippedAsksNote,
+  withOpenAsks,
+} from "./ThreadAskDecider.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -445,22 +449,16 @@ export const layer: Layer.Layer<
           const thread = yield* projections.getThread(input.threadId);
           const asks = isAskAnswer(message) ? thread.asks : undefined;
           const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
-          // Those no prompt named yet. A steer can go unread, so it leaves telling them to the next prompt too.
-          const isUnnamed = (ask: ThreadAsk) => ask.skipToldIn === null;
-          const skippedNote = thread.asks?.some(isUnnamed)
-            ? skippedAsksNote(
-                untoldSkips(
-                  {
-                    ...(yield* projections.getThreadRecords(input.threadId, ["runs", "turnItems"], {
-                      turnItemTypes: ["user_message"],
-                    })),
-                    asks: thread.asks.filter(isUnnamed),
-                  },
-                  run,
-                  loaded.providerThread.id,
-                ),
-              )
-            : "";
+          // The turn's prompt named the earlier ones. A steer can go unread, so the next prompt tells these too.
+          const skippedNote = skippedAsksNote(
+            (thread.asks ?? []).filter(
+              (ask) =>
+                isSkipped(ask) &&
+                ask.resolvedAt !== undefined &&
+                run.startedAt !== null &&
+                Date.parse(ask.resolvedAt) >= DateTime.toEpochMillis(run.startedAt),
+            ),
+          );
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,

@@ -1497,6 +1497,7 @@ describe("Fork: Answers To Asks", () => {
   it.effect("an answer that continues a scheduled run's session leaves the skip to the agent", () =>
     receipts(
       ...askedAndSkipped,
+      Story.advance("1 minute"),
       Story.when(
         Thread.send(t1, "check the build", {
           freshContext: true,
@@ -1656,6 +1657,45 @@ describe("Fork: Answers To Asks", () => {
       Story.emit(Provider.turnCompleted(t1)),
       Story.when(Thread.send(t1, "go on")),
       Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a prompt dropped by a restart with a command told the agent nothing of a skip", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "first try")),
+      Story.turnStarts(t1, hears("first try")),
+      Story.when(Thread.send(t1, "/context", { deliveryIntent: "restart" })),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.turnStarts(t1, /^\/context$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a skip long after a cleared conversation asked reaches it", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "a new task", { freshContext: true })),
+      Story.turnStarts(t1, /^a new task$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "ask me")),
+      Story.turnStarts(t1, /^ask me$/),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "something else")),
+      Story.turnStarts(t1, /something else/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(skipAsk),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "and on")),
+      Story.turnStarts(t1, /^and on$/),
     ),
   );
 

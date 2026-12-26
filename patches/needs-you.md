@@ -128,17 +128,20 @@ declare what they need, and nothing reads their messages for questions.
   attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
   a reply to a stale session, so it must leave the asks to that reply.
 - Skip means: don't do it and don't ask again. Settling the thread means the same for all it asked.
-  Skipping wakes no idle agent. The agent hears of it at least once (`untoldSkips.ts`): every prompt of
-  the conversation that raised the ask names it (`skippedAsksNote`) until a run whose prompt did so
-  completed there. The ask records that run (`skipToldIn`, `thread.ask.skips-told`). A prompt that was
-  dropped, replaced by a restart or failed never completed, so the next one tells it again. A steer
-  names what no prompt named yet and records nothing, since it can go unread; several steers in one
-  turn repeat it. Told twice, a skip costs a line; told never, the agent does what the user declined.
-  A command's prompt, a scheduled run's own session and a conversation cleared since the ask bring
-  nothing and count for nothing. An ask a skip ended stays outside the budget of resolved asks until
-  a prompt named it. A dismissed failed run's ask brings no note, since T3 raised it, nor does an ask
-  dismissed before the record existed. An agent that rewords an open ask keeps its id, so a menu
-  opened on the old words skips the new ones: that errs on the side of not doing it.
+  Skipping wakes no idle agent. The agent hears of it at least once: told twice, a skip costs a line;
+  told never, the agent does what the user declined. So the ask carries what is still owed, and nothing
+  infers it from the thread's history, which a start reads only in part. `skipToldIn` is there from the
+  skip on, as null. Every prompt of the conversation names the skips still owed (`skippedAsksNote`) and
+  leaves its attempt there once the provider took it (`thread.ask.skips-named`). The field goes when that
+  very attempt completes (`withoutToldSkips`). A prompt that was dropped, failed or replaced by a restart
+  never completes, so the next one names the skip again. A steer names what was skipped during its turn
+  and records nothing, since it can go unread; several steers in one turn repeat it.
+  A command's prompt and a scheduled run's own session name nothing and settle nothing. A run that opens
+  a cleared conversation puts every earlier ask out of context (`thread.ask.context-cleared`,
+  `outOfContext`), so no skip of it is owed; a page the agent asks on again is back in. An ask still owed
+  stays outside the budget of resolved asks. A failed run's ask owes nothing, since T3 raised it, nor
+  does an ask dismissed before the field existed. An agent that rewords an open ask keeps its id, so a
+  menu opened on the old words skips the new ones: that errs on the side of not doing it.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
   Editing the queued reply into a command does the same, since a command answers no ask. An ask
@@ -672,7 +675,7 @@ Upstream-owned hooks:
   `latestRunStartedByUser` and `lastSnoozeWakeAt` on the shell; `pendingGuestMessageAt` on the shell, so a guest's message
   sorts by when it waits; `card` on the pending request summary so clients can tell a secret or
   link card from a question; client command `thread.ask.dismiss`; internal commands
-  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.skips-told`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
+  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.skips-named`, `thread.ask.context-cleared`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
   carrying the thread like `thread.guest-share-updated`. `baseSchemas.ts` adds `ThreadAskId`.
 - `apps/server/src/orchestration-v2/Orchestrator.ts`: dispatches the ask commands, answers the
   asks a message names in `dispatchMessage` in the same commit as the message, reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses
