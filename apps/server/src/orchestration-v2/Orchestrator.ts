@@ -544,9 +544,20 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+type ThreadMetadataUpdateCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.metadata.update" }
+> & {
+  /** Set only by the usage-limit recovery, for a scheduled run; the client schema has no such field. */
+  readonly scheduledAt?: string | undefined;
+};
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "thread.metadata.update" }
+    >
+  | RunInterruptCommand
+  | ThreadMetadataUpdateCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -600,6 +611,7 @@ export interface OrchestratorV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
+    readonly scheduledAt?: string | undefined;
   }) => Effect.Effect<void, OrchestratorV2Error>;
   /** Recheck explicit unsettle and new PR watches under the thread lock before settling. */
   readonly settleThreadIfUnchanged: (input: {
@@ -5913,7 +5925,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
-      OrchestrationV2ServerCommand,
+      DispatchCommand,
       {
         readonly type:
           | "thread.archive"
@@ -6548,11 +6560,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const cancels =
         command.limitRecovery.autoResume === false && command.limitRecovery.snooze !== true;
-      if (
-        thread.settledOverride === "settled" &&
-        command.limitRecovery.scheduledAt === undefined &&
-        !cancels
-      ) {
+      if (thread.settledOverride === "settled" && command.scheduledAt === undefined && !cancels) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -6870,6 +6878,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
               ? thread.limitRecovery
               : null;
+          // A client's choice doesn't say that the run was scheduled.
+          const scheduledAt = command.scheduledAt ?? previousRecovery?.scheduledAt;
           const limitRecovery =
             command.limitRecovery === undefined
               ? thread.limitRecovery
@@ -6880,10 +6890,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
-                    // A client's choice doesn't say that the run was scheduled.
-                    ...(previousRecovery?.scheduledAt === undefined
-                      ? {}
-                      : { scheduledAt: previousRecovery.scheduledAt }),
+                    ...(scheduledAt === undefined ? {} : { scheduledAt }),
                     requestId: command.commandId,
                   };
           return {
@@ -21889,7 +21896,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           let command = {
             type: "thread.metadata.update",
             ...input,
-            ...(userSnoozed ? { limitRecovery: { ...input.limitRecovery, snooze: false } } : {}),
+            // The user can also settle the thread after the sweep; a snooze has no place there.
+            ...(userSnoozed || thread.settledOverride === "settled"
+              ? { limitRecovery: { ...input.limitRecovery, snooze: false } }
+              : {}),
           } as const;
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)

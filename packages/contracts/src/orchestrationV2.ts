@@ -558,7 +558,6 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
-  scheduledAt: Schema.optional(IsoDateTime),
 }).check(
   Schema.makeFilter(
     (update) =>

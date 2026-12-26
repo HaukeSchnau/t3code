@@ -82,6 +82,7 @@ const makeSweep = Effect.gen(function* () {
             commandId: command.commandId,
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,
+            scheduledAt: thread.scheduledAt,
           });
         } else {
           yield* threads.dispatch(command);

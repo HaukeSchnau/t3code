@@ -72,7 +72,6 @@ export function limitRecoveryCommand(
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
         snooze: snoozes,
-        ...(thread.scheduledAt === undefined ? {} : { scheduledAt: thread.scheduledAt }),
       },
     };
   }

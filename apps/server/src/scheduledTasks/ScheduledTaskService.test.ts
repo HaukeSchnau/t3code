@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  OrchestrationV2Command,
   type OrchestrationV2Run,
   ProjectId,
   ProviderInstanceId,
@@ -60,6 +61,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
+const decodeClientCommand = Schema.decodeUnknownEffect(OrchestrationV2Command);
 
 const awaitRunningTurn = (
   threadManagement: ThreadManagementService.ThreadManagementService["Service"],
@@ -1159,6 +1161,7 @@ const BACKUP = "Check the backup";
 
 it.effect.each([
   { meanwhile: "the user settles the thread", resumes: [LIST] },
+  { meanwhile: "the user settles the thread as the recovery arms", resumes: [LIST] },
   { meanwhile: "a question waits for the user", resumes: [LIST] },
   { meanwhile: "an ask waits for the user", resumes: [LIST] },
   { meanwhile: "another task's prompt hits the limit", resumes: [BACKUP] },
@@ -1303,6 +1306,23 @@ it.effect.each([
         yield* endRun(yield* Fiber.join(first), resetAt);
         // Nothing is armed yet, so the list promises nothing.
         yield* listed({ [LIST]: "failed" });
+        if (meanwhile === "the user settles the thread as the recovery arms") {
+          yield* threads.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make("settle"),
+            threadId,
+          });
+          // The sweep read the thread before it was settled, so it still asks for a snooze.
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+          yield* orchestrator.autoArmLimitRecovery({
+            commandId: CommandId.make("arm"),
+            threadId,
+            limitRecovery: { runId: runs[0]!.id, resetAt, autoResume: true, snooze: true },
+            scheduledAt: DateTime.formatIso(runs[0]!.requestedAt),
+          });
+          assert.isNull((yield* threads.getThreadShell(threadId))?.snoozedUntil ?? null);
+        }
         yield* TestClock.adjust("10 seconds");
         if (autoResume) {
           const [waiting] = yield* listed({ [LIST]: "limited" });
@@ -1337,6 +1357,22 @@ it.effect.each([
               autoResume: false,
             },
           });
+          if (meanwhile.startsWith("the user settles")) {
+            // As a client could send it: only the server's recovery arms a settled thread.
+            const rearm = yield* decodeClientCommand({
+              type: "thread.metadata.update",
+              commandId: "rearm",
+              threadId,
+              scheduledAt: resetAt,
+              limitRecovery: {
+                runId: limitRecovery!.runId,
+                resetAt,
+                autoResume: true,
+                scheduledAt: resetAt,
+              },
+            });
+            yield* threads.dispatch(rearm).pipe(Effect.flip);
+          }
         } else if (meanwhile.endsWith("waits for the user")) {
           assert.isNull((yield* threads.getThreadShell(threadId))?.snoozedUntil ?? null);
         }
