@@ -347,7 +347,8 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
               color={theme.secondary}
               layout={{ paddingLeft: 48, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
             >
-              {m(msg("No checks reported."))}
+              {/* A host that couldn't read its checks says why in a placeholder. */}
+              {pr.checks[0]?.description ?? m(msg("No checks reported."))}
             </Text>
           ) : null}
           <CardRow

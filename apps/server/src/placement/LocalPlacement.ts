@@ -86,10 +86,8 @@ const PEAK_HISTORY_MS = 14 * 24 * 60 * 60_000;
 // A thread whose slice still runs changed within this; a dev server can run on in it for days.
 const SLICE_OWNER_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
-// An admitted start counts at a full agent's size until its agent shows in the host's memory, as
-// a launch placement sent does (`SENT_LAUNCH_TTL_MS`), so a burst cannot all fit into the room of
-// one agent. Longer holds back turns while memory is plentiful: on 14 Dec dev-hauke sized an agent
-// at 5.7 GiB with 17.8 GiB free, three starts per window.
+// An admitted start holds room (`startingAgents`) until its agent shows in the host's memory, so a
+// burst cannot all fit into the room of one agent.
 const START_SETTLE_MS = 20_000;
 // How often a waiting thread's reason may be rewritten with the memory agents have left.
 const ROOM_WAIT_REFRESH_MS = 60_000;
@@ -506,6 +504,7 @@ const make = Effect.gen(function* () {
       // Waiting threads hold a preparing or starting run, but start no agent until admitted.
       launchesInFlight:
         preparing + starting + (yield* Ref.get(admitted)) + (yield* arrivingTurns(now)),
+      startingAgents: starting,
       waiting: queued.size + startsQueued.size,
       worlds: exposedWorlds,
       // The hydrate route refuses below full access, so a host under a lower ceiling says so.
@@ -700,7 +699,15 @@ const make = Effect.gen(function* () {
       waitingStarts,
       starts.filter((start) => !admitted.has(start.runId)),
     );
-    return { admitted: admittedStarts.size, note };
+    const placed = yield* Ref.get(waiters);
+    const line = queue.filter((entry) =>
+      "start" in entry ? !admitted.has(entry.start.runId) : placed.has(entry.waiter.threadId),
+    );
+    return {
+      admitted: admittedStarts.size,
+      note,
+      line: line.map((entry) => ("start" in entry ? entry.start.runId : null)),
+    };
   });
 
   const reservedStarts = Ref.get(startReservations).pipe(
@@ -799,10 +806,14 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Shows each thread whose turn waits for memory why, with what agents have left, and clears the
-   * wait of every thread whose turn no longer waits.
+   * Shows each thread whose turn waits for memory why, with what agents have left and how many
+   * go first, and clears the wait of every thread whose turn no longer waits.
    */
-  const showRoomWaits = Effect.fn("LocalPlacement.showRoomWaits")(function* (note: string | null) {
+  const showRoomWaits = Effect.fn("LocalPlacement.showRoomWaits")(function* (
+    note: string | null,
+    /** Who waits, first in line first; null for a placed thread. */
+    line: ReadonlyArray<RunId | null>,
+  ) {
     const shown = yield* readShownWaits;
     const firstByThread = new Map<ThreadId, EffectOutbox.WaitingTurnStart>();
     for (const start of yield* Ref.get(waitingStarts)) {
@@ -810,8 +821,9 @@ const make = Effect.gen(function* () {
     }
     const label = (yield* environment.getDescriptor).label;
     const now = yield* Clock.currentTimeMillis;
-    const reason = note ?? "has no room";
     for (const [threadId, start] of firstByThread) {
+      const ahead = line.indexOf(start.runId);
+      const reason = `${ahead > 0 ? `${ahead} ahead in line; ` : ""}${note ?? "has no room"}`;
       const current = shown.get(threadId);
       if (
         current?.runId === start.runId &&
@@ -845,10 +857,10 @@ const make = Effect.gen(function* () {
 
   // One check per interval for the life of the server; a failed check is no room this time.
   yield* Effect.gen(function* () {
-    const { admitted: started, note } = yield* admission.withPermits(1)(admitWaiting(true));
+    const { admitted: started, note, line } = yield* admission.withPermits(1)(admitWaiting(true));
     if (started > 0) yield* outbox.notifyAvailable(["turns"], started);
     if (note !== null) yield* Ref.set(waitingNote, note);
-    yield* showRoomWaits(note);
+    yield* showRoomWaits(note, line);
     yield* dropEndedForcedStarts;
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Placement could not check for room", cause)),
