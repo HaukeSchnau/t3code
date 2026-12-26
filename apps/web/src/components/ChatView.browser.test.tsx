@@ -2167,12 +2167,17 @@ it("keeps what the reader does on the page while its next version loads behind i
     return later(run, ms, ...args);
   }) as typeof window.setTimeout);
   using _next = installFakeEnvironment([{ ...thread, frontPage: next }]);
-  await vi.waitFor(() => expect(turns).toHaveLength(1));
+  // Late messages of the hidden page arrive within the settle time, and it may report its height twice.
+  const takeTurn = async () => {
+    await vi.waitFor(() => expect(turns).not.toHaveLength(0));
+    await new Promise<void>((resolve) => later(resolve, FRONT_PAGE_SETTLE_MS));
+    act(() => turns.splice(0).forEach((run) => run()));
+  };
+  await vi.waitFor(() => expect(turns).not.toHaveLength(0));
   await userEvent.click(tick);
   await vi.waitFor(() => expect(saved).toHaveBeenCalledWith({ done: "yes" }));
-  act(() => turns[0]!());
-  await vi.waitFor(() => expect(turns).toHaveLength(2));
-  act(() => turns[1]!());
+  await takeTurn();
+  await takeTurn();
   await expect.element(page.getByTitle("Status", { exact: true })).not.toBeInTheDocument();
   // An assertion can't look into a sandboxed frame. An action can, and waits for what it needs.
   await frame("Status 2").getByText("Done: yes").hover();

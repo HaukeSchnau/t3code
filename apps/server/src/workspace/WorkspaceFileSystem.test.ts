@@ -632,6 +632,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             spawner
               .exitCode(ChildProcess.make("prlimit", [`--pid=${process.pid}`, `--fsize=${soft}:`]))
               .pipe(Effect.orDie);
+          // Node ignores the signal this limit sends, until another test file in this worker takes and
+          // drops a listener for it; then the first write past the limit would kill the worker.
+          const ignoreSignal = () => {};
+          yield* Effect.acquireRelease(
+            Effect.sync(() => process.on("SIGXFSZ", ignoreSignal)),
+            () => Effect.sync(() => process.off("SIGXFSZ", ignoreSignal)),
+          );
 
           // An autosave names the text it replaces; "Save" over a changed file names none.
           for (const ifRevisions of [[fileContentRevision(before)], undefined]) {
