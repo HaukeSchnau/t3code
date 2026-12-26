@@ -312,6 +312,7 @@ import {
   dismissOpenAsks,
   isAskAnswer,
   withdrawFailedRunAsks,
+  threadAfterClear,
   withHeardSkips,
   threadAfterUserReply,
   withAskReplyStatus,
@@ -925,7 +926,6 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ask.withdraw":
     case "thread.ask.answer":
     case "thread.ask.skips-named":
-    case "thread.ask.context-cleared":
     case "thread.ask.dismiss":
     case "thread.ask.page-version":
     case "thread.front-page.seen":
@@ -4195,7 +4195,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
-      const thread = yield* threadWithLastResult(projection, queuedMessage);
+      const withLastResult = yield* threadWithLastResult(projection, queuedMessage);
+      const thread =
+        freshContext && queuedMessage.scheduledTaskId === undefined
+          ? threadAfterClear(withLastResult, queuedRun.id, now)
+          : withLastResult;
       yield* writeSystemEvents(
         [
           ...(thread === projection.thread
@@ -11289,6 +11293,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    const ordinal = nextRunOrdinal(projection);
+    const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
+    // Before the thread is written again below, which carries the asks along.
+    if (supersedesForkTransfer) {
+      const cleared = threadAfterClear(projection.thread, runId, now);
+      if (cleared !== projection.thread) {
+        const event = yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.asks-updated",
+          threadId: command.threadId,
+          providerInstanceId: cleared.providerInstanceId,
+          occurredAt: now,
+          payload: cleared,
+        });
+        projection = applyToProjection(projection, event);
+      }
+    }
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
       projection.thread.providerInstanceId !== modelSelection.instanceId
@@ -11325,8 +11348,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "A fresh session can't start while a fork or merge is still being applied.",
       });
     }
-    const ordinal = nextRunOrdinal(projection);
-    const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
     const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
     const rootNodeId = idAllocator.derive.rootNode({ runId });
     const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
@@ -20670,7 +20691,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.ask.withdraw":
       case "thread.ask.answer":
       case "thread.ask.skips-named":
-      case "thread.ask.context-cleared":
       case "thread.ask.dismiss":
       case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
@@ -21207,7 +21227,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.ask.withdraw" ||
             command.type === "thread.ask.answer" ||
             command.type === "thread.ask.skips-named" ||
-            command.type === "thread.ask.context-cleared" ||
             command.type === "thread.ask.dismiss" ||
             // A page version that keeps no ask on a page that never asked.
             command.type === "thread.ask.page-version" ||

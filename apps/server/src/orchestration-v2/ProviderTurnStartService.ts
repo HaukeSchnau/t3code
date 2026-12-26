@@ -450,16 +450,11 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
-/** What a start tells the thread's asks. Neither can fail the start. */
-export interface AskRecords {
-  /** The provider took the attempt's prompt, which named these skipped asks. */
-  readonly onSkipsNamed?: (named: {
-    readonly askIds: ReadonlyArray<ThreadAskId>;
-    readonly attemptId: RunAttemptId;
-  }) => Effect.Effect<void>;
-  /** The run opened a cleared conversation, which knows no ask but its own. */
-  readonly onContextCleared?: Effect.Effect<void>;
-}
+/** Records that the provider took the attempt's prompt, which named these skipped asks. */
+export type OnSkipsNamed = (named: {
+  readonly askIds: ReadonlyArray<ThreadAskId>;
+  readonly attemptId: RunAttemptId;
+}) => Effect.Effect<void>;
 
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
@@ -467,8 +462,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
-    readonly onSkipsNamed?: AskRecords["onSkipsNamed"];
-    readonly onContextCleared?: AskRecords["onContextCleared"];
+    readonly onSkipsNamed?: OnSkipsNamed;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1132,8 +1126,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
-        readonly onSkipsNamed?: AskRecords["onSkipsNamed"];
-        readonly onContextCleared?: AskRecords["onContextCleared"];
+        readonly onSkipsNamed?: OnSkipsNamed;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
@@ -1163,10 +1156,6 @@ export const layer: Layer.Layer<
         }
       }
       captureStartingRun(run);
-      // Before anything can fail or stop: the conversation stays cleared then too.
-      if (run.freshContext === true && !isScheduledFreshRun(run, projection.turnItems)) {
-        yield* input.onContextCleared ?? Effect.void;
-      }
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -2263,10 +2252,8 @@ export const layer: Layer.Layer<
       const untold = compactionMessageIds().has(run.userMessageId)
         ? []
         : (projection.thread.asks ?? []).filter(isSkipped);
-      // A fresh session knows no ask but its own, and a scheduled run's session never told the thread's agent.
-      const skippedAsks = run.freshContext
-        ? untold.filter((ask) => ask.source.runId === run.id)
-        : untold.length > 0 && (yield* inScheduledSession(projectionStore, run, providerThread))
+      const skippedAsks =
+        untold.length > 0 && (yield* inScheduledSession(projectionStore, run, providerThread))
           ? []
           : untold;
       const skippedNote = skippedAsksNote(skippedAsks);

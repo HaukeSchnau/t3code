@@ -39,6 +39,7 @@ import {
   quoteMissedReplies,
   isSkipped,
   skippedAsksNote,
+  threadAfterClear,
   threadAfterCancelledReply,
   threadAfterUserReply,
   withAskReplyStatus,
@@ -310,25 +311,22 @@ describe("decideThreadAskCommand", () => {
   });
 
   it("keeps a skip from an agent whose conversation was cleared since it asked", () => {
-    const cleared = decide(
-      thread({ asks: [open("old", page("render-1"), 1), open("own", turnEnd("run-now"), 2)] }),
-      {
-        type: "thread.ask.context-cleared",
-        commandId: CommandId.make("prompted"),
-        threadId,
-        runId: RunId.make("run-now"),
-      },
+    const cleared = threadAfterClear(
+      thread({ asks: [open("old", page("render-1"), 1)] }),
+      RunId.make("run-now"),
+      now,
     );
+    const withOwn = thread({ asks: [...(cleared.asks ?? []), open("own", turnEnd("run-now"), 2)] });
     const skipped = (from: OrchestrationV2AppThread) =>
-      dismissOpenAsks(from.asks ?? [], now)
-        .filter(isSkipped)
+      decide(from, { type: "thread.ask.dismiss", commandId: CommandId.make("skip-all"), threadId })
+        .asks?.filter(isSkipped)
         .map((ask) => ask.id);
-    expect(skipped(cleared)).toEqual(["own"]);
+    expect(skipped(withOwn)).toEqual(["own"]);
     // A rewind to before the clearing run brings the old ask back and takes that run's own away.
-    const rewound = asksAfterRewind(cleared.asks ?? [], new Set([RunId.make("run-now")]));
+    const rewound = asksAfterRewind(withOwn.asks ?? [], new Set([RunId.make("run-now")]));
     expect(skipped(thread({ asks: [...rewound] }))).toEqual(["old"]);
     // The agent asks on that page again.
-    expect(skipped(decide(cleared, raise("p2", page("render-1"), "Pick one")))).toEqual([
+    expect(skipped(decide(withOwn, raise("p2", page("render-1"), "Pick one")))).toEqual([
       "old",
       "own",
     ]);

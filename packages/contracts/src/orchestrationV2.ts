@@ -4470,13 +4470,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     askIds: Schema.Array(ThreadAskId),
     attemptId: RunAttemptId,
   }),
-  /** The run opened a cleared conversation, which knows no ask but its own. */
-  Schema.Struct({
-    type: Schema.Literal("thread.ask.context-cleared"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    runId: RunId,
-  }),
   /**
    * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the
    * line it asks, "" when it withdraws the ask, absent when it keeps the page's ask. The page's ask

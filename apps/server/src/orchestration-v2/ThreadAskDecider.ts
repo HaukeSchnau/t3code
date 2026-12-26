@@ -49,7 +49,6 @@ export type ThreadAskCommand = Extract<
       | "thread.ask.withdraw"
       | "thread.ask.answer"
       | "thread.ask.skips-named"
-      | "thread.ask.context-cleared"
       | "thread.ask.dismiss"
       | "thread.ask.page-version";
   }
@@ -356,15 +355,6 @@ export function decideThreadAskCommand(input: {
           )
         : thread;
     }
-    case "thread.ask.context-cleared": {
-      const forgotten = (ask: ThreadAsk) =>
-        ask.source.runId !== command.runId && ask.outOfContext === undefined;
-      return asks.some(forgotten)
-        ? withAsks(
-            asks.map((ask) => (forgotten(ask) ? { ...ask, outOfContext: command.runId } : ask)),
-          )
-        : thread;
-    }
     case "thread.ask.dismiss": {
       const dismissed = (ask: ThreadAsk) =>
         ask.status === "open" && (command.askId === undefined || ask.id === command.askId);
@@ -396,7 +386,7 @@ export function dismissOpenAsks(
   now: DateTime.Utc,
 ): ReadonlyArray<ThreadAsk> {
   return asks.some((ask) => ask.status === "open")
-    ? asks.map((ask) => (ask.status === "open" ? skip(ask, now) : ask))
+    ? asks.map((ask) => (ask.status === "open" ? resolve(ask, "dismissed", now) : ask))
     : asks;
 }
 
@@ -769,7 +759,7 @@ export function withOpenAsks(
   return open.length === 0 ? prompt : `${prompt}\n\n${openAsksNote(open)}`;
 }
 
-/** Whether the user skipped the ask (Skip, or settling the thread) and the agent still has to hear. */
+/** Whether the user skipped the ask and the agent still has to hear. */
 export const isSkipped = (ask: ThreadAsk) =>
   ask.skipToldIn !== undefined && ask.outOfContext === undefined;
 
@@ -787,6 +777,23 @@ export function withHeardSkips(
         return { ...told, skipHeardIn: run.id };
       })
     : asks;
+}
+
+/** The thread as `runId` opens a cleared conversation, which knows no ask but its own. */
+export function threadAfterClear(
+  thread: OrchestrationV2AppThread,
+  runId: RunId,
+  now: DateTime.Utc,
+): OrchestrationV2AppThread {
+  const asks = thread.asks ?? [];
+  const forgotten = (ask: ThreadAsk) => ask.outOfContext === undefined;
+  return asks.some(forgotten)
+    ? {
+        ...thread,
+        asks: asks.map((ask) => (forgotten(ask) ? { ...ask, outOfContext: runId } : ask)),
+        updatedAt: now,
+      }
+    : thread;
 }
 
 /**

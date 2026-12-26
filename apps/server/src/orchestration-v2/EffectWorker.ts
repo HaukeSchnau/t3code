@@ -133,36 +133,30 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    /** A lost record only tells the agent of a skip again, or of an old one, so it never fails the start. */
-    const recordOnAsks = (command: Parameters<typeof threads.dispatch>[0]) =>
-      threads.dispatch(command).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to record on the asks what a start told the agent", {
-            commandId: command.commandId,
-            cause,
-          }),
-        ),
-        Effect.asVoid,
-      );
-    const askRecords = (
-      { id, threadId }: EffectOutbox.OrchestrationEffectV2,
-      runId: RunId,
-    ): ProviderTurnStartService.AskRecords => ({
-      onSkipsNamed: ({ askIds, attemptId }) =>
-        recordOnAsks({
-          type: "thread.ask.skips-named",
-          commandId: CommandId.make(`${id}:skips-named:${attemptId}`),
-          threadId,
-          askIds,
-          attemptId,
-        }),
-      onContextCleared: recordOnAsks({
-        type: "thread.ask.context-cleared",
-        commandId: CommandId.make(`${id}:context-cleared:${runId}`),
+    /** A lost record only tells the agent of a skip again, so it never fails the prompt that went out. */
+    const recordSkipsNamed =
+      ({
+        id,
         threadId,
-        runId,
-      }),
-    });
+      }: EffectOutbox.OrchestrationEffectV2): ProviderTurnStartService.OnSkipsNamed =>
+      ({ askIds, attemptId }) =>
+        threads
+          .dispatch({
+            type: "thread.ask.skips-named",
+            commandId: CommandId.make(`${id}:skips-named:${attemptId}`),
+            threadId,
+            askIds,
+            attemptId,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to record the skipped asks a prompt named", {
+                threadId,
+                cause,
+              }),
+            ),
+            Effect.asVoid,
+          );
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -175,7 +169,7 @@ export const layerExecutor: Layer.Layer<
           runId,
           willRetry,
           launchSlot,
-          ...askRecords(effect, runId),
+          onSkipsNamed: recordSkipsNamed(effect),
         })
         .pipe(
           Effect.catchCauseIf(

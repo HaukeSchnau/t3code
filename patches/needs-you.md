@@ -127,8 +127,8 @@ declare what they need, and nothing reads their messages for questions.
   continuations (Resume, automatic retries), commands (`isSlashCommand`) and messages with no text,
   attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
   a reply to a stale session, so it must leave the asks to that reply.
-- Skip means: don't do it and don't ask again. Settling the thread means the same for all it asked.
-  Skipping wakes no idle agent. The agent hears of it at least once: told twice, a skip costs a line;
+- Skip means: don't do it and don't ask again. Settling the thread ends its asks too, but declines
+  nothing: the user is done with the thread, and may still say yes in it. Skipping wakes no idle agent. The agent hears of it at least once: told twice, a skip costs a line;
   told never, the agent does what the user declined. So the ask carries what is still owed, and nothing
   infers it from the thread's history, which a start reads only in part:
   - `skipToldIn` is there from the skip on, as null. Every prompt of the conversation names the skips
@@ -138,7 +138,7 @@ declare what they need, and nothing reads their messages for questions.
   - `skipHeardIn` takes its place when that very attempt completes (`withHeardSkips`). A rewind of that
     run owes the skip again (`asksAfterRewind`).
   - `outOfContext` marks an ask the agent doesn't know: from before a cleared conversation
-    (`thread.ask.context-cleared`, at the start of the run, so also when that run fails), or asked in a
+    (`threadAfterClear`, in the commit that starts the run, so also when that run stops or fails), or asked in a
     run since rewound. Nothing is owed on it. A rewind of the clearing run, or the agent asking on that
     page again, brings it back.
 
@@ -682,7 +682,7 @@ Upstream-owned hooks:
   `latestRunStartedByUser` and `lastSnoozeWakeAt` on the shell; `pendingGuestMessageAt` on the shell, so a guest's message
   sorts by when it waits; `card` on the pending request summary so clients can tell a secret or
   link card from a question; client command `thread.ask.dismiss`; internal commands
-  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.skips-named`, `thread.ask.context-cleared`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
+  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.skips-named`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
   carrying the thread like `thread.guest-share-updated`. `baseSchemas.ts` adds `ThreadAskId`.
 - `apps/server/src/orchestration-v2/Orchestrator.ts`: dispatches the ask commands, answers the
   asks a message names in `dispatchMessage` in the same commit as the message, reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses

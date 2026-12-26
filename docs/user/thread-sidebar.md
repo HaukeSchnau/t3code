@@ -92,7 +92,7 @@ the others keep waiting.
 On web and desktop, **Skip** is on the row when you hover it, in the thread's menu, and on
 the line at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. It
 ends the one question you see there; when the agent asked more, the next one takes its place.
-Settling a thread skips all it asked. A later turn that ends without a question leaves an earlier one
+Settling a thread ends all it asked, but tells the agent nothing. A later turn that ends without a question leaves an earlier one
 open.
 
 A snoozed thread leaves **Needs you** until it wakes, and wakes early when an agent asks something
