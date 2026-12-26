@@ -225,13 +225,13 @@ describe("provider projection", () => {
     { name: "stamped missing", status: "missing", text: lostAsk.text },
     { name: "stamped answered", status: "answered", text: lostAsk.text },
     { name: "stamped dismissed", status: "dismissed", text: lostAsk.text },
-    { name: "naming another line", status: "open", text: "Deploy now?" },
+    { name: "naming another question", status: "open", text: "Deploy now?" },
   ] as const)(
     "never quotes a lost question as the answer of a reply whose record is $name",
     ({ status, text }) => {
       const reply = askReplyMessage(lostAsk, "Tonight");
       const [record] = reply.context.records as ReadonlyArray<ComposerContextRecord>;
-      const records = [{ ...record!, status, text } as ComposerContextRecord];
+      const records = [{ ...record!, status, text, question: text } as ComposerContextRecord];
       const projected = projectComposerContextForProvider({
         text: reply.text,
         records,

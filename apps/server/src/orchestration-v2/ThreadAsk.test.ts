@@ -37,6 +37,7 @@ import {
   formatComposerContextReference,
   withAskReply,
   askRepliesMessage,
+  projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -908,9 +909,103 @@ it.effect("an objection stays with its decision, answers no ask and goes with it
     assert.deepEqual(yield* objections, [
       { decision: "Merged the phone fix by hand", messageId: MessageId.make("object") },
     ]);
+    // The server delivers a stored message again under another command, such as an unread steer.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:object:again"),
+      threadId,
+      messageId: MessageId.make("object"),
+      text: "I object to this.",
+      context: { version: 1, records: [objecting] },
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "queue_after_active" },
+    });
+    assert.equal((yield* objections)?.length, 1);
     // The page's own ask would otherwise take this send as its answer.
     assert.deepEqual(yield* openAskIds, ["page:status"]);
     yield* cancelQueued(orchestrator, "object");
     assert.deepEqual(yield* objections, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a queued message whose words the user edits answers and objects to nothing", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const thread = projections.getThread(threadId);
+    const answers = Effect.map(thread, ({ asks }) => asks?.map((ask) => [ask.status, ask.answer]));
+    const edit = (messageId: string, change: (text: string) => string, revision = "1") =>
+      Effect.gen(function* () {
+        const { messages } = yield* projections.getThreadProjection(threadId);
+        const message = messages.find(({ id }) => id === messageId)!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make(`edit:${messageId}:${revision}`),
+          threadId,
+          runId: message.runId!,
+          text: change(message.text),
+          ...(message.context === undefined ? {} : { context: message.context }),
+        });
+        const edited = (yield* projections.getThreadProjection(threadId)).messages.find(
+          ({ id }) => id === messageId,
+        )!;
+        return projectComposerContextForProvider({
+          text: edited.text,
+          records: edited.context?.records ?? [],
+        });
+      });
+    yield* send(orchestrator, "first");
+    yield* raisePageAsk(orchestrator, "layout");
+    yield* raisePageAsk(orchestrator, "color");
+    const ask = (id: string) => ({
+      id: ThreadAskId.make(id),
+      text: `Pick one of 3 layouts (${id})`,
+    });
+    yield* send(orchestrator, "picked", {
+      queued: true,
+      ...askRepliesMessage([
+        { ask: ask("layout"), text: "Timeline", choiceIds: ["option:Timeline"] },
+        { ask: ask("color"), text: "You decide", decide: true },
+      ]),
+    });
+    // Saving it as it was, or with another model, leaves the answers alone.
+    yield* edit("picked", (text) => text);
+    assert.deepEqual(yield* answers, [
+      ["answered", { choiceIds: ["option:Timeline"] }],
+      ["answered", { decide: true }],
+    ]);
+    const prompt = yield* edit("picked", (text) => text.replace("You decide", "Blue"), "2");
+    assert.equal(
+      prompt,
+      "Answer to: Pick one of 3 layouts (layout) Timeline\n\nAnswer to: Pick one of 3 layouts (color) Blue",
+    );
+    assert.deepEqual(yield* answers, [
+      ["open", undefined],
+      ["open", undefined],
+    ]);
+
+    const objecting = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("html-render_status"),
+      label: "From Status",
+      kind: "html-render" as const,
+      renderId: "status",
+      title: "Status",
+      versionId: "status",
+      objectsTo: "Merged the phone fix by hand",
+    };
+    yield* send(orchestrator, "object", {
+      queued: true,
+      text: `${formatComposerContextReference(objecting)} I object to this.`,
+      context: { version: 1, records: [objecting] },
+    });
+    assert.equal((yield* thread).objections?.length, 1);
+    assert.equal(
+      yield* edit("object", (text) => text.replace("I object to this.", "Good, go ahead.")),
+      "From Status Good, go ahead.",
+    );
+    assert.deepEqual((yield* thread).objections, []);
   }).pipe(Effect.provide(layerTest)),
 );

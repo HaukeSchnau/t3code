@@ -141,6 +141,7 @@ import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
+  asOwnMessage,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
   withoutAskReferences,
@@ -16111,19 +16112,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A guest's message cannot be edited. Cancel it instead.",
       });
     }
+    const rewritten = command.text.trim() !== queuedMessage.text.trim();
+    const saved = {
+      ...queuedMessage,
+      text: command.text,
+      attachments: command.attachments ?? queuedMessage.attachments,
+      ...(command.context ? { context: command.context } : {}),
+    };
+    const editedMessage = rewritten ? asOwnMessage(saved) : saved;
+    const { text, attachments, context } = editedMessage;
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
-    yield* ensureGoalCommandSupported(
-      command,
-      { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
-      modelSelection.instanceId,
-    );
+    yield* ensureGoalCommandSupported(command, { text, attachments }, modelSelection.instanceId);
     const editProblem =
       queuedRun.outputSchema === undefined
         ? null
-        : outputRequestProblem(queuedRun.outputSchema, {
-            text: command.text,
-            attachments: command.attachments ?? queuedMessage.attachments,
-          });
+        : outputRequestProblem(queuedRun.outputSchema, { text, attachments });
     if (editProblem !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -16143,11 +16146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
-      (isSlashCommand({
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      }) ||
-        (yield* limitForbidsParkedSteer))
+      (isSlashCommand(editedMessage) || (yield* limitForbidsParkedSteer))
     ) {
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
       updatedRun = queued;
@@ -16163,8 +16162,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
-    const editedAttachments =
-      command.attachments === undefined ? {} : { attachments: command.attachments };
+    const edits = { text, attachments, ...(context === undefined ? {} : { context }) };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
     yield* emitEvent({
       type: "message.updated",
@@ -16175,9 +16173,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: withoutGuestAttribution({
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
-        text: command.text,
-        ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...edits,
         updatedAt: now,
       }),
     });
@@ -16191,27 +16187,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: withoutGuestAttribution({
           ...queuedTurnItem,
-          text: command.text,
-          ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...edits,
           updatedAt: now,
         }),
       });
     }
-    // A command answers no ask, so what the reply answered passes on as when it is cancelled.
+    // What the message no longer answers or objects to passes on as when it is cancelled. A command
+    // answers nothing, and the user's own words only what any message does.
     if (
-      isAskAnswer(queuedMessage) &&
-      !isAskAnswer({
-        ...queuedMessage,
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      })
+      agentMustGet(projection.thread, queuedMessage.id) &&
+      (rewritten || !isAskAnswer(editedMessage))
     ) {
       yield* handOverAsks({
         command,
         events,
         thread: projection.thread,
         messageId: queuedMessage.id,
+        edited: editedMessage,
         now,
         // A later reply may take what this one answered, so read the thread's replies.
         transcript: yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
@@ -16221,9 +16213,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // Thread deletion only cleans files the thread still references.
-    const keptAttachmentIds = new Set(
-      (command.attachments ?? queuedMessage.attachments).map((attachment) => attachment.id),
-    );
+    const keptAttachmentIds = new Set(attachments.map((attachment) => attachment.id));
     const droppedAttachmentIds = queuedMessage.attachments
       .map((attachment) => attachment.id)
       .filter((id) => !keptAttachmentIds.has(id));

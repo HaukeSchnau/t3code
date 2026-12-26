@@ -479,19 +479,15 @@ function askReplyRecord(
     label: `${labelPrefix}: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
     askId: ask.id,
     text: threadAskLine(ask.text),
-    ...(ask.text === threadAskLine(ask.text) ? {} : { question: ask.text }),
+    question: ask.text,
   };
 }
 
-/** Whether a reply is to this question. One that knew only the question's line names it by that. */
+/** Whether a reply is to this question. Apps from before `question` name a short one by its line. */
 export const isReplyToAsk = (
   reply: Pick<AskReplyContextRecord, "askId" | "text" | "question">,
   ask: Pick<ThreadAsk, "id" | "text">,
-): boolean =>
-  reply.askId === ask.id &&
-  (reply.question === undefined
-    ? reply.text === threadAskLine(ask.text)
-    : reply.question === ask.text);
+): boolean => reply.askId === ask.id && (reply.question ?? reply.text) === ask.text;
 
 /** The user's words in the reply to one ask: what stands behind its reference, up to the next ask's. */
 export function askReplyWords(
@@ -549,6 +545,26 @@ export function withOnlyAskReply<
   return { ...message, ...(ask === null ? unbound : withAskReply(unbound, ask)) };
 }
 
+/**
+ * A message whose words the user changed is their own from then on: it keeps its words, and no
+ * longer says which ask it answers, what it picked, or which page sent it to object.
+ */
+export function asOwnMessage<
+  M extends { readonly text: string; readonly context?: OrchestrationMessageContext | undefined },
+>(message: M): M {
+  const { context } = message;
+  const binds = ({ kind }: { readonly kind: ComposerContextKind }) =>
+    kind === "ask" || kind === "html-render";
+  if (context === undefined || !context.records.some(binds)) return message;
+  return {
+    ...message,
+    text: replaceComposerContextReferences(message.text, (occurrence) =>
+      binds(occurrence) ? occurrence.label : occurrence.source,
+    ),
+    context: { ...context, records: context.records.filter((record) => !binds(record)) },
+  };
+}
+
 /** A question the agent asked with its question tool and lost with its run. */
 export type LostQuestionAsk = Pick<ThreadAsk, "id" | "text"> & {
   readonly lostQuestion: Pick<ThreadAskLostQuestion, "question">;
@@ -600,9 +616,8 @@ export function withLostQuestionReferences(
   const stale = new Set<ComposerContextId>();
   for (const ask of answered) {
     const record = askReplyRecord(ask, "Open question");
-    // Its answer only by the record that binds it: the ask's line, stamped open when it arrived.
-    // A stale stamp, such as an edit opened before a cancel handed the ask over, reads as written
-    // elsewhere.
+    // Its answer only by the record that binds it: the ask's question, stamped open when it
+    // arrived. Any other stamp reads as written elsewhere.
     const fromAsk =
       referenced.has(record.contextId) &&
       records.some(
@@ -610,7 +625,7 @@ export function withLostQuestionReferences(
           candidate.contextId === record.contextId &&
           !("payload" in candidate) &&
           candidate.kind === "ask" &&
-          candidate.text === record.text &&
+          isReplyToAsk(candidate, ask) &&
           askReplyStanding(candidate) === "answer",
       );
     quotes.set(record.contextId, { question: ask.lostQuestion.question, fromAsk });

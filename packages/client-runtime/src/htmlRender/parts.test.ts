@@ -75,11 +75,13 @@ async function select(ask: ThreadAsk, pick: HtmlRenderPick) {
   const outgoing: Array<OutgoingPageMessage> = [];
   await sendSelections(
     unsentSelections({ ...thread, selections }, mSource),
-    [],
+    { ...thread, selections },
     mSource,
     async (message) => {
       outgoing.push({ ...message, messageId: MessageId.make("sent") });
+      return true;
     },
+    () => {},
   );
   return { selections, outgoing };
 }
@@ -311,6 +313,8 @@ it("remembers an objection, also while its message waits to go out", () => {
   });
   expect(objected({ selections })).toEqual({ label: "Object", picked: true });
   expect(objected({ selections, outgoing })).toEqual({ label: "Sending…" });
+  const refused = outgoing.map((message) => ({ ...message, refusedEntry: 1 }));
+  expect(objected({ outgoing: refused })).toEqual({ label: "Object", picked: true });
   expect(objected({ outgoing, connected: false })?.label).toBe("Goes out once connected");
   expect(objected({ objections: [{ decision, messageId: MessageId.make("m") }] })).toEqual({
     label: "Agent told",

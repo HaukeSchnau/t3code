@@ -64,7 +64,11 @@ const PARTS = {
   decided(element, { body }) {
     const text = decisionOf(element);
     const decision = state?.decisions[text];
-    const more = element.nextElementSibling?.localName === "t3-decided";
+    let next = element.nextElementSibling;
+    while (next?.localName === "t3-decided" && decisionOf(next) === "") {
+      next = next.nextElementSibling;
+    }
+    const more = next?.localName === "t3-decided";
     body.classList.toggle("more", more);
     body.replaceChildren(
       h("span", {}, text),
@@ -86,14 +90,16 @@ const PARTS = {
   ask({ id: askId }, view) {
     const { body } = view;
     const ask = state?.asks[askId];
-    // Only the answer changes under the user's hands, so the rest is drawn once and keeps focus.
-    const { text, picked: _picked, choices, ...fixed } = ask ?? {};
+    // The answer and the connection change under the user's hands, so the rest is drawn once and
+    // keeps focus.
+    const { text, picked: _picked, offline, choices, ...fixed } = ask ?? {};
     const shape = JSON.stringify([fixed, choices?.map(({ picked: _, ...choice }) => choice)]);
     if (view.shape !== shape) {
       view.shape = shape;
       body.replaceChildren(...drawAsk(askId, ask));
     }
     if (ask?.state === "open") {
+      body.querySelector("[data-offline]").textContent = offline ?? "";
       for (const option of body.querySelectorAll("[data-choice]")) {
         const choice = choices.find(({ id }) => id === option.dataset.choice);
         option.setAttribute("aria-checked", String(choice.picked));
@@ -129,7 +135,7 @@ function drawAsk(askId, ask) {
   return [
     h("h6", {}, ask.question),
     ask.background === undefined ? "" : h("p", {}, ask.background),
-    ask.offline === undefined ? "" : h("small", {}, ask.offline),
+    h("small", { "data-offline": "" }),
     ask.field === undefined ? "" : answerField(askId, ask.field),
     h(
       "div",

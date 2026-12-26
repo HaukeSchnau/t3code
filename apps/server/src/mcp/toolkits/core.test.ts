@@ -27,7 +27,7 @@ import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations"
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
 import { type OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import { HtmlRenderId } from "@t3tools/contracts/htmlRender";
-import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
+import { askRepliesMessage } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -1035,10 +1035,17 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
 
     // The answer's run has yet to start, so the tool shows the answer until its message arrives.
     const dataExport = raised(yield* ask({ ...context, ask: "Export the data?" }));
-    const reply = askReplyMessage(
-      { id: ThreadAskId.make(dataExport.askId), text: "Export the data?" },
-      "Yes, as CSV",
-    );
+    const invoice = raised(yield* ask({ ...context, ask: "Send the invoice?" }));
+    const reply = askRepliesMessage([
+      {
+        ask: { id: ThreadAskId.make(dataExport.askId), text: "Export the data?" },
+        text: "Yes, as CSV",
+      },
+      {
+        ask: { id: ThreadAskId.make(invoice.askId), text: "Send the invoice?" },
+        text: "On Friday",
+      },
+    ]);
     const eventSink = yield* EventSink.EventSinkV2;
     const [asking] = (yield* threads.getThreadRecords(threadId, ["runs"])).runs;
     yield* eventSink.write({
@@ -1066,6 +1073,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         openAsks: [{ askId: token.askId }],
         answeredAsks: [
           { askId: dataExport.askId, text: "Export the data?", answer: "Yes, as CSV" },
+          { askId: invoice.askId, text: "Send the invoice?", answer: "On Friday" },
         ],
       },
     });
@@ -1129,6 +1137,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     expect((yield* stored)?.map(({ status }) => status)).toEqual([
       "withdrawn",
       "dismissed",
+      "answered",
       "answered",
       "open",
       "answered",

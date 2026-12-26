@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import type { HtmlRenderPick, HtmlRenderVersion } from "@t3tools/client-runtime/html-render";
 import { pagePartsState } from "@t3tools/client-runtime/html-render-parts";
 import {
-  makePageSelectionStore,
   type OutgoingPageMessage,
   type PageThread,
   selectedOnPage,
@@ -20,6 +19,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { pendingAskReplies } from "../../state/ask-replies";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShell } from "../../state/entities";
+import { pageSelectionStore } from "../../state/page-selections";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thread-outbox";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
@@ -50,9 +50,7 @@ export async function queuePageMessage(
   return messageId;
 }
 
-export const pageSelectionStore = makePageSelectionStore();
-
-/** A refused message leaves this app's outbox by itself, which brings the selection back. */
+/** A refused message leaves this app's outbox, which puts what it said back into the selections. */
 const outgoingOf = (
   { environmentId, threadId }: ScopedThreadRef,
   accepted: ReadonlyArray<PendingAskReply>,

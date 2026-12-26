@@ -96,13 +96,19 @@ const open = (id: string, source: ThreadAsk["source"], minute: number): ThreadAs
 const turnEnd = (runId: string) => ({ type: "turn_end" as const, runId: RunId.make(runId) });
 const page = (renderId: string) => ({ type: "page" as const, renderId });
 
-const raise = (id: string, source: ThreadAsk["source"], text = `Ask ${id}`): ThreadAskCommand => ({
+const raise = (
+  id: string,
+  source: ThreadAsk["source"],
+  text = `Ask ${id}`,
+  labels: ReadonlyArray<string> = [],
+): ThreadAskCommand => ({
   type: "thread.ask.raise",
   commandId: CommandId.make(`raise:${id}`),
   threadId,
   askId: ThreadAskId.make(id),
   source,
   text,
+  options: labels.map((label) => ({ label })),
 });
 const lostQuestion = { requestId: RuntimeRequestId.make("request-1"), question: "Deploy now?" };
 const raiseLost = (id: string, runId: string): ThreadAskCommand => ({
@@ -160,6 +166,13 @@ describe("decideThreadAskCommand", () => {
     const changed = decide(current, raise("a", turnEnd("run-now"), "Ship on Monday?"));
     expect(changed.asks).toEqual([{ ...asked, text: "Ship on Monday?" }]);
     expect(changed.returnedAt).toBe(current.returnedAt);
+    // An id from before labels made them stays with its label, for the answers that name it.
+    const numbered = thread({ asks: [{ ...asked, choices: [{ id: "2", label: "Cards" }] }] });
+    const offered = decide(
+      numbered,
+      raise("a", turnEnd("run-now"), "Which layout?", ["Timeline", "Cards"]),
+    );
+    expect(offered.asks?.[0]?.choices?.map(({ id }) => id)).toEqual(["option:Timeline", "2"]);
     const answered = thread({ asks: [{ ...asked, status: "answered" }] });
     expect(decide(answered, raise("a", turnEnd("run-now"), "Ship on Monday?"))).toBe(answered);
   });

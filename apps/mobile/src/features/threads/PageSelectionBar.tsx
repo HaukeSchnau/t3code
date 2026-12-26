@@ -1,4 +1,5 @@
 import {
+  hasUnreadRow,
   SELECTIONS_SETTLE_MS,
   selectionsKey,
   sendSelections,
@@ -14,7 +15,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { pageSelectionStore, queuePageMessage, usePageThread } from "./htmlRenderParts";
+import { pageSelectionStore } from "../../state/page-selections";
+import { clearThreadComposerError } from "../../state/thread-composer-error";
+import { queuePageMessage, usePageThread } from "./htmlRenderParts";
 
 const END_SLACK = 4;
 /** What stays in sight when the list moves on by a screen. */
@@ -38,6 +41,15 @@ export function PageSelectionBar(props: {
   const [listHeight, setListHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [offset, setOffset] = useState(0);
+  const read = useRef(entries);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the native list scrolls: what changed may stand above what is in sight, so the user reads from the start again
+  useEffect(() => {
+    if (hasUnreadRow(read.current, entries)) {
+      list.current?.scrollTo({ y: 0, animated: false });
+      setOffset(0);
+    }
+    read.current = entries;
+  });
   const overflows = contentHeight - listHeight > END_SLACK;
   const endHidden = contentHeight - listHeight - offset > END_SLACK;
   const shown = endHidden ? null : selectionsKey(entries);
@@ -56,10 +68,19 @@ export function PageSelectionBar(props: {
   const send = async () => {
     setSending(true);
     setError(null);
+    // What an earlier try failed with is no longer true.
+    clearThreadComposerError(threadKey);
     try {
-      await sendSelections(entries, pageThread.outgoing, resolve, (message) =>
-        // The selection itself comes back when the server refuses the message.
-        queuePageMessage(threadRef, { ...message, restoreToDraft: false }),
+      await sendSelections(
+        entries,
+        pageThread,
+        resolve,
+        async (message) => {
+          // When the server refuses it, what it said returns to this bar.
+          await queuePageMessage(threadRef, { ...message, restoreToDraft: false });
+          return true;
+        },
+        (change) => pageSelectionStore.update(threadKey, change),
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not send the reply`);

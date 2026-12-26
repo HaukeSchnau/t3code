@@ -108,7 +108,8 @@ import {
   type ThreadOpenAsk,
   type ThreadAskOption,
 } from "@t3tools/contracts/threadAsks";
-import { withoutAskReferences } from "@t3tools/shared/composerContextReferences";
+import { AskReplyContextRecord } from "@t3tools/contracts/composerContext";
+import { askReplyWords, withoutAskReferences } from "@t3tools/shared/composerContextReferences";
 import { isToolOutputExpired, projectTurnItemForDetail } from "@t3tools/shared/wireProjection";
 
 /** The run without lost work of runs the wait is not for, which is only recorded on it. */
@@ -860,6 +861,7 @@ const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isProviderRequestKind = Schema.is(ProviderRequestKind);
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
+const isAskReply = Schema.is(AskReplyContextRecord);
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -1443,6 +1445,19 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  /** What a message says to one ask. It may answer several, each behind its own reference. */
+  const wordsFor = (
+    message: Pick<OrchestrationV2ConversationMessage, "text" | "context">,
+    ask: ThreadAsk,
+  ) => {
+    const record = message.context?.records
+      .filter(isAskReply)
+      .find(({ askId }) => askId === ask.id);
+    return record === undefined
+      ? withoutAskReferences(message.text)
+      : askReplyWords(message.text, record);
+  };
+
   /** The answers to asks that wait in the queue, or in a steer the provider has yet to confirm. */
   const waitingAnswers = Effect.fn("ThreadManagementService.waitingAnswers")(function* (
     threadId: ThreadId,
@@ -1474,7 +1489,7 @@ const make = Effect.gen(function* () {
             {
               askId: ask.id,
               text: ask.text,
-              answer: withoutAskReferences(message.text) || "(files, which come with the message)",
+              answer: wordsFor(message, ask) || "(files, which come with the message)",
             },
           ];
     });

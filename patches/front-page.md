@@ -26,9 +26,14 @@ but none that stands for its thread.
 - An answered ask keeps what the user picked (`ThreadAsk.answer`: the choices' ids, or that they left
   it to the agent), so every device can show the answer once the thread no longer holds the message
   that carried it. An option's id comes from its label. A counter would give a removed option's id to
-  the next new one, and turn an answer on its way into an option the user never saw.
-- A reply names its whole question (`AskReplyContextRecord.question`) when the 120 characters it quotes
-  are not all of it. Otherwise an answer closes another question that starts alike.
+  the next new one, and turn an answer on its way into an option the user never saw. An option keeps
+  the id it has, so a pick made before the update to label ids still names it.
+- A reply names its whole question (`AskReplyContextRecord.question`), and a notification carries it.
+  Otherwise an answer closes another question that starts alike.
+- A queued message whose words the user edits is their own from then on (`asOwnMessage`): it keeps its
+  words, and what it answered or objected to passes on as when it is cancelled. Nothing can tell
+  whether new words still pick the old option or still object. The agent closes the ask when the
+  words answer it. Edit in a device's outbox makes a message the user's own in the same way.
 - An objection is a message from the page whose record names the decision (`objectsTo`). It answers no
   ask, also when the page asks. It reaches a working agent in its turn under the same rules as an
   answer (`agentMustGet`), and the thread keeps it (`objections`) until that message is cancelled.
@@ -40,7 +45,8 @@ but none that stands for its thread.
 - T3's live parts are elements that every page can place: `<t3-status>`, `<t3-ask id="askId">`,
   `<t3-change id="PR number or URL">` and `<t3-decided>`. The app builds what they show from its own
   state, language, time zone and connection, and the page's script only draws it. So a part is never
-  older than the app, and without a connection it says so instead of passing old state off as
+  older than the app, and without a connection it says so, without taking the user out of a field they
+  type in, instead of passing old state off as
   current: the status part for the whole page, or each open question and list of decisions where the
   page has none. They look the same on every page: a closed shadow root, T3's own colors, nothing
   inherited from the page.
@@ -59,17 +65,21 @@ but none that stands for its thread.
 - The message that carries an answer decides what every part and the bar show of it, in its own words:
   while it is in the outbox, then as an accepted reply that the thread has yet to show
   (`pendingAskReplies`, which the outbox tells before it drops the message, on the web in every tab),
-  then as the thread's message that the ask names (`answeredBy`). No timer guesses when it arrived. A
-  selection is a draft that no part calls sent, also while another message answers its ask.
-- A refused or discarded message brings the selection back. The web's outbox keeps a refused message
-  for its Retry, so the bar's Send takes that message out first, and sends nothing if it is on its way
-  again. The bar lists what the refused message said also after a reload, so that this loses nothing.
+  then as the thread's message that the ask names (`answeredBy`). No timer guesses when it arrived.
+  Sending moves the selection into the message, once the outbox has saved it. What is selected is
+  therefore a draft that no part calls sent, and a message the user edits or discards leaves no copy.
+- What a refused message said stands in the bar again. The web's outbox keeps that message for its
+  Retry, and the bar reads it from there, also after a reload and in another tab. Send saves the new
+  message and takes the refused one out in one step, or does neither when Retry was quicker or the
+  device can't save it. The phone's outbox drops a refused message, so the phone puts what it said
+  back into the selections (`withRefusedMessage`), which last until the app is closed.
 - What a page can do: while the user is using it, its script can select anything, also what the user
   never tapped, and word a decision as it likes. It can't send an answer or an objection, press
   Send, or change or cover the bar. That leaves the user reading the bar as the check, so the bar
   sends only what has stood there: in a list longer than the bar, its button first leads through the
   rest, a screen at a time, and Send waits visibly for half a second after each change and once the
-  list's end comes into sight, so a double tap on the last step sends nothing. An ask with
+  list's end comes into sight, so a double tap on the last step sends nothing. A new or changed row
+  takes the list back to its start, because it may stand above what is in sight. An ask with
   options takes no written answer, and a written one has a length and no long gaps. `t3.send` is separate: one click in the page sends one message in the user's name, which
   answers the page's own `ask` but never one from `ask_and_continue`.
 - T3's script stands right after the doctype, before anything of the page, so no page script runs

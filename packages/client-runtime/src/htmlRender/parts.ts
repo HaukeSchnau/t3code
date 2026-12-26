@@ -17,6 +17,7 @@ import {
   askChoices,
   askDraft,
   decideText,
+  objectionDrafts,
   objectionIsOutgoing,
   objectLabel,
   outgoingAnswer,
@@ -293,13 +294,13 @@ function pullRequestState(
 }
 
 function decisionPart(input: PagePartsInput, decision: string): HtmlRenderDecisionPart {
-  const { objections, outgoing, selections, resolve } = input;
+  const { objections, outgoing, resolve } = input;
   if (objections?.some((objection) => objection.decision === decision) === true) {
     return { label: resolve(msg("Agent told")) };
   }
   if (objectionIsOutgoing(outgoing, decision)) return { label: outgoingText(input) };
   return {
     label: objectLabel(resolve),
-    picked: selections.objections.has(decision),
+    picked: objectionDrafts(input).has(decision),
   };
 }

@@ -112,10 +112,19 @@ const resolve = (
 
 /**
  * The options with their ids. The label makes the id, so an answer on its way still means what the
- * user picked after its agent took that option back and offered another.
+ * user picked after its agent took that option back and offered another. An option the ask already
+ * has keeps its id, which was a number until 27 December 2026.
  */
-const askChoices = (options: ReadonlyArray<ThreadAskOption>): ReadonlyArray<ThreadAskChoice> =>
-  options.map((option) => ({ ...option, id: `option:${option.label}` }));
+const askChoices = (
+  options: ReadonlyArray<ThreadAskOption>,
+  known: ThreadAsk | undefined,
+): ReadonlyArray<ThreadAskChoice> =>
+  options.map((option) => ({
+    ...option,
+    id:
+      known?.choices?.find((choice) => choice.label === option.label)?.id ??
+      `option:${option.label}`,
+  }));
 
 /**
  * Applies an ask command to the thread. A command with nothing to change returns the thread
@@ -204,7 +213,10 @@ export function decideThreadAskCommand(input: {
     case "thread.ask.raise": {
       if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
       const source = command.source;
-      const choices = askChoices(command.options ?? []);
+      const choices = askChoices(
+        command.options ?? [],
+        asks.find((ask) => ask.id === command.askId),
+      );
       const raised: ThreadAsk = {
         id: command.askId,
         source,
@@ -440,11 +452,8 @@ export function withPageAskBinding<
     recorded === undefined || recorded.text === null
       ? null
       : { id: recorded.ask.id, text: recorded.text };
-  if (
-    named.length === (bond === null ? 0 : 1) &&
-    named[0]?.askId === bond?.id &&
-    named[0]?.text === bond?.text
-  ) {
+  const [only] = named;
+  if (bond === null ? only === undefined : named.length === 1 && isReplyToAsk(only!, bond)) {
     return message;
   }
   return withOnlyAskReply({ ...message, context: message.context }, bond);
@@ -510,8 +519,8 @@ type ReplyMessage = Parameters<typeof isUserReply>[0] &
   Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "createdAt">;
 
 /**
- * A reply the agent will not get (cancelled, edited into a command, dropped by Stop) passes each ask
- * it answered to the user's next reply after that ask, else opens it, unless a newer ask of the same
+ * A reply the agent will not get as one (cancelled, edited, dropped by Stop) passes each ask it
+ * answered to the user's next reply after that ask, else opens it, unless a newer ask of the same
  * page, or a newer failure, took its place. A lost question goes only to a reply still queued.
  */
 export function threadAfterCancelledReply(
@@ -524,6 +533,8 @@ export function threadAfterCancelledReply(
     readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "startedAt">>;
   },
+  /** The reply as the user edited it, which keeps the asks it still answers. */
+  edited?: ReplyMessage,
 ): OrchestrationV2AppThread {
   const asks = thread.asks ?? [];
   if (!answeredAnAsk(asks, messageId)) return thread;
@@ -549,9 +560,13 @@ export function threadAfterCancelledReply(
     .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt));
   const stillQueued = (message: ReplyMessage) =>
     transcript.runs.find((run) => run.id === message.runId)?.status === "queued";
+  const stillAnswers = (ask: ThreadAsk) =>
+    edited !== undefined &&
+    isAskAnswer(edited) &&
+    replyAnswers(boundAskReplies(edited.context), ask);
   let changed = false;
   const next = asks.map((ask, index): ThreadAsk => {
-    if (ask.status !== "answered" || ask.answeredBy !== messageId) return ask;
+    if (ask.status !== "answered" || ask.answeredBy !== messageId || stillAnswers(ask)) return ask;
     // Asks are kept in the order they were raised.
     if (asks.slice(index + 1).some((other) => sameSlot(ask, other))) return ask;
     changed = true;
@@ -631,10 +646,12 @@ export function cancelledReplyEvents(input: {
   readonly now: DateTime.Utc;
   /** The thread's user messages, their runs and turn items. */
   readonly transcript: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">;
+  /** The message as the user edited it, when that is why it answers less. */
+  readonly edited?: OrchestrationV2ConversationMessage;
 }): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
   const { thread, now, transcript } = input;
   const reopened = withoutObjectionOf(
-    threadAfterCancelledReply(thread, input.messageId, now, transcript),
+    threadAfterCancelledReply(thread, input.messageId, now, transcript, input.edited),
     input.messageId,
     now,
   );

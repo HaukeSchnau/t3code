@@ -182,8 +182,14 @@ function entriesSignature(entries: ReadonlyArray<CommandOutboxEntry<CommandOutbo
 
 export interface CommandOutboxStore<C extends CommandOutboxCommand> {
   readonly list: () => Promise<ReadonlyArray<CommandOutboxEntry<C>>>;
-  /** Appends atomically and rejects a command id that is already stored. */
-  readonly add: (entry: Omit<CommandOutboxEntry<C>, "id">) => Promise<CommandOutboxEntry<C>>;
+  /**
+   * Appends and removes the entries it `replaces` atomically. Rejects a command id that is already
+   * stored, and resolves to null, with nothing changed, unless each of those is still rejected.
+   */
+  readonly add: (
+    entry: Omit<CommandOutboxEntry<C>, "id">,
+    replaces: ReadonlyArray<number>,
+  ) => Promise<CommandOutboxEntry<C> | null>;
   /**
    * Atomic read-modify-write of one entry. `change` returns the replacement,
    * `null` to delete, or `undefined` to keep the entry. Resolves to the stored
@@ -231,12 +237,16 @@ export interface CommandOutboxController<C extends CommandOutboxCommand> {
   /**
    * Stores the command before any network attempt. With
    * `acknowledgementLost`, a delivery already happened without a reply, so the
-   * entry starts as an ambiguous retry that cannot be discarded.
+   * entry starts as an ambiguous retry that cannot be discarded. It takes the place of the rejected
+   * entries it `replaces`; null, with nothing stored, when one of them is no longer rejected.
    */
   readonly enqueue: (
     command: C,
-    options?: { readonly acknowledgementLost?: boolean },
-  ) => Promise<CommandOutboxEntry<C>>;
+    options?: {
+      readonly acknowledgementLost?: boolean;
+      readonly replaces?: ReadonlyArray<number>;
+    },
+  ) => Promise<CommandOutboxEntry<C> | null>;
   /** Removes an entry that cannot have been accepted; resolves to it, or null. */
   readonly discard: (id: number) => Promise<CommandOutboxEntry<C> | null>;
   /** Retries a waiting entry now. A rejected entry needs a fresh command id. */
@@ -426,23 +436,26 @@ export function createCommandOutboxController<C extends CommandOutboxCommand>(
     },
     enqueue: (command, enqueueOptions) =>
       mutate(() =>
-        store.add({
-          enqueuedAt: now(),
-          command,
-          state: enqueueOptions?.acknowledgementLost
-            ? {
-                _tag: "Retrying",
-                attempt: 1,
-                retryAt: now(),
-                failure: {
-                  classification: "ambiguous",
-                  ...translatableMessage(
-                    msg("The connection dropped before the environment replied."),
-                  ),
-                },
-              }
-            : { _tag: "Pending" },
-        }),
+        store.add(
+          {
+            enqueuedAt: now(),
+            command,
+            state: enqueueOptions?.acknowledgementLost
+              ? {
+                  _tag: "Retrying",
+                  attempt: 1,
+                  retryAt: now(),
+                  failure: {
+                    classification: "ambiguous",
+                    ...translatableMessage(
+                      msg("The connection dropped before the environment replied."),
+                    ),
+                  },
+                }
+              : { _tag: "Pending" },
+          },
+          enqueueOptions?.replaces ?? [],
+        ),
       ),
     discard: (id) =>
       mutate(async () => {

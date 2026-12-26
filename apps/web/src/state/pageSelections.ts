@@ -29,10 +29,7 @@ const outgoingOf = (
       messageId,
       text,
       context,
-      takeBack:
-        state._tag === "Rejected"
-          ? async () => (await durableCommandOutbox().discard(id)) !== null
-          : undefined,
+      refusedEntry: state._tag === "Rejected" ? id : undefined,
     })),
 ];
 

@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  hasUnreadRow,
   SELECTIONS_SETTLE_MS,
   selectionsKey,
   sendSelections,
@@ -17,6 +18,8 @@ import { ComposerBanner } from "./ComposerBanner";
 
 /** What stays in sight when the list moves on by a screen. */
 const SCREEN_OVERLAP = 24;
+
+const listOf = (end: HTMLElement | null) => end?.closest("[data-slot=scroll-area-viewport]");
 
 // The user reads this list before it goes out, so Send comes only after its end, a screen at a time,
 // and waits after each change and once the end comes into sight.
@@ -41,6 +44,12 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
     observer.observe(end.current);
     return () => observer.disconnect();
   }, [listed]);
+  const read = useRef(entries);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser scrolls: what changed may stand above what is in sight, so the user reads from the start again
+  useEffect(() => {
+    if (hasUnreadRow(read.current, entries)) listOf(end.current)?.scrollTo({ top: 0 });
+    read.current = entries;
+  });
   const shown = endHidden ? null : selectionsKey(entries);
   const [settled, setSettled] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times what is on screen, which a page may swap just before a press
@@ -58,8 +67,13 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
     setSending(true);
     setError(null);
     try {
-      await sendSelections(entries, pageThread.outgoing, resolve, (message) =>
-        queueThreadReply(threadRef, thread, message.text, message.context),
+      await sendSelections(
+        entries,
+        pageThread,
+        resolve,
+        ({ text, context }, replaces) =>
+          queueThreadReply(threadRef, thread, text, context, replaces),
+        (change) => pageSelectionStore.update(threadKey, change),
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not send the reply`);
@@ -101,7 +115,7 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
           disabled={sending || (!endHidden && settled !== shown)}
           onClick={() => {
             if (!endHidden) return void send();
-            const list = end.current?.closest("[data-slot=scroll-area-viewport]");
+            const list = listOf(end.current);
             list?.scrollBy({ top: list.clientHeight - SCREEN_OVERLAP, behavior: "smooth" });
           }}
         >

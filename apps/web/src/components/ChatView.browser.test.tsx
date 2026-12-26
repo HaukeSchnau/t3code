@@ -1952,6 +1952,11 @@ it("names what a page selected and sends it only for a press that could have see
   await expect.element(button("Send all 31")).toBeDisabled();
   await expect.element(button("Send all 31")).toBeEnabled();
   await expect.element(last).toBeInViewport();
+  // A page that now changes the first row brings the user back to it.
+  await select({ pick: "declared:database:Keep it" });
+  await expect.element(button("Show the rest")).toBeVisible();
+  await expect.element(bar.getByText(`${ask.text} Keep it`)).toBeInViewport();
+  await select({ pick: "declared:database:Delete it" });
   expect(messages()).toEqual([]);
   for (let n = 0; n < 30; n += 1) await select({ decision: `Decision ${n}` });
 
@@ -2185,6 +2190,8 @@ it("keeps what the reader does on the page while its next version loads behind i
   await userEvent.click(viewButton("Chat"));
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   expect(saved.mock.calls.slice(0, 2)).toEqual([[{ done: "yes" }], [{ done: "no" }]]);
+  // Nor did it save the page as it was before the reader's last change.
+  for (const [state] of saved.mock.calls.slice(1)) expect(state).toMatchObject({ done: "no" });
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.

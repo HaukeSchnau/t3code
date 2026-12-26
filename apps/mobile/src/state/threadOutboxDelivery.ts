@@ -15,6 +15,7 @@ import {
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { withRefusedMessage } from "@t3tools/client-runtime/state/page-selections";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
@@ -108,6 +109,7 @@ import {
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { workspaceConnections } from "./workspace";
 import { pendingAskReplies } from "./ask-replies";
+import { pageSelectionStore } from "./page-selections";
 
 const threadOutboxDebug = createDebugLogger("thread-outbox");
 
@@ -500,6 +502,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           removeThreadOutboxMessage(queuedMessage, revision, () => !editing()),
         );
         if (!removed) return "deferred" as const;
+        pageSelectionStore.update(threadKey, (current) =>
+          withRefusedMessage(current, queuedMessage),
+        );
         setThreadComposerError(
           threadKey,
           message,

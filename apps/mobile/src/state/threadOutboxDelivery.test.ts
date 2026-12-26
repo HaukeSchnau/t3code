@@ -162,6 +162,7 @@ import * as Option from "effect/Option";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { pendingAskReplies } from "./ask-replies";
+import { pageSelectionStore } from "./page-selections";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
@@ -433,6 +434,26 @@ describe("thread outbox delivered creation recovery", () => {
 });
 
 describe("thread outbox recovery rollback", () => {
+  it.effect(
+    "puts a refused answer from a page back into the page's bar, also after a relaunch",
+    () =>
+      Effect.gen(function* () {
+        const ask = { id: ThreadAskId.make("meeting"), text: "Where do we meet?" };
+        const message = {
+          ...queuedMessage({ messageId: "page-answer", text: "" }),
+          ...askReplyMessage(ask, "On the terrace"),
+          restoreToDraft: false,
+        };
+        yield* Effect.promise(() => harness.manager.enqueue(message));
+        expect(yield* restoreRejectedQueuedMessage(message, "Rejected")).toBe("restored");
+        expect(remainingMessages()).toEqual([]);
+        const threadKey = scopedThreadKey(message.environmentId, message.threadId);
+        expect([...pageSelectionStore.read(threadKey).answers.values()]).toEqual([
+          { text: "On the terrace" },
+        ]);
+      }),
+  );
+
   it("reopens a rejected task with setup edits and every attachment, even above the send cap", async () => {
     const message = queuedMessage({ messageId: "failed-setup", text: "Original prompt" });
     const sourceKey = `${message.environmentId}:${message.threadId}`;

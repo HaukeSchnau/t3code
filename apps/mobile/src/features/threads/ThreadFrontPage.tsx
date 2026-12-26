@@ -120,12 +120,12 @@ export function ThreadFrontPage(props: {
   if (isNext && settled === frontPage.attachmentId) setShown(frontPage);
   // Loads again after the reader changed the page on screen meanwhile: once behind it, then in its
   // place, since a page that saves all the time would otherwise never make way.
-  const [reloads, setReloads] = useState({ version: "", count: 0 });
-  const reloadsOf = (version: string) => (reloads.version === version ? reloads.count : 0);
+  const [reloads, setReloads] = useState<Readonly<Record<string, number>>>({});
+  const reloadsOf = (version: string) => reloads[version] ?? 0;
   const takeOver = (version: string, isLatest: () => boolean) =>
     setTimeout(() => {
       const count = reloadsOf(version);
-      if (!isLatest()) setReloads({ version, count: count + 1 });
+      if (!isLatest()) setReloads((current) => ({ ...current, [version]: count + 1 }));
       if (isLatest() || count > 0) setSettled(version);
     }, FRONT_PAGE_SETTLE_MS);
   const [failure, setFailure] = useState<{ version: string; retry: () => void } | null>(null);

@@ -48,7 +48,8 @@ small delivery state machine in `packages/client-runtime/src/state/commandOutbox
   `Delivering` entry was abandoned by a reload or closed tab, so the drain turns it into an immediate
   ambiguous retry.
 - The store contract is an atomic read-modify-write per entry and an add that rejects a command id
-  already stored.
+  already stored. The add can take the place of rejected entries in the same step, and changes nothing
+  once one of them is no longer rejected (patches/front-page.md).
 
 ### Web and desktop
 
@@ -128,7 +129,7 @@ command id, delivers them in order after reconnecting, and shows them in the thr
 
 - `packages/client-runtime/src/state/commandOutbox.test.ts`: offline enqueue and delivery, lost
   acknowledgement retried with the same id and accepted once, per-thread order, rejection at the
-  head with retry and discard, reload during delivery, duplicate command ids, recorded uploads, and
+  head with retry and discard, replacing a rejected entry, reload during delivery, duplicate command ids, recorded uploads, and
   settling entries the server already holds.
 - `apps/web/src/components/chat/durableOutboxPresentation.test.ts`: which states can be taken back
   and what the thread shows.

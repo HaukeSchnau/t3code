@@ -792,20 +792,15 @@ it.effect(
         yield* cancel(reply);
         assert.deepEqual(yield* askStates, [["answered", MessageId.make("from-ask")]]);
         yield* editQueued(sent, fromAsk.text.replace("22:00", "22:30"), editing);
-        assert.deepEqual(
-          (yield* messageOf("from-ask")).context?.records.map((record) =>
-            record.kind === "ask" && "status" in record ? record.status : undefined,
-          ),
-          ["answered"],
-        );
+        assert.deepEqual((yield* messageOf("from-ask")).context?.records, []);
         yield* deliver("from-ask");
         const [turn] = yield* turns;
         assert.include(turn, "Tonight at 22:30");
         assert.include(turn, quotedElsewhere);
         assert.notInclude(turn, "this message is the answer");
-        // One marker for the ask: the edit's stale "Answer to" gives way to "Open question".
-        assert.notInclude(turn, "Answer to:");
-        assert.include(turn, "Open question:");
+        // One marker for the ask: "Answer to" is part of the user's words after the edit.
+        assert.notInclude(turn, "[Ask: Answer to:");
+        assert.include(turn, "[Ask: Open question:");
       }),
     ),
 );

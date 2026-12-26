@@ -33,7 +33,10 @@ import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext"
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  asOwnMessage,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Struct from "effect/Struct";
 import * as Schema from "effect/Schema";
@@ -241,18 +244,21 @@ const indexedDbOutboxStore: CommandOutboxStore<DurableComposerCommand> = {
       const request = store.getAll();
       request.addEventListener("success", () => settle(decodeRows(request.result)));
     }),
-  add: (entry) =>
-    transact<DurableComposerEntry>("readwrite", (store, settle, fail) => {
+  add: (entry, replaces) =>
+    transact<DurableComposerEntry | null>("readwrite", (store, settle, fail) => {
       const existing = store.getAll();
       existing.addEventListener("success", () => {
-        if (
-          decodeRows(existing.result).some(
-            (stored) => stored.command.commandId === entry.command.commandId,
-          )
-        ) {
+        const stored = decodeRows(existing.result);
+        if (stored.some(({ command }) => command.commandId === entry.command.commandId)) {
           fail(new Error(`Command ${entry.command.commandId} is already in the outbox.`));
           return;
         }
+        const rejected = stored.filter(({ state }) => state._tag === "Rejected");
+        if (!replaces.every((id) => rejected.some((candidate) => candidate.id === id))) {
+          settle(null);
+          return;
+        }
+        for (const id of replaces) store.delete(id);
         const added = store.add(encodeNewEntry(entry));
         added.addEventListener("success", () => settle({ ...entry, id: Number(added.result) }));
       });
@@ -494,6 +500,8 @@ export interface DurableComposerSend {
   readonly inheritThreadSettings?: true;
   /** A new thread placement starts wherever it picks; a replay keeps its command and decision. */
   readonly placement?: "auto";
+  /** The refused entries whose place it takes. */
+  readonly replaces?: ReadonlyArray<number>;
 }
 
 function threadBootstrap(
@@ -545,12 +553,13 @@ function threadBootstrap(
 /**
  * Saves a composer send on this device. A direct send that already went out
  * passes its command id so delivery reuses it; `acknowledgementLost` marks
- * that it may have arrived.
+ * that it may have arrived. Resolves to false, with nothing saved, when an
+ * entry it `replaces` is no longer refused.
  */
 export async function enqueueComposerSend(
   send: DurableComposerSend,
   directSend?: { readonly commandId: CommandId; readonly acknowledgementLost: boolean },
-): Promise<void> {
+): Promise<boolean> {
   const controller = durableCommandOutbox();
   const threadKey = scopedThreadKey(send);
   // A follow-up written before the thread's launch went out joins that thread.
@@ -569,7 +578,7 @@ export async function enqueueComposerSend(
     attachments: send.attachments,
   });
   const bootstrap = launchPending ? undefined : threadBootstrap(send, titleSeed);
-  await controller.enqueue(
+  const saved = await controller.enqueue(
     {
       environmentId: send.environmentId,
       threadId: send.threadId,
@@ -588,8 +597,12 @@ export async function enqueueComposerSend(
       ...(send.inheritThreadSettings ? { inheritThreadSettings: true } : {}),
       ...(send.placement && bootstrap?.createThread ? { placement: send.placement } : {}),
     },
-    { acknowledgementLost: directSend?.acknowledgementLost === true },
+    {
+      acknowledgementLost: directSend?.acknowledgementLost === true,
+      ...(send.replaces ? { replaces: send.replaces } : {}),
+    },
   );
+  if (saved === null) return false;
   // The outbox owns these files now. Uploads it adopted stay on the server;
   // the composer's other jobs would otherwise retry on reconnect.
   send.attachments.forEach((attachment, index) => {
@@ -599,6 +612,7 @@ export async function enqueueComposerSend(
     // A sent draft must survive reloads and must not be reused for the next new thread.
     markPromotedDraftThreadByRef({ environmentId: send.environmentId, threadId: send.threadId });
   }
+  return true;
 }
 
 /**
@@ -638,7 +652,7 @@ export interface RestoredComposerContent {
 
 /** The message as composer content, for editing after it was taken out of the outbox. */
 export function restoredComposerContent(entry: DurableComposerEntry): RestoredComposerContent {
-  const { command } = entry;
+  const command = asOwnMessage(entry.command);
   const images: ComposerImageAttachment[] = [];
   const files: ComposerFileAttachment[] = [];
   for (const { attachment, blob, uploadedAttachmentId } of command.attachments) {

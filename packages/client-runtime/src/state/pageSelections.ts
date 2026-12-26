@@ -40,25 +40,22 @@ export interface PageMessage {
 
 /** A message this device still has to deliver, or that its thread has yet to show. */
 export interface OutgoingPageMessage extends PageMessage {
-  /**
-   * Set once the server refused the message, which then waits in the outbox for the user: takes it
-   * out, or resolves to false when it is being sent again after all.
-   */
-  readonly takeBack?: (() => Promise<boolean>) | undefined;
+  /** Its outbox entry, once the server refused it. What it says is a draft again. */
+  readonly refusedEntry?: number | undefined;
 }
 
 /** What the user selected on a thread's pages. T3's bar sends it (patches/front-page.md). */
 export interface PageSelections {
   /** By ask and question, so a choice never carries over to a question that replaced it. */
   readonly answers: ReadonlyMap<string, AskDraft>;
-  /** The decisions objected to, each with the page version that showed it. */
-  readonly objections: ReadonlyMap<string, HtmlRenderVersion>;
+  /** The decisions objected to, each with the page version that showed it. Null once taken back. */
+  readonly objections: ReadonlyMap<string, HtmlRenderVersion | null>;
 }
 
 /**
  * What a thread says about its asks and decisions, and what is on its way there. The message that
- * carries an answer owns it, from the outbox until the ask names it (`answeredBy`): while there is
- * one, a selection of the same ask is only a draft that nobody sent.
+ * carries an answer owns it, from the outbox until the ask names it (`answeredBy`): sending moves a
+ * selection into it, so one made while there is a message is only a draft that nobody sent.
  */
 export interface PageThread {
   readonly asks: ReadonlyArray<ThreadAsk> | undefined;
@@ -78,6 +75,7 @@ const NO_SELECTIONS: PageSelections = { answers: new Map(), objections: new Map(
 const isAskReply = Schema.is(AskReplyContextRecord);
 const isPageRecord = Schema.is(HtmlRenderContextRecord);
 const answerKey = (ask: Pick<ThreadAsk, "id" | "text">) => `${ask.id}\n${ask.text}`;
+const isRefused = (message: OutgoingPageMessage) => message.refusedEntry !== undefined;
 
 /** An ask's choices. Asks from before `choices` have labels alone. */
 export const askChoices = (ask: Pick<ThreadAsk, "choices" | "options">) =>
@@ -100,19 +98,20 @@ export const outgoingAnswer = (
   ask: Pick<ThreadAsk, "id" | "text">,
 ) =>
   outgoing
-    .filter((message) => message.takeBack === undefined)
+    .filter((message) => !isRefused(message))
     .map((message) => answerIn(message, ask))
     .find((answer) => answer !== undefined);
+
+const asDraft = ({ choiceIds, decide, text }: AskDraft): AskDraft =>
+  choiceIds === undefined && decide === undefined ? { text } : { choiceIds, decide };
 
 /** A refused answer is a draft again, also in a tab or after a reload that never had the selection. */
 function refusedDraft(outgoing: PageThread["outgoing"], ask: SelectedAsk): AskDraft | undefined {
   const refused = outgoing
-    .filter((message) => message.takeBack !== undefined)
+    .filter(isRefused)
     .map((message) => answerIn(message, ask))
     .findLast((answer) => answer !== undefined);
-  if (refused === undefined) return undefined;
-  const { choiceIds, decide, text } = refused;
-  return choiceIds === undefined && decide === undefined ? { text } : { choiceIds, decide };
+  return refused === undefined ? undefined : asDraft(refused);
 }
 
 /** What the user selected for an ask, as far as the ask still takes it. */
@@ -123,11 +122,12 @@ export function askDraft(
   const { choiceIds, decide, text } =
     selections.answers.get(answerKey(ask)) ?? refusedDraft(outgoing, ask) ?? {};
   const offered = askChoices(ask).map((choice) => choice.id);
+  if (offered.length === 0) return { ...(decide === undefined ? {} : { decide }), text };
+  const picked = choiceIds?.filter((id) => offered.includes(id));
   return {
     ...(decide === undefined ? {} : { decide }),
-    ...(offered.length === 0
-      ? { text }
-      : { choiceIds: choiceIds?.filter((id) => offered.includes(id)) }),
+    // Of several picks, nobody but the user knows which one an ask that now takes one should get.
+    choiceIds: ask.multiSelect !== true && (picked?.length ?? 0) > 1 ? [] : picked,
   };
 }
 
@@ -152,11 +152,34 @@ const writtenAnswer = (text: string) =>
 export const decideText = (resolve: M) =>
   resolve(msg({ context: "the user's answer: the agent decides" })`You decide`);
 
-const objectsTo = ({ context }: PageMessage, decision: string) =>
-  context?.records.some((record) => isPageRecord(record) && record.objectsTo === decision) === true;
+/** The decision a message objects to, with the page version that showed it. */
+function objectionIn({
+  context,
+}: Pick<PageMessage, "context">): readonly [string, HtmlRenderVersion] | undefined {
+  const record = context?.records.find(isPageRecord);
+  if (record?.objectsTo === undefined || record.versionId === undefined) return undefined;
+  const { objectsTo, renderId, title, versionId } = record;
+  return [objectsTo, { renderId, attachmentId: versionId, title }];
+}
+
+const objectsTo = (message: PageMessage, decision: string) =>
+  objectionIn(message)?.[0] === decision;
 
 export const objectionIsOutgoing = (outgoing: PageThread["outgoing"], decision: string) =>
-  outgoing.some((message) => message.takeBack === undefined && objectsTo(message, decision));
+  outgoing.some((message) => !isRefused(message) && objectsTo(message, decision));
+
+/** The objections nobody sent, or that the server refused. */
+export function objectionDrafts({
+  outgoing,
+  selections,
+}: Pick<PageThread, "outgoing" | "selections">): ReadonlyMap<string, HtmlRenderVersion> {
+  const refused = outgoing.filter(isRefused).map(objectionIn);
+  const drafts = new Map([
+    ...refused.filter((objection) => objection !== undefined),
+    ...selections.objections,
+  ]);
+  return new Map([...drafts].flatMap(([decision, page]) => (page ? [[decision, page]] : [])));
+}
 
 function withAnswer(
   selections: PageSelections,
@@ -165,6 +188,15 @@ function withAnswer(
 ): PageSelections {
   return { ...selections, answers: new Map(selections.answers).set(answerKey(ask), draft) };
 }
+
+const withObjection = (
+  selections: PageSelections,
+  decision: string,
+  page: HtmlRenderVersion | null,
+): PageSelections => ({
+  ...selections,
+  objections: new Map(selections.objections).set(decision, page),
+});
 
 function toggled(ask: SelectedAsk, picked: ReadonlyArray<string>, choiceId: string) {
   if (picked.includes(choiceId)) return picked.filter((id) => id !== choiceId);
@@ -181,9 +213,8 @@ export function selectedOnPage(
   pick: HtmlRenderPick,
 ): PageSelections {
   if ("decision" in pick) {
-    const objections = new Map(selections.objections);
-    if (!objections.delete(pick.decision)) objections.set(pick.decision, page);
-    return { ...selections, objections };
+    const taken = objectionDrafts({ outgoing, selections }).has(pick.decision);
+    return withObjection(selections, pick.decision, taken ? null : page);
   }
   const open = asks?.filter((ask) => ask.status === "open") ?? [];
   const drawn =
@@ -229,7 +260,7 @@ export type UnsentSelection = {
 export const objectLabel = (resolve: M) =>
   resolve(msg({ context: "verb: tell the agent it decided wrongly" })`Object`);
 
-/** What the user selected and has not sent. A message that was refused or discarded brings it back. */
+/** What the user selected and has not sent, and what the server refused. */
 export function unsentSelections(
   { asks, objections, outgoing, selections }: PageThread,
   resolve: M,
@@ -243,7 +274,7 @@ export function unsentSelections(
       if (text === null) return [];
       return [{ kind: "answer" as const, key: ask.id, title: ask.text, text, ask, draft }];
     }),
-    ...[...selections.objections].flatMap(([decision, page]) =>
+    ...[...objectionDrafts({ outgoing, selections })].flatMap(([decision, page]) =>
       objections?.some((objection) => objection.decision === decision) === true ||
       objectionIsOutgoing(outgoing, decision)
         ? []
@@ -266,9 +297,31 @@ export function withoutSelection(
   selection: UnsentSelection,
 ): PageSelections {
   if (selection.kind === "answer") return withAnswer(selections, selection.ask, { text: "" });
-  const objections = new Map(selections.objections);
-  objections.delete(selection.decision);
-  return { ...selections, objections };
+  return withObjection(selections, selection.decision, null);
+}
+
+/**
+ * The selections with what a refused message said, for an app whose outbox doesn't keep it. What the
+ * user selected since stays.
+ */
+export function withRefusedMessage(
+  selections: PageSelections,
+  message: Pick<PageMessage, "text" | "context">,
+): PageSelections {
+  const answers = new Map<string, AskDraft>();
+  for (const { askId, question, text } of message.context?.records.filter(isAskReply) ?? []) {
+    const ask = { id: askId, text: question ?? text };
+    const answer = answerIn(message, ask);
+    if (answer !== undefined) answers.set(answerKey(ask), asDraft(answer));
+  }
+  const objection = objectionIn(message);
+  return {
+    answers: new Map([...answers, ...selections.answers]),
+    objections: new Map([
+      ...(objection === undefined ? [] : [objection]),
+      ...selections.objections,
+    ]),
+  };
 }
 
 export type PageSelectionStore = ReturnType<typeof makePageSelectionStore>;
@@ -292,50 +345,84 @@ export function makePageSelectionStore() {
 
 /**
  * Sends what the bar lists: the answers as one message, since the server closes each ask its
- * records name, and each objection as its own, since the server reads one per message. A refused
- * message that said any of it leaves the outbox first, or Retry there would send it once more.
+ * records name, and each objection as its own, since the server reads one per message. A message
+ * takes the place of the refused ones that said any of it, or Retry there would send that once more.
+ * Once saved, it alone holds what it says.
  */
 export async function sendSelections(
-  selections: ReadonlyArray<UnsentSelection>,
-  outgoing: PageThread["outgoing"],
+  rows: ReadonlyArray<UnsentSelection>,
+  { outgoing, selections }: Pick<PageThread, "outgoing" | "selections">,
   resolve: M,
-  send: (message: {
-    readonly text: string;
-    readonly context: OrchestrationMessageContext;
-  }) => Promise<unknown>,
+  /**
+   * Saves the message and takes out the refused entries in one step. Resolves to false, with nothing
+   * saved, when one of those is on its way again.
+   */
+  send: (
+    message: { readonly text: string; readonly context: OrchestrationMessageContext },
+    replaces: ReadonlyArray<number>,
+  ) => Promise<boolean>,
+  update: (change: (selections: PageSelections) => PageSelections) => void,
 ): Promise<void> {
-  const answers = selections.filter((selection) => selection.kind === "answer");
-  for (const message of outgoing) {
-    const said = selections.some((selection) =>
-      selection.kind === "answer"
-        ? answerIn(message, selection.ask) !== undefined
-        : objectsTo(message, selection.decision),
+  const refused = (says: (message: PageMessage) => boolean) =>
+    outgoing.flatMap((message) =>
+      message.refusedEntry !== undefined && says(message) ? [message.refusedEntry] : [],
     );
-    if (said && message.takeBack !== undefined && !(await message.takeBack())) return;
-  }
+  const answers = rows.filter((row) => row.kind === "answer");
+  const sendAnswers = async () => {
+    const message = askRepliesMessage(
+      answers.map(({ ask, text, draft: { choiceIds, decide } }) => ({
+        ask,
+        text,
+        ...(choiceIds === undefined ? {} : { choiceIds }),
+        ...(decide === undefined ? {} : { decide }),
+      })),
+    );
+    const says = (sent: PageMessage) =>
+      answers.some(({ ask }) => answerIn(sent, ask) !== undefined);
+    if (!(await send(message, refused(says)))) return;
+    const keys = answers.map(({ ask }) => answerKey(ask));
+    update((now) => ({ ...now, answers: without(now.answers, selections.answers, keys) }));
+  };
+  const sendObjection = async (decision: string, page: HtmlRenderVersion) => {
+    const text = resolve(msg`I object to this decision: “${{ decision }}”`);
+    const message = htmlRenderMessage(page, text, resolve, decision);
+    if (
+      !(await send(
+        message,
+        refused((sent) => objectsTo(sent, decision)),
+      ))
+    )
+      return;
+    update((now) => ({
+      ...now,
+      objections: without(now.objections, selections.objections, [decision]),
+    }));
+  };
   await Promise.all([
-    ...(answers.length === 0
-      ? []
-      : [
-          send(
-            askRepliesMessage(
-              answers.map(({ ask, text, draft: { choiceIds, decide } }) => ({
-                ask,
-                text,
-                ...(choiceIds === undefined ? {} : { choiceIds }),
-                ...(decide === undefined ? {} : { decide }),
-              })),
-            ),
-          ),
-        ]),
-    ...selections.flatMap((selection) => {
-      if (selection.kind !== "objection") return [];
-      const { decision, page } = selection;
-      const text = resolve(msg`I object to this decision: “${{ decision }}”`);
-      return [send(htmlRenderMessage(page, text, resolve, decision))];
-    }),
+    ...(answers.length === 0 ? [] : [sendAnswers()]),
+    ...rows.flatMap((row) =>
+      row.kind === "objection" ? [sendObjection(row.decision, row.page)] : [],
+    ),
   ]);
 }
+
+/** Drops what was sent, but not what the user changed while it was being saved. */
+const without = <A>(
+  now: ReadonlyMap<string, A>,
+  sent: ReadonlyMap<string, A>,
+  keys: ReadonlyArray<string>,
+): ReadonlyMap<string, A> =>
+  new Map([...now].filter(([key, value]) => !keys.includes(key) || value !== sent.get(key)));
+
+/** Whether a row is new or says something else than before, so that the user has yet to read it. */
+export const hasUnreadRow = (
+  before: ReadonlyArray<UnsentSelection>,
+  now: ReadonlyArray<UnsentSelection>,
+): boolean =>
+  now.some(
+    ({ key, title, text }) =>
+      !before.some((row) => row.key === key && row.title === title && row.text === text),
+  );
 
 /** How long the list's end must stand in sight, unchanged, before the bar sends it. */
 export const SELECTIONS_SETTLE_MS = 500;

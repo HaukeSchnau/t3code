@@ -1,4 +1,5 @@
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import { asOwnMessage } from "@t3tools/shared/composerContextReferences";
 import { getMessages, msg } from "gt-react-native";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -54,7 +55,7 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
       );
     }
     try {
-      await mergeComposerDraftContent(draftKey, message);
+      await mergeComposerDraftContent(draftKey, asOwnMessage(message));
     } finally {
       rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     }
