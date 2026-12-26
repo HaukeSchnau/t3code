@@ -1,15 +1,15 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react";
-import { use, useState } from "react";
-import { InlineButton } from "../ui/button";
+import { useState, use } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { InlineButton } from "../ui/button";
 import { TimelineApprovalCard } from "./TimelinePendingApprovalRow";
 import { TimelineApprovalCtx } from "./timelineRowContext";
 

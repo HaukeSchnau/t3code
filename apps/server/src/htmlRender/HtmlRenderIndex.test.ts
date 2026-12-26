@@ -2,15 +2,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  EnvironmentId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadAskId,
   ThreadId,
+  EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type HtmlRenderListPagesInput,
   type HtmlRenderPageChange,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/htmlRenderPages";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,9 +22,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as McpToolDirectory from "../mcp/McpToolDirectory.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -33,8 +31,10 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as HtmlRenderBridge from "./HtmlRenderBridge.ts";
 import * as HtmlRenderIndex from "./HtmlRenderIndex.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpToolDirectory from "../mcp/McpToolDirectory.ts";
+import * as HtmlRenderBridge from "./HtmlRenderBridge.ts";
 import * as HtmlRenderSources from "./HtmlRenderSources.ts";
 
 const instanceId = ProviderInstanceId.make("codex");

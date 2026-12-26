@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -10,10 +9,9 @@ import {
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
-
 import { APP_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
@@ -21,8 +19,10 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { cn } from "../../lib/utils";
+import { retryClerkLoad } from "../clerk/clerkLoadFailure";
 import { Button, InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /**
  * What failed on the way to an environment, or null while it is connected, off,
@@ -134,11 +134,13 @@ export function ConnectionDiagnosisPanel({
   hostLabel,
   diagnosis,
   onRetry,
+  reloadsToRetry,
   onAddRoute,
 }: {
   readonly hostLabel: string;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
+  readonly reloadsToRetry: boolean;
   readonly onAddRoute: (() => void) | null;
 }) {
   const gt = useGT();
@@ -204,8 +206,13 @@ export function ConnectionDiagnosisPanel({
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="xs" variant="secondary" onClick={onRetry}>
-          <T>Retry now</T>
+        <Button
+          type="button"
+          size="xs"
+          variant="secondary"
+          onClick={reloadsToRetry ? retryClerkLoad : onRetry}
+        >
+          {reloadsToRetry ? <T>Reload</T> : <T>Retry now</T>}
         </Button>
         <Button
           type="button"

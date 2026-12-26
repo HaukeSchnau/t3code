@@ -5,9 +5,8 @@ import {
   outgoingContexts,
   type PageThread,
 } from "@t3tools/client-runtime/state/page-selections";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useSyncExternalStore } from "react";
-
 import { durableCommandOutbox } from "../durableCommandOutbox";
 import { environmentThreadDetails } from "./threads";
 

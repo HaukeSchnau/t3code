@@ -41,10 +41,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
-
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { LinkedText } from "../../components/ui/LinkedText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -66,7 +64,6 @@ import { useHomeListOptions } from "../home/home-list-options";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
-import { PageSelectionBar } from "../threads/PageSelectionBar";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useWorldFiling } from "../home/worldFiling";
 import { DictationField } from "../voice-input/DictationField";
@@ -74,6 +71,8 @@ import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDic
 import { triageDeckThreads, triagePageView, type TriagePageView } from "./triageDeck";
 import { olderAskNoticeBody } from "./AskReplyNotices";
 import { replyToAsk, triageDrafts } from "./triageSession";
+import { LinkedText } from "../../components/ui/LinkedText";
+import { PageSelectionBar } from "../threads/PageSelectionBar";
 
 const SWIPE_DISTANCE = 80;
 const SWIPE_VELOCITY = 600;

@@ -1,20 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderInstanceId,
-  type RuntimeMode,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -164,6 +160,7 @@ export function NoProjectsComposer({
     <ComposerSurface.Shell>
       <ComposerSurface.Host>
         <ChatComposer
+          onPromptEdit={noop}
           composerRef={composerRef}
           composerDraftTarget={NO_PROJECTS_DRAFT_ID}
           environmentId={environmentId}
@@ -244,6 +241,7 @@ export function NoProjectsComposer({
           onCompactContext={noop}
           onSend={onStartWithoutProject ? handleStartWithoutProject : noop}
           onSteerNextQueuedMessage={nothingQueued}
+          threadOwesWork={nothingQueued}
           onResume={noop}
           onInterrupt={noop}
           onSelectActivePendingUserInputOption={() => false}

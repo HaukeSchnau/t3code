@@ -1,4 +1,5 @@
-import { type MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import { type MessageId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { CornerDownLeftIcon, XIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
@@ -16,19 +17,15 @@ import ChatMarkdown, {
   type ChatMarkdownBlock,
   type ChatMarkdownProps,
 } from "../ChatMarkdown";
-import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import {
   DictatedFieldMic,
-  DictatedTextarea,
   useDictatedField,
   type TextFieldSpeech,
+  DictatedTextarea,
 } from "../../speech/useTextFieldSpeech";
 import { useThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { Button } from "../ui/button";
-import { Text } from "../ui/text";
-import { Textarea } from "../ui/textarea";
 import {
   inlineReplyVoiceOwnerKey,
   resolveInlineReplySelectionScope,
@@ -36,6 +33,10 @@ import {
   type InlineReplyDraft,
   type InlineReplyDraftStore,
 } from "./inlineReplies";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { Button } from "../ui/button";
+import { Text } from "../ui/text";
+import { Textarea } from "../ui/textarea";
 
 interface AssistantInlineRepliesProps extends ChatMarkdownProps {
   readonly messageId: MessageId;

@@ -1,7 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
@@ -13,52 +13,48 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
-  AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
-  type EnvironmentId,
-  type OrchestrationProjectShell,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
-import { use, useMemo, useState } from "react";
-import { Keyboard, StyleSheet, View } from "react-native";
+import { use, useState, useMemo } from "react";
+import { StyleSheet, View, Keyboard } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppBar } from "../../components/ui/AppBar";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import type { AppBarAction } from "../../components/ui/AppBar.types";
-import { Button } from "../../components/ui/Button";
 import { SheetPane } from "../../components/ui/SheetPane";
-import { BrowserPreviewButton } from "../browser/browser-preview-button";
-import { DevicePreviewButton } from "../devices/device-preview-button";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
+import {
+  useEnvironmentServerConfig,
+  useProjects,
+  useQuietThreadShell,
+  useChildThreadInputs,
+  useSideChats,
+} from "../../state/entities";
 import {
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads";
-import { useThreadDevicePreviewCount } from "../../state/device";
-import { useChildThreadInputs, useSideChats } from "../../state/entities";
-import { useThreadServerBrowserTabCount } from "../../state/preview";
-import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { useThreadListActions } from "../home/useThreadListActions";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import {
   buildSubagentProviderLookup,
@@ -72,9 +68,16 @@ import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
-
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import type { AppBarAction } from "../../components/ui/AppBar.types";
+import { Button } from "../../components/ui/Button";
+import { BrowserPreviewButton } from "../browser/browser-preview-button";
+import { DevicePreviewButton } from "../devices/device-preview-button";
+import { useThreadDevicePreviewCount } from "../../state/device";
+import { useThreadServerBrowserTabCount } from "../../state/preview";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { ThreadSideChatsSection } from "./ThreadSideChatsRow";
 
@@ -413,6 +416,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
+  const { confirmDeleteThread } = useThreadListActions();
   useMountThreadFamily(target, "sheet");
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
@@ -533,6 +537,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     shellsById,
     projectsById,
     onOpen: openChildThread,
+    onDelete: (child) => confirmDeleteThread(scopeThreadShell(target.environmentId, child)),
   };
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
@@ -702,6 +707,7 @@ type AgentTreeContext = {
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
+  readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
 function AgentSubtree(props: {
@@ -800,6 +806,7 @@ function AgentRowBody(props: {
   const { row, tree } = props;
   const gt = useGT();
   const messages = useMessages();
+  const { childShell } = row;
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -846,7 +853,11 @@ function AgentRowBody(props: {
           >
             {presentation.statusLabel}
           </Text>
-          <AgentElapsed row={row} tickSeconds={tree.tickSeconds} />
+          <AgentElapsed
+            environmentId={tree.environmentId}
+            row={row}
+            tickSeconds={tree.tickSeconds}
+          />
           {presentation.runsOn !== null ? (
             <>
               <MetaSeparator />
@@ -893,16 +904,31 @@ function AgentRowBody(props: {
             : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
       }
       stop={props.stop}
+      onDelete={
+        childShell === null || row.subtreeActive
+          ? null
+          : {
+              label: gt({ context: "verb, thread action" })`Delete`,
+              onPress: () => tree.onDelete(childShell),
+            }
+      }
     />
   );
 }
 
 function AgentElapsed(props: {
+  readonly environmentId: EnvironmentId;
   readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
   if (isOrchestrationV2WorkActive(props.row.status)) {
-    return <LiveAgentElapsed row={props.row} tickSeconds={props.tickSeconds} />;
+    return (
+      <LiveAgentElapsed
+        environmentId={props.environmentId}
+        row={props.row}
+        tickSeconds={props.tickSeconds}
+      />
+    );
   }
   return <SettledAgentElapsed row={props.row} />;
 }
@@ -932,10 +958,11 @@ function SettledAgentElapsed(props: {
 }
 
 function LiveAgentElapsed(props: {
+  readonly environmentId: EnvironmentId;
   readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
-  const elapsed = useSubagentElapsed(props.row, props.tickSeconds);
+  const elapsed = useSubagentElapsed(props.environmentId, props.row, props.tickSeconds);
   return elapsed === null ? null : (
     <>
       <MetaSeparator />
@@ -947,11 +974,13 @@ function LiveAgentElapsed(props: {
 }
 
 export function useSubagentElapsed(
+  environmentId: EnvironmentId,
   timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">,
   tickSeconds: boolean,
 ): string | null {
   const running = isOrchestrationV2WorkActive(timing.status);
   const nowMs = useVisibleElapsedClock(
+    environmentId,
     tickSeconds && running && timing.startedAt ? DateTime.toEpochMillis(timing.startedAt) : null,
   );
   const messages = useMessages();

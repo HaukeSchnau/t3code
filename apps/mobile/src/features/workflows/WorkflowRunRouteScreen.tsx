@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
 import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   allWorkflowRunNodes,
@@ -14,13 +13,13 @@ import {
   type WorkflowRunNode,
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -33,14 +32,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { DictationField } from "../voice-input/DictationField";
-import {
-  useDictatedSubmit,
-  useDiscardDictationOnUnmount,
-  useFieldDictation,
-} from "../voice-input/useFieldDictation";
 import {
   Card,
   Facts,
@@ -52,6 +44,14 @@ import {
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 import { WorkflowTimeline } from "./WorkflowTimeline";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { DictationField } from "../voice-input/DictationField";
+import {
+  useDictatedSubmit,
+  useDiscardDictationOnUnmount,
+  useFieldDictation,
+} from "../voice-input/useFieldDictation";
+import * as Atom from "effect/reactivity/Atom";
 
 export type WorkflowRunParams = {
   readonly environmentId: string;

@@ -15,36 +15,33 @@ import {
   ChevronDownIcon,
   ExternalLinkIcon,
   PlusIcon,
-  TriangleAlertIcon,
   XIcon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import { useState, type ElementType, type ReactNode } from "react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueTrackerConnection,
   IssueTrackerConnectionList,
   IssueTrackerKind,
-  ProjectId,
-} from "@t3tools/contracts";
-
+} from "@t3tools/contracts/issue";
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
-
 import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 type TrackerIcon = ElementType<{ className?: string }>;
 

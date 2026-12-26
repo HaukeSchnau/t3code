@@ -1,13 +1,10 @@
 import { assert, it } from "@effect/vitest";
+import { NodeId, RunAttemptId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
-  NodeId,
-  RunAttemptId,
-  RunId,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-
 import { runEnding, type RunEndingFacts } from "./runEnding.ts";
 
 const now = DateTime.makeUnsafe("2026-12-14T12:00:00.000Z");

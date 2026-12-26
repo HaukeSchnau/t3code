@@ -1,4 +1,4 @@
-import type { ProviderAuthResponse } from "@t3tools/contracts";
+import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
@@ -6,6 +6,7 @@ import { webGhosttyHost } from "../../terminal/ghostty/host";
 import { ensureLocalApi } from "../../localApi";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
+import { Text } from "../ui/text";
 
 export default function ProviderAuthTerminal({
   output,
@@ -75,9 +76,11 @@ export default function ProviderAuthTerminal({
         className="relative h-64 overflow-hidden rounded-control border border-border"
       />
       {error ? (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
+        <div className="mt-2">
+          <Text role="alert" variant="body" tone="destructive" render={<p />}>
+            {error}
+          </Text>
+        </div>
       ) : null}
     </>
   );

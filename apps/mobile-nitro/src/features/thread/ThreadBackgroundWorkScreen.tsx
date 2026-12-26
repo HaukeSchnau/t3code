@@ -13,9 +13,9 @@ import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-displ
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type PendingBackgroundWorkItem,
-  type PendingBackgroundWorkPresentation,
   presentPendingBackgroundWork,
   splitPendingBackgroundWork,
+  type PendingBackgroundWorkPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -23,14 +23,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import {
-  type EnvironmentId,
-  isOrchestrationV2WorkActive,
-  type ScopedThreadRef,
-  type ThreadId,
-  type ThreadPullRequestLink,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   isPullRequestWatchTask,
   type PendingBackgroundWorkTask,
@@ -39,12 +35,11 @@ import {
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
-
 import {
   m as mNow,
   type MessageResolver,
@@ -67,7 +62,6 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import {
@@ -78,6 +72,7 @@ import {
 import { DiffStats } from "../pull-requests/PullRequestUI.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 
 const REVIEW_LABELS = {
   "changes-requested": msg("Changes requested"),
@@ -168,16 +163,19 @@ function commandOutputTail(text: string, lines: number) {
   for (let line = 0; line < lines && cut >= 0; line += 1) {
     cut = cut === 0 ? -1 : text.lastIndexOf("\n", cut - 1);
   }
-  const plain = terminalOutputPlainText(text.slice(cut + 1, end));
+  const plain = terminalOutputPlainText(text.slice(cut + 1, end)).replaceAll("\t", "    ");
   return { text: plain.slice(-OUTPUT_CHARS), clipped: cut >= 0 || plain.length > OUTPUT_CHARS };
 }
 
 /** Ticks alone, so a running row's clock re-renders nothing around it. */
-function LiveElapsed(props: { readonly startedAtMs: number }) {
+function LiveElapsed(props: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAtMs: number;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const nowMs = useElapsedClock(props.startedAtMs);
+  const nowMs = useElapsedClock(props.environmentId, props.startedAtMs);
   return (
     <Text fontSize={12} color={theme.muted}>
       {formatLiveDuration(Math.max(0, nowMs - props.startedAtMs), m, locale)}
@@ -186,6 +184,7 @@ function LiveElapsed(props: { readonly startedAtMs: number }) {
 }
 
 function Elapsed(props: {
+  readonly environmentId: EnvironmentId;
   readonly timing: Pick<ThreadStructureTurnItem, "status" | "startedAt" | "completedAt">;
 }) {
   const theme = useTheme();
@@ -193,7 +192,8 @@ function Elapsed(props: {
   const { status, startedAt, completedAt } = props.timing;
   if (startedAt === null) return null;
   const startedAtMs = DateTime.toEpochMillis(startedAt);
-  if (isOrchestrationV2WorkActive(status)) return <LiveElapsed startedAtMs={startedAtMs} />;
+  if (isOrchestrationV2WorkActive(status))
+    return <LiveElapsed environmentId={props.environmentId} startedAtMs={startedAtMs} />;
   const durationMs = completedAt === null ? 0 : DateTime.toEpochMillis(completedAt) - startedAtMs;
   return durationMs <= 0 ? null : (
     <Text fontSize={12} color={theme.muted}>
@@ -219,6 +219,7 @@ function SectionTitle(props: { readonly text: string }) {
 
 function AgentRow(props: {
   readonly row: Sections["agents"][number];
+  readonly environmentId: EnvironmentId;
   readonly target: SubagentThreadTarget | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
 }) {
@@ -254,7 +255,7 @@ function AgentRow(props: {
             {status}
           </Text>
         ) : null}
-        {agent ? <Elapsed timing={agent} /> : null}
+        {agent ? <Elapsed environmentId={props.environmentId} timing={agent} /> : null}
       </View>
       {progress && progress !== title ? (
         <Text fontSize={12} color={theme.muted} numberOfLines={1}>
@@ -333,7 +334,9 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const elapsed = execution ? <Elapsed timing={execution} /> : null;
+  const elapsed = execution ? (
+    <Elapsed environmentId={props.environmentId} timing={execution} />
+  ) : null;
   const clipped =
     command.length > COMMAND_CHARS || command.split("\n", COMMAND_LINES + 1).length > COMMAND_LINES;
   const mono = monoFont === undefined ? {} : { font: monoFont };
@@ -646,6 +649,7 @@ export function ThreadBackgroundWorkScreen() {
               <AgentRow
                 key={row.item.taskId}
                 row={row}
+                environmentId={environmentId}
                 target={subagentThreadTarget(
                   row,
                   environmentId,
@@ -819,6 +823,7 @@ function BackgroundWorkLine(props: {
       {props.onClose ? (
         <Pressable
           onPress={props.onClose}
+          accessibilityTitle={m(msg("Close"))}
           layout={{ width: 28, height: 28, justifyContent: "center", alignItems: "center" }}
         >
           <Icon name="xmark" size={11} color={theme.iconMuted} />

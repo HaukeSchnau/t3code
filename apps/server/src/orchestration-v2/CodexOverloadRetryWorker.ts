@@ -1,4 +1,5 @@
-import { CommandId, ThreadId, type OrchestrationV2Command, type RunId } from "@t3tools/contracts";
+import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import {
   codexOverloadRetry,
   codexOverloadRetryMessageId,
@@ -8,7 +9,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";

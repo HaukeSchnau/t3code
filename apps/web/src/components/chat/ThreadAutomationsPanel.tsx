@@ -16,19 +16,13 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { textDirection } from "~/textDirection";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ScheduledTask,
-  type ThreadId,
-  reportedScheduledRunStatus,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScheduledTask, reportedScheduledRunStatus } from "@t3tools/contracts/scheduledTask";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-
-import { Switch } from "../ui/switch";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
@@ -36,13 +30,13 @@ import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { readEnvironmentScope } from "../../state/session";
+import { Switch } from "../ui/switch";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import { useQuietThreadShell } from "../../state/entities";
 import { nothingWakesThread } from "./threadWakes.logic";
-
-import { readEnvironmentScope } from "../../state/session";
-import { stackedThreadToast, toastManager } from "../ui/toast";
 import { THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS } from "./threadDetailsPanelStyles";
 import { StatusDot, type StatusDotTone } from "../ui/status-dot";
 

@@ -1,15 +1,12 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts";
-import { KeyRoundIcon, TimerIcon } from "lucide-react";
+import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts/ipc";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { type M, msg, T, useGT, Var, useMessages } from "gt-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
-
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
-
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -23,6 +20,7 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { SubmitKbd } from "../SubmitKbd";
 import { Label } from "../ui/label";
+import { KeyRoundIcon, TimerIcon } from "lucide-react";
 
 function describeSshTarget(request: DesktopSshPasswordPromptRequest): string {
   return request.username ? `${request.username}@${request.destination}` : request.destination;

@@ -1,5 +1,5 @@
-import { Link2Icon, OctagonAlertIcon, UnlinkIcon, XIcon } from "lucide-react";
-import type { AuthSessionState } from "@t3tools/contracts";
+import { Alert, AlertDescription, AlertAction, AlertTitle } from "../ui/alert";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -9,31 +9,30 @@ import {
 } from "@t3tools/shared/remote";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import React, { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
-
 import { connectPairing } from "../../connection/onboarding";
 import {
-  isPrimaryEnvironmentRequestError,
   peekPairingTokenFromUrl,
   stripPairingTokenFromUrl,
   submitServerAuthCredential,
+  isPrimaryEnvironmentRequestError,
 } from "../../environments/primary";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { canSignInWithOidc, peekOidcSignInFailure } from "../../oidcSignIn";
 import { continuePeerFanOut, peerFanOutStep } from "../../peerFanOut";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
-import { OidcSignInButton } from "./OidcSignInButton";
 import { Input } from "../ui/input";
-import { Kbd } from "../ui/kbd";
-import { Spinner } from "../ui/spinner";
 import {
+  StandalonePage,
   StandaloneCardHeader,
   StandaloneCardNote,
-  StandalonePage,
   StandalonePageIcon,
 } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { MessageResolver } from "../../i18n/messages";
+import { OidcSignInButton } from "./OidcSignInButton";
+import { Kbd } from "../ui/kbd";
+import { Spinner } from "../ui/spinner";
+import { Link2Icon, OctagonAlertIcon, UnlinkIcon, XIcon } from "lucide-react";
 
 export function PairingPendingSurface() {
   const gt = useGT();

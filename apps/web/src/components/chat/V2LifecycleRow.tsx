@@ -14,17 +14,17 @@ import { BACKGROUND_WORK_TOOLTIP } from "./threadDetailsPanelStyles";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  scopedThreadKey,
   scopeThreadRef,
   scopeProjectRef,
+  scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { SubagentPendingApprovals } from "./ChildThreadApprovals";
 import { environmentThreadDetails } from "../../state/threads";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import ChatMarkdown from "../ChatMarkdown";
 import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
+import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
 import {
   switchNoteDetails,
@@ -34,35 +34,34 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  ProviderDriverKind,
-  type OrchestrationV2Notification,
-  type OrchestrationV2ThreadReference,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2RemoteTaskChild,
-  type OrchestrationV2Subagent,
-  type ProviderInstanceId,
-  type OrchestrationV2LinkedSender,
-  type ServerProvider,
-  type ThreadId,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type NodeId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2TurnItem,
+  OrchestrationV2RemoteTaskChild,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { type OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { type EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import {
   BotIcon,
   CheckIcon,
-  CircleStopIcon,
   XIcon,
+  CircleStopIcon,
   ArrowRightIcon,
   EraserIcon,
   GitForkIcon,
   MessageSquareIcon,
   MonitorUpIcon,
 } from "lucide-react";
-
+import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -77,14 +76,12 @@ import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { ThreadNameLink } from "./ThreadNameLink";
-import { formatModelSlugName } from "@t3tools/shared/model";
-import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import { Spinner } from "../ui/spinner";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
-import { TimelineRowCtx } from "./timelineRowContext";
 import { Button, InlineButton } from "../ui/button";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { T3Wordmark } from "../T3Wordmark";
+import { SubagentPendingApprovals } from "./ChildThreadApprovals";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 
@@ -251,10 +248,6 @@ const SETTLED_SUBAGENT_STATUSES = new Set<OrchestrationV2TurnItem["status"]>([
 
 function isoOrNull(value: DateTime.Utc | null | undefined): string | null {
   return value ? DateTime.formatIso(value) : null;
-}
-
-function SubagentElapsed({ agent }: { agent: Parameters<typeof AgentElapsed>[0]["agent"] }) {
-  return <AgentElapsed agent={agent} />;
 }
 
 function SubagentAvatar({
@@ -652,7 +645,14 @@ function SubagentTimelineLink(props: {
       {...props}
       threadId={threadId}
       remote={remote}
-      elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
+      elapsed={
+        agent ? (
+          <AgentElapsed
+            environmentId={props.parentRef.environmentId}
+            agent={projectedSubagentsToRuntime([agent])[0]!}
+          />
+        ) : null
+      }
       model={agent?.executedModel ?? agent?.model ?? null}
       modelSelection={agent?.modelSelection}
       status={liveStatus}
@@ -710,7 +710,7 @@ function SubagentTimelineLink(props: {
           </span>
           {timing.startedAt ? (
             <span className="min-w-8 shrink-0 text-end text-caption text-dim-foreground tabular-nums">
-              <AgentElapsed agent={timing} compact />
+              <AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} compact />
             </span>
           ) : null}
         </TooltipTrigger>
@@ -805,7 +805,11 @@ function SubagentTimelineLink(props: {
           !props.event && "max-sm:hidden",
         )}
       >
-        {props.event ? props.event.timestamp : <SubagentElapsed agent={timing} />}
+        {props.event ? (
+          props.event.timestamp
+        ) : (
+          <AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} />
+        )}
       </span>
       {props.event ? null : <SubagentStatusGlyph status={liveStatus} />}
     </>
@@ -882,7 +886,8 @@ function SubagentTimelineTooltip(
       : null;
   const child = useThreadShell(childRef)?.source;
   const modelSelection =
-    props.modelSelection ?? (props.origin === "app_owned" ? child?.modelSelection : undefined);
+    props.modelSelection ??
+    (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
   const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
@@ -916,6 +921,17 @@ function SubagentTimelineTooltip(
 export function FreshSessionRow() {
   const gt = useGT();
   return <TimelineSystemDivider label={gt`New session`} icon={EraserIcon} />;
+}
+
+/** Ends a thread that a fork was merged into, until the next message takes the context along. */
+export function PendingMergeBackRow() {
+  const gt = useGT();
+  return (
+    <TimelineSystemDivider
+      label={gt`Context merged back. Your next message will include it.`}
+      icon={PullRequestGlyph.merged}
+    />
+  );
 }
 
 export function SwitchNote({

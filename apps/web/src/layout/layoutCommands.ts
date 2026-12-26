@@ -8,12 +8,11 @@ import {
   type KeybindingCommand,
   type LayoutKeybindingCommand,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 import { useAtomValue } from "@effect/atom-react";
 import { evaluateWhenNode } from "@t3tools/shared/keybindingMatching";
 import { useMessages } from "gt-react";
 import { useEffect } from "react";
-
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";

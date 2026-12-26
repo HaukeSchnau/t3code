@@ -8,13 +8,12 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
 import {
   JJ_TURN_TRAILER,
   type JjThreadWorkChange,
   type JjThreadWorkRepository,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/jj";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as JjCli from "../vcs/JjCli.ts";

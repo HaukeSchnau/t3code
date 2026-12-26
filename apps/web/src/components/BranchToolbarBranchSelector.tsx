@@ -1,27 +1,27 @@
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+} from "@t3tools/contracts/auth";
+import {
   trimAsciiWhitespace,
-  type ContextMenuItem,
   type EnvironmentId,
-  type ProjectId,
-  type PullRequestListEntry,
-  type VcsRef,
   type ThreadId,
-} from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
-import { ChevronDownIcon, ExternalLinkIcon, GitBranchIcon } from "lucide-react";
-import type { MessageResolver } from "../i18n/messages";
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
+import { GitBranchIcon, ChevronDownIcon, ExternalLinkIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -31,10 +31,10 @@ import {
   useState,
   useTransition,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   type Ref,
+  type ReactNode,
+  type ReactElement,
 } from "react";
-
 import {
   useComposerDraftStore,
   type ComposerThreadTarget,
@@ -49,25 +49,22 @@ import { readThreadShell, useProject, useQuietThreadShell } from "../state/entit
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, useBranchPullRequestLinkedElsewhere } from "../state/threads";
-import { pullRequestEnvironment } from "../state/pullRequests";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { cn } from "../lib/utils";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
 import { ThreadDetailsThreadPrRows } from "./chat/ThreadDetailsPrRows";
-import type { ReactElement } from "react";
-import { createPortal } from "react-dom";
 import { ThreadDetailsThreadIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { type PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import { getSourceControlPresentation } from "../sourceControlPresentation";
+import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   type BranchHold,
   deriveLocalBranchNameFromRemoteRef,
   isBranchHoldCurrent,
   isWorktreeChangeBlocked,
-  groupLabelsForPickerItems,
-  orderRefNamesByGroup,
   resolveBranchTriggerLabel,
   resolveBranchToolbarPrBranch,
   resolveBranchSelectionTarget,
@@ -80,17 +77,21 @@ import {
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   toBranchActionErrorMessage,
+  groupLabelsForPickerItems,
+  orderRefNamesByGroup,
 } from "./BranchToolbar.logic";
 import { resolveDisplayedThreadPr } from "./ThreadStatusIndicators";
-
 import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
 import { ComposerControl } from "./chat/ComposerControl";
 import { MiddleTruncate } from "./ui/middle-truncate";
-import { Skeleton } from "./ui/skeleton";
 import { closeOpenPopups } from "./ui/open-popups";
 import { PickerRowContent } from "./ui/picker-row-content";
-import { BranchPicker, BranchPickerGroupLabel, BranchPickerRefItem } from "./BranchPicker";
+import { BranchPicker, BranchPickerRefItem, BranchPickerGroupLabel } from "./BranchPicker";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import type { MessageResolver } from "../i18n/messages";
+import { pullRequestEnvironment } from "../state/pullRequests";
+import { Skeleton } from "./ui/skeleton";
+import { createPortal } from "react-dom";
 
 export interface BranchToolbarBranchSelectorHandle {
   open: () => void;
@@ -242,7 +243,6 @@ export function BranchToolbarBranchSelector({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, "thread session stop");
   const updateThreadMetadata = useAtomCommand(
     threadEnvironment.updateMetadata,
     "thread metadata update",
@@ -302,13 +302,39 @@ export function BranchToolbarBranchSelector({
 
   const readLatestThreadState = () =>
     readThreadShell(threadRef) ??
-    serverThread ?? { runtime: null, worktreePath: activeWorktreePath };
+    serverThread ?? { runtime: null, branch: activeThreadBranch, worktreePath: activeWorktreePath };
+
+  const reportSwitchFailure = (result: AtomCommandResult<unknown, unknown>) => {
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Failed to switch ref.`,
+        description: toBranchActionErrorMessage(squashAtomCommandFailure(result), messages),
+      }),
+    );
+  };
+
+  const moveServerThread = async (
+    branch: string | null,
+    worktreePath: string | null,
+    expectedBranch?: string,
+  ) => {
+    const result = await updateThreadMetadata({
+      environmentId,
+      input: { threadId, branch, worktreePath, expectedBranch },
+    });
+    // Once a later pick moved the thread on, the server rightly refuses to move it back.
+    const movedOn =
+      expectedBranch !== undefined && readThreadShell(threadRef)?.branch !== expectedBranch;
+    if (!movedOn) reportSwitchFailure(result);
+    return result._tag === "Success";
+  };
 
   const setThreadBranch = (
     branch: string | null,
     worktreePath: string | null,
     automatic = false,
-    onMetadataFailure?: () => void,
     remoteBase = false,
   ) => {
     if (
@@ -331,12 +357,6 @@ export function BranchToolbarBranchSelector({
       );
       return false;
     }
-    if (latest.runtime && worktreePath !== latest.worktreePath) {
-      void stopThreadSession({
-        environmentId,
-        input: { threadId: activeThreadId },
-      });
-    }
     if (hasServerThread) {
       void (automatic ? updateEmptyThreadMetadata : updateThreadMetadata)({
         environmentId,
@@ -347,7 +367,7 @@ export function BranchToolbarBranchSelector({
           ...(automatic ? { expectedEmpty: true } : {}),
         },
       }).then((result) => {
-        if (result._tag !== "Success") onMetadataFailure?.();
+        if (!automatic) reportSwitchFailure(result);
       });
     }
     if (hasServerThread) {
@@ -646,7 +666,7 @@ export function BranchToolbarBranchSelector({
     let latest = readLatestThreadState();
     if (isSelectingWorktreeBase) {
       if (latest.worktreePath) return;
-      setThreadBranch(listedRef.name, null, false, undefined, listedRef.isRemote === true);
+      setThreadBranch(listedRef.name, null, false, listedRef.isRemote === true);
       handleOpenChange(false);
       onComposerFocusRequest?.();
       return;
@@ -694,6 +714,18 @@ export function BranchToolbarBranchSelector({
       setOptimisticBranch(selectedBranchName);
       const checkoutKey = pickerCheckoutKey(environmentId, selectionTarget.checkoutCwd);
       pickerCheckouts.set(checkoutKey, null);
+      // The server refuses a move that would end background work, so ask it before Git changes
+      // the project's checkout, which other threads can share.
+      const movesThread =
+        hasServerThread && selectionTarget.nextWorktreePath !== latest.worktreePath;
+      if (
+        movesThread &&
+        !(await moveServerThread(selectedBranchName, selectionTarget.nextWorktreePath))
+      ) {
+        pickerCheckouts.delete(checkoutKey);
+        setOptimisticBranch(previousBranch);
+        return;
+      }
       const checkoutResult = await switchRef({
         environmentId,
         input: {
@@ -707,25 +739,19 @@ export function BranchToolbarBranchSelector({
           : selectedBranchName;
         pickerCheckouts.set(checkoutKey, nextBranchName);
         const movesCheckout = selectionTarget.checkoutCwd !== branchCwd;
-        let hold: BranchHold | null = null;
+        // The move saved this branch, and saving it again could undo a later pick.
+        const saved = movesThread && nextBranchName === selectedBranchName;
         const applied =
-          (hasServerThread || isCurrentPick()) &&
-          setThreadBranch(
-            nextBranchName,
-            selectionTarget.nextWorktreePath,
-            false,
-            // A failed move leaves the thread in its old checkout, which never had the new branch.
-            movesCheckout
-              ? () => setBranchHold((current) => (current === hold ? null : current))
-              : undefined,
-          );
+          saved ||
+          ((hasServerThread || isCurrentPick()) &&
+            setThreadBranch(nextBranchName, selectionTarget.nextWorktreePath));
         if (applied) {
-          hold = {
+          setBranchHold({
             branch: nextBranchName,
             environmentId,
-            // The thread keeps its old checkout until the metadata update moves it to the new one.
+            // A moved thread that shows its old checkout again was moved back by a later pick.
             checkouts: [
-              { cwd: branchCwd, replaces: canonicalActiveBranch },
+              ...(movesThread ? [] : [{ cwd: branchCwd, replaces: canonicalActiveBranch }]),
               ...(movesCheckout
                 ? [
                     {
@@ -735,25 +761,16 @@ export function BranchToolbarBranchSelector({
                   ]
                 : []),
             ],
-          };
-          setBranchHold(hold);
+          });
         }
         setOptimisticBranch(applied ? nextBranchName : previousBranch);
         return;
       }
       pickerCheckouts.delete(checkoutKey);
       setOptimisticBranch(previousBranch);
-      if (!isAtomCommandInterrupted(checkoutResult)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Failed to switch ref.`,
-            description: toBranchActionErrorMessage(
-              squashAtomCommandFailure(checkoutResult),
-              messages,
-            ),
-          }),
-        );
+      reportSwitchFailure(checkoutResult);
+      if (movesThread) {
+        await moveServerThread(latest.branch, latest.worktreePath, selectedBranchName);
       }
     });
   };

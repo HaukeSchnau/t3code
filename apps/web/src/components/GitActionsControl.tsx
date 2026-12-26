@@ -5,60 +5,52 @@ import { useDiffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+} from "@t3tools/contracts/auth";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { GitStackedAction, VcsStatusResult } from "@t3tools/contracts/git";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-
-import { useDeadlinePassed } from "../hooks/useDeadline";
-import { useNowSecond } from "../hooks/useNowSecond";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-  type GitStackedAction,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ResolvedKeybindingsConfig,
-  type VcsStatusResult,
-  type ThreadId,
-} from "@t3tools/contracts";
 import {
   memo,
-  type MouseEvent,
-  type ReactNode,
   useEffect,
   useEffectEvent,
   useId,
   useState,
+  type ReactNode,
+  type MouseEvent,
 } from "react";
+import { useDeadlinePassed } from "../hooks/useDeadline";
+import { useNowSecond } from "../hooks/useNowSecond";
 import {
-  ArrowDownToLineIcon,
-  ArrowUpFromLineIcon,
-  EllipsisIcon,
-  BookUp2Icon,
   CheckIcon,
   ChevronDownIcon,
   CloudDownloadIcon,
   CloudUploadIcon,
   FileDiffIcon,
   GitBranchPlusIcon,
-  GitCommitHorizontalIcon,
   GitCommitIcon,
   InfoIcon,
+  ArrowDownToLineIcon,
+  ArrowUpFromLineIcon,
+  EllipsisIcon,
+  BookUp2Icon,
+  GitCommitHorizontalIcon,
   RefreshCwIcon,
   UploadIcon,
 } from "lucide-react";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
-import { useOpenPrLink } from "~/lib/openPullRequestLink";
-import { usePaneCommands } from "~/layout/paneCommands";
 import {
   buildMenuItems,
-  buildSyncMenuItems,
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
   hasUsableGitMenuContent,
-  gitStackedActionTitle,
   type GitActionProgressPresentation,
   type GitActionMenuItem,
   type GitQuickAction,
@@ -74,12 +66,11 @@ import {
   resolveThreadBranchMetadataPatch,
   resolveQuickAction,
   resolveThreadBranchUpdate,
+  buildSyncMenuItems,
+  gitStackedActionTitle,
 } from "./GitActionsControl.logic";
 import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
-import { GitCommitDialog, type GitCommitDialogSubmission } from "./GitCommitDialog";
-import { PublishRepositoryDialog } from "./PublishRepositoryDialog";
 import { Button } from "~/components/ui/button";
-import { Group, GroupSeparator } from "~/components/ui/group";
 import {
   Dialog,
   DialogDescription,
@@ -90,14 +81,14 @@ import {
 } from "~/components/ui/dialog";
 import {
   Menu,
-  MenuGroup,
-  MenuGroupLabel,
   MenuItem,
   MenuItemLabel,
   MenuPopup,
+  MenuTrigger,
+  MenuGroup,
+  MenuGroupLabel,
   MenuSeparator,
   MenuShortcut,
-  MenuTrigger,
 } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -126,8 +117,7 @@ import {
   useDiffPanelStore,
 } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
-import { shortcutLabelForCommand } from "~/keybindings";
+import { serverEnvironment, primaryServerKeybindingsAtom } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
@@ -140,9 +130,16 @@ import {
 } from "./chat/threadDetailsPanelStyles";
 import { getSourceControlPresentation } from "~/sourceControlPresentation";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
+import { type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
+import { GitCommitDialog, type GitCommitDialogSubmission } from "./GitCommitDialog";
+import { PublishRepositoryDialog } from "./PublishRepositoryDialog";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
+import { useOpenPrLink } from "~/lib/openPullRequestLink";
+import { usePaneCommands } from "~/layout/paneCommands";
+import { Group, GroupSeparator } from "~/components/ui/group";
+import { shortcutLabelForCommand } from "~/keybindings";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -232,6 +229,7 @@ interface RunGitActionWithToastInput {
   filePaths?: string[];
   /** A shortcut press reports its result in a toast, as the "shortcut" control does. */
   fromShortcut?: boolean;
+  onFailed?: (createdBranch: string | undefined) => void;
 }
 
 interface InlineGitActionSuccess {
@@ -396,6 +394,16 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
   );
 }
 
+interface FailedCommit {
+  readonly message: string;
+  readonly excludedFiles: ReadonlySet<string>;
+  readonly selectionBranch: string | null;
+  readonly createdBranch: string | undefined;
+}
+
+// Outlives the control, which unmounts when you open a thread in another folder.
+const failedCommits = new Map<string, FailedCommit>();
+
 // Local state belongs to one checkout; a new key drops it when the target changes.
 export const GitActionsControl = memo(function GitActionsControl(props: GitActionsControlProps) {
   const checkoutKey = JSON.stringify([
@@ -466,6 +474,7 @@ function CheckoutGitActionsControl({
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
   const [failedCommitMessage, setFailedCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
+  const failedCommitKey = JSON.stringify([activeEnvironmentId, gitCwd]);
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
     readonly createdBranch: string | null;
   } | null>(null);
@@ -671,6 +680,7 @@ function CheckoutGitActionsControl({
     featureBranch = false,
     filePaths,
     fromShortcut = false,
+    onFailed,
   }: RunGitActionWithToastInput) {
     if (
       activeEnvironmentId === null ||
@@ -746,6 +756,7 @@ function CheckoutGitActionsControl({
     }
 
     if (result._tag === "Failure") {
+      onFailed?.(submittedSelection ? createdBranch : undefined);
       if (isAtomCommandInterrupted(result)) {
         if (featureBranch && createdBranch && gitCwd !== null && branchFollower?.canFollow()) {
           const status = await refreshVcsStatus({
@@ -780,6 +791,7 @@ function CheckoutGitActionsControl({
 
     const actionResult = result.value;
     if (actionResult.commit.status === "created") {
+      failedCommits.delete(failedCommitKey);
       setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
     }
     const branchUpdate = resolveThreadBranchUpdate(actionResult);
@@ -915,6 +927,13 @@ function CheckoutGitActionsControl({
     })();
   };
 
+  const closeCommitDialog = () => {
+    failedCommits.delete(failedCommitKey);
+    setIsCommitDialogOpen(false);
+    setFailedCommitMessage("");
+    setExcludedFiles(new Set());
+  };
+
   const runQuickAction = () => {
     if (quickAction.kind === "open_publish") {
       setIsPublishDialogOpen(true);
@@ -979,11 +998,21 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
+    const saved = failedCommits.get(failedCommitKey);
+    if (saved && !failedCommitMessage && excludedFiles.size === 0) {
+      setFailedCommitMessage(saved.message);
+      setExcludedFiles(saved.excludedFiles);
+      setSelectionBranch(saved.selectionBranch);
+      setFeatureCommitSelection(
+        saved.createdBranch ? { createdBranch: saved.createdBranch } : null,
+      );
+    }
     setIsCommitDialogOpen(true);
   };
 
   const runCommitDialog = (submission: GitCommitDialogSubmission) => {
     if (!hasCurrentCommitFiles) return;
+    failedCommits.delete(failedCommitKey);
     setIsCommitDialogOpen(false);
     setFailedCommitMessage("");
     const commitMessage = submission.commitMessage ?? "";
@@ -994,6 +1023,14 @@ function CheckoutGitActionsControl({
       ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),
       statusOverride: commitFilesStatus,
       ...(submission.featureBranch ? { featureBranch: true, skipDefaultBranchPrompt: true } : {}),
+      onFailed: (createdBranch) => {
+        failedCommits.set(failedCommitKey, {
+          message: commitMessage,
+          excludedFiles,
+          selectionBranch,
+          createdBranch,
+        });
+      },
     }).then((committed) => {
       // Keep a typed message for the retry unless the user already started a new one.
       if (committed || !commitMessage) return;
@@ -1594,8 +1631,7 @@ function CheckoutGitActionsControl({
           environmentId={activeEnvironmentId}
           open={isCommitDialogOpen}
           onOpenChange={(open) => {
-            setIsCommitDialogOpen(open);
-            if (!open) setExcludedFiles(new Set());
+            if (!open) closeCommitDialog();
           }}
           gitStatus={hasCurrentCommitFiles ? commitFilesStatus : null}
           isDefaultRef={commitDialogIsDefaultRef}

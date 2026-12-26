@@ -1,24 +1,19 @@
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type McpStartupFailure,
-  type ProviderThreadId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { McpStartupFailure } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
+import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
 import { getMessages, T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
-
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button } from "../ui/button";
 import { useMcpSignInDialog } from "./McpSignInDialog";
+import { Button } from "../ui/button";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 

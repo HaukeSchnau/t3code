@@ -8,16 +8,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-
+import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { observeResize } from "~/lib/observeResize";
-import { useMessages } from "gt-react";
-
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import {
   ComposerBanner,
   composerBannerDetailClassName,
   composerBannerTitleClassName,
 } from "./ComposerBanner";
+import { useGT, useMessages } from "gt-react";
 
 const FADE_IN =
   "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none";
@@ -101,7 +100,15 @@ function ThreadNowLine({
   );
 }
 
-function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
+function ThreadSyncLine({
+  phase,
+  loadError,
+}: {
+  readonly phase: ThreadSyncPhase;
+  /** Why the thread has no messages to show; null once any have loaded. */
+  readonly loadError: ThreadSyncError | null;
+}) {
+  const gt = useGT();
   const m = useMessages();
   return (
     <ComposerBanner.Root
@@ -114,7 +121,16 @@ function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
           {phase === "failed" ? <CircleAlertIcon /> : <RefreshCwIcon />}
         </ComposerBanner.Icon>
         <ComposerBanner.Content>
-          <span className={composerBannerTitleClassName}>{threadSyncLabel(phase, m)}</span>
+          {loadError === null ? (
+            <span className={composerBannerTitleClassName}>{threadSyncLabel(phase, m)}</span>
+          ) : (
+            <span dir="auto" className="min-w-0 wrap-break-word">
+              <span className={composerBannerTitleClassName}>
+                {gt`Could not load conversation`}
+              </span>{" "}
+              <span className="ms-0.5 text-muted-foreground">{threadErrorText(loadError, m)}</span>
+            </span>
+          )}
         </ComposerBanner.Content>
       </ComposerBanner.Row>
     </ComposerBanner.Root>
@@ -129,19 +145,22 @@ export function ThreadNow({
   attention,
   work,
   syncPhase,
+  loadError = null,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
   readonly syncPhase?: ThreadSyncPhase | null;
+  /** Why the thread has no messages to show; null once any have loaded. */
+  readonly loadError?: ThreadSyncError | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
-      {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
+      {syncPhase ? <ThreadSyncLine phase={syncPhase} loadError={loadError} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );

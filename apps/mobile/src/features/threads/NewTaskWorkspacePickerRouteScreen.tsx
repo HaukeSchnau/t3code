@@ -1,11 +1,10 @@
 import { projectWorkspaceGroups } from "@t3tools/client-runtime/state/workspaces";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, plural, part } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";

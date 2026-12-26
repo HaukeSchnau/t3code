@@ -1,6 +1,5 @@
-import { SURFACE_STYLES, type SurfaceStyle } from "@t3tools/contracts";
+import { SURFACE_STYLES, type SurfaceStyle } from "@t3tools/contracts/settings";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-
 import { Button, ContentButton } from "../ui/button";
 
 const SURFACE_STYLE_LABELS: Record<SurfaceStyle, string | Msg> = {

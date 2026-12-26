@@ -1,14 +1,12 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { SendIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
-
 import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
   useTextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
-
 import { Button } from "../ui/button";
 import {
   PullRequestMarkdownTextarea,

@@ -1,13 +1,9 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
-import {
-  CommandId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
@@ -25,17 +21,16 @@ import {
   sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
-
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { holdLayoutSurfacePlacement } from "../../layout/surfaceSync";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { startPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { holdLayoutSurfacePlacement } from "../../layout/surfaceSync";
 
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
@@ -88,7 +83,7 @@ export function useSideChat(input: {
   const start = async (
     threadRef: ScopedThreadRef,
     content: SideChatStart,
-    place: <T>(add: () => T) => T,
+    openPanel: ReturnType<typeof startPanelOpen>,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const { message, draft } = content;
@@ -129,7 +124,7 @@ export function useSideChat(input: {
         return false;
       }
       unconfirmedForks.clear(threadRef, commandId, turnKey);
-      place(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
+      openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
       return true;
     }
     // Stored before sending so a reload while the fork is in flight still resends it.
@@ -162,7 +157,7 @@ export function useSideChat(input: {
     }
     // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(threadRef, content, place, false);
+      return start(threadRef, content, openPanel, false);
     }
     // A recovered fork may belong to another client even if it still has no messages.
     const discard = () => {
@@ -218,14 +213,16 @@ export function useSideChat(input: {
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
-    place(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
+    openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
     return true;
   };
   const begin = async (content: SideChatStart) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, content, holdLayoutSurfacePlacement(threadRef)).finally(() => {
+    const place = holdLayoutSurfacePlacement(threadRef);
+    const openPanel = startPanelOpen();
+    return start(threadRef, content, (open) => openPanel(() => place(open))).finally(() => {
       pendingRef.current = false;
     });
   };

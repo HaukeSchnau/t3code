@@ -7,8 +7,7 @@ import type {
   LayoutTemplate,
   LayoutTemplateColumn,
   LayoutTemplatePane,
-} from "@t3tools/contracts";
-
+} from "@t3tools/contracts/settings";
 import type { LayoutCompanionKind, LayoutDirection } from "./layoutModel";
 
 export interface LayoutTemplatePath {

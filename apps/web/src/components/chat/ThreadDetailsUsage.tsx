@@ -1,27 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-  type UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   type LimitPace,
   type LimitPoolWindow,
-  limitPoolNotice,
   paceOf,
   paceRemainingPercent,
-  projectRunOut,
   remainingPercent,
   usageLimitDisplayPercent,
+  limitPoolNotice,
+  projectRunOut,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, formatRunsOutIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, limitsNotice, formatRunsOutIn } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { GaugeIcon, Minimize2Icon, TimerIcon, TrendingUpIcon } from "lucide-react";
+
 import * as Schema from "effect/Schema";
+import { msg, part, plural, useGT, useMessages, T, Var } from "gt-react";
+import { TrendingUpIcon, GaugeIcon, Minimize2Icon, TimerIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -37,31 +38,31 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Text } from "../ui/text";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
-import { ContextWindowSegments } from "./ContextWindowMeter";
 import { contextWindowSegments } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import {
+  nextPoolReset,
+  poolSources,
+  resolveThreadDetailsLimits,
+  resolveThreadHttpQuotas,
+  foldLimitRows,
+  groupLimitRows,
+  isWideLimitLabel,
+  limitTone,
+} from "./ThreadDetailsUsage.logic";
+import { Text } from "../ui/text";
+import { ContextWindowSegments } from "./ContextWindowMeter";
 import {
   type LimitForecast,
   LimitForecastLines,
   limitForecast,
   useOtherDriverLimits,
 } from "./ThreadDetailsHubLimits";
-import {
-  foldLimitRows,
-  groupLimitRows,
-  isWideLimitLabel,
-  limitTone,
-  nextPoolReset,
-  poolSources,
-  resolveThreadDetailsLimits,
-  resolveThreadHttpQuotas,
-} from "./ThreadDetailsUsage.logic";
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: msg("Ahead of pace"),
@@ -387,6 +388,29 @@ export function ThreadDetailsContext({
         ? gt`Context: ${{ used: usedTokens }} / ${{ max: maxTokensFormatted }} tokens, ${{ percent: Math.round(used) }}% used`
         : gt`Context: ${{ used: usedTokens }} / ${{ max: maxTokensFormatted }} tokens used`
       : gt`Context: ${{ usedTokens }} tokens used`;
+  const threshold = usage.autoCompactThreshold ?? null;
+  // NVDA splits browse mode lines at 100 characters, so the spoken details stay shorter than the tooltip.
+  const accessibleLabel = [
+    contextLabel,
+    inputTokens !== null
+      ? gt`Input: ${{ tokens: formatContextWindowTokens(inputTokens, locale) }}`
+      : null,
+    inputTokens !== null && cachedInputTokens !== null && cachedInputTokens > 0
+      ? gt({
+          context: "input tokens read from the cache",
+        })`Cached: ${{ tokens: formatContextWindowTokens(cachedInputTokens, locale) }}`
+      : null,
+    outputTokens !== null
+      ? gt`Output: ${{ tokens: formatContextWindowTokens(outputTokens, locale) }}`
+      : null,
+    threshold !== null && threshold > 0
+      ? gt({
+          context: "token count at which the context is compacted automatically",
+        })`Compacts at ${{ tokens: formatContextWindowTokens(threshold, locale) }}`
+      : null,
+  ]
+    .filter((detail) => detail !== null)
+    .join(". ");
   return (
     <ThreadDetailsSection title={gt`Context window`} variant="usage">
       <Collapsible
@@ -397,7 +421,7 @@ export function ThreadDetailsContext({
         <div className="flex min-w-0 items-center gap-1">
           <Tooltip>
             <CollapsibleTrigger
-              aria-label={contextLabel}
+              aria-label={accessibleLabel}
               render={
                 <TooltipTrigger
                   render={<ThreadDetailsControl part="row" className="min-w-0 flex-1" />}
@@ -424,7 +448,7 @@ export function ThreadDetailsContext({
                 </span>
               </span>
             </CollapsibleTrigger>
-            <TooltipPopup side="left" sideOffset={12}>
+            <TooltipPopup side="left" sideOffset={12} describesTrigger={false}>
               <div className="flex flex-col gap-0.5 text-muted-foreground">
                 <span className="text-foreground">{contextLabel}</span>
                 {inputTokens !== null ? (
@@ -616,7 +640,7 @@ function LimitTile({
             </Text>
           </span>
         </TooltipTrigger>
-        <TooltipPopup side="left" sideOffset={12}>
+        <TooltipPopup side="left" sideOffset={12} describesTrigger={false}>
           <div className="flex flex-col gap-0.5 text-muted-foreground">
             <span className="text-foreground">
               {showUsed
@@ -698,7 +722,8 @@ function StatusRow({
               opensUsage ? (
                 <Link to="/usage" onClick={openUsageLimits} aria-label={ariaLabel} />
               ) : (
-                <span tabIndex={0} aria-label={ariaLabel} />
+                // Without a role, NVDA browse mode ignores the label and reads the visible text.
+                <span role="img" tabIndex={0} aria-label={ariaLabel} />
               )
             }
           />
@@ -710,7 +735,7 @@ function StatusRow({
           {value}
         </span>
       </TooltipTrigger>
-      <TooltipPopup side="left" sideOffset={12}>
+      <TooltipPopup side="left" sideOffset={12} describesTrigger={!description}>
         <div className="flex flex-col gap-0.5 text-muted-foreground">
           {tooltip}
           {opensUsage ? <span>{gt`Open usage`}</span> : null}

@@ -1,37 +1,50 @@
 import { DeviceHostUpdates, hasDeviceHostUpdates } from "./DeviceHostUpdates";
 import type {
-  DeviceHostSummary,
   DevicePlatform,
   DeviceServiceState,
   DeviceSummary,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
-import { useAtomMount } from "@effect/atom-react";
-import { Schema } from "effect";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+  DeviceHostSummary,
+} from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ArrowUpRight,
+  Play,
+  Smartphone,
+  X,
   CloudIcon,
   Info,
   Monitor,
-  Play,
   Power,
   RotateCw,
   Server,
-  Smartphone,
   Tablet,
   TriangleAlert,
-  X,
 } from "lucide-react";
+import { useAtomMount } from "@effect/atom-react";
+import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { useState } from "react";
-
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
+  startPanelOpen,
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
+import { Button } from "~/components/ui/button";
+import { DiscoveryList } from "~/components/ui/discovery-list";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { Spinner } from "~/components/ui/spinner";
+import { cn } from "~/lib/utils";
+import { focusPanelTerminalAfterClose } from "~/lib/terminalFocus";
+import {
+  deviceEnvironment,
+  deviceHostProbeAtom,
+  NO_DEVICE_PROBE_ATOM,
+  useDeviceState,
+} from "~/state/device";
+import { formatEnvironmentQueryError } from "~/state/query";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { isThreadlessSurfacesRef } from "~/threadlessSurfaces";
 import { useLayoutStore } from "~/layout/layoutStore";
 import { findThreadChat } from "~/layout/surfaceSync";
@@ -46,8 +59,6 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Badge } from "~/components/ui/badge";
-import { Button } from "~/components/ui/button";
-import { DiscoveryList } from "~/components/ui/discovery-list";
 import { LabeledSection } from "~/components/ui/labeled-section";
 import {
   Select,
@@ -57,19 +68,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
-import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import { Spinner } from "~/components/ui/spinner";
-import { cn } from "~/lib/utils";
-import { focusPanelTerminalAfterClose } from "~/lib/terminalFocus";
-import {
-  deviceEnvironment,
-  deviceHostProbeAtom,
-  NO_DEVICE_PROBE_ATOM,
-  useDeviceState,
-} from "~/state/device";
 import type { MessageResolver } from "~/i18n/messages";
-import { formatEnvironmentQueryError } from "~/state/query";
-import { useAtomCommand } from "~/state/use-atom-command";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import {
   DeviceSetup,
@@ -80,6 +79,7 @@ import {
 import { DeviceWorkspace } from "./DeviceWorkspace";
 import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
+import * as Schema from "effect/Schema";
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
@@ -197,6 +197,7 @@ export function DevicePanel(props: {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
     if (!device) return;
     const settleOperation = startOperation(device);
+    const openPanel = startPanelOpen();
     // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
     const untrack = trackUserDeviceOpen(environmentId, threadId, {
       hostId: device.hostId,
@@ -237,7 +238,7 @@ export function DevicePanel(props: {
           usePreviewMiniPlayerStore.getState().open(props.threadRef, { kind: "device", ...target });
           useRightPanelStore.getState().close(props.threadRef);
         } else {
-          useRightPanelStore.getState().openDevice(props.threadRef, target);
+          openPanel(() => useRightPanelStore.getState().openDevice(props.threadRef, target));
         }
       }
       settleOperation(null);

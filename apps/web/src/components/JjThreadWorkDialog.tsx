@@ -3,10 +3,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { formatJjTurns } from "@t3tools/client-runtime/state/vcs";
-import type { EnvironmentId, JjThreadWorkRepository, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { JjThreadWorkRepository } from "@t3tools/contracts/jj";
 import { type M, getMessages, msg, T, useGT, Var } from "gt-react";
 import { useEffect, useState } from "react";
-
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsEnvironment } from "~/state/vcs";
 import { Badge } from "./ui/badge";

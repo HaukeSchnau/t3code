@@ -1,6 +1,5 @@
-import type { LayoutKeybindingCommand } from "@t3tools/contracts";
+import type { LayoutKeybindingCommand } from "@t3tools/contracts/keybindings";
 import { useEffect } from "react";
-
 import { getClientSettings } from "../hooks/useSettings";
 import { registerMenuAction } from "../shortcuts/dispatcher";
 import { isModalDialogOpen } from "../lib/modalDialog";

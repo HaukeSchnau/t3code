@@ -5,21 +5,23 @@ import {
   EventId,
   MessageId,
   ThreadId,
-  type ScopedThreadRef,
   NodeId,
-  ProviderDriverKind,
   ProviderSessionId,
-  ProviderTurnId,
   RuntimeRequestId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import * as DateTime from "effect/DateTime";
+  ProviderTurnId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { type OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { projectTurnItemForWire } from "@t3tools/shared/wireProjection";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { togglePendingUserInputOptionSelection } from "./pendingUserInput.ts";
 import {
   applyOrchestrationV2ProjectionEvent,

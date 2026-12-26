@@ -4,14 +4,14 @@ import {
   isReasoningControl,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import type { ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, GaugeIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, WorkflowIcon, GaugeIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
-
 import type { MessageResolver } from "~/i18n/messages";
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { cn } from "~/lib/utils";
 import {
   Menu,
@@ -22,21 +22,22 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
+import type { ComposerControlSize } from "./ComposerControl";
 import { composerFloatingLayerProps, takeOpenTarget } from "./composerEventScope";
 import { EffortGlyph, resolveEffortGlyph } from "./EffortGlyph";
-import { useComposerMenuState } from "./useComposerMenuState";
 import { DockedPickerContext } from "./ProviderModelPicker";
 import {
   getTraitsSectionVisibility,
   type TraitsSelectionInput,
-  TraitsMenuContent,
   ULTRATHINK_IN_BODY_NOTE,
   useTraitsSelection,
+  TraitsMenuContent,
 } from "./TraitsPicker";
-import { getTraitsSpeedDisplay } from "./TraitsSpeed";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ComposerControl } from "./ComposerControl";
+import { useComposerMenuState } from "./useComposerMenuState";
+import { getTraitsSpeedDisplay } from "./TraitsSpeed";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
@@ -313,11 +314,14 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
   );
   const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
+  const nextLevel = (key: string) =>
+    [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
+      row.dataset.effortLevel?.toLowerCase().startsWith(key.toLowerCase()),
+    );
+  // The typed letter goes first, so a translated level is found by its own first letter.
   const next = arrow
     ? rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]
-    : [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
-        row.dataset.effortLevel?.toLowerCase().startsWith(event.key.toLowerCase()),
-      );
+    : (nextLevel(event.key) ?? nextLevel(surfaceShortcutKey(event.nativeEvent) ?? event.key));
   if (!next) return;
   event.preventDefault();
   event.stopPropagation();

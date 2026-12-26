@@ -15,15 +15,14 @@ import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  type EnvironmentId,
-  type IssueTrackerKind,
-  type PreviewAnnotationPayload,
-  type PreviewSessionSnapshot,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type IssueTrackerKind } from "@t3tools/contracts/issue";
+import { type PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import { type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   projectScriptCwd,
@@ -34,8 +33,7 @@ import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { FolderX, Unlink2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
-
+import { type ComponentProps, lazy, Suspense, useEffect, useState } from "react";
 import { isBrowserSettingsReadError } from "../browser/openFileInPreview";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { type ComposerImageAttachment, useComposerDraftStore } from "../composerDraftStore";
@@ -50,6 +48,7 @@ import { THREAD_TERMINAL_SURFACE_ID } from "../layout/layoutModel";
 import { terminalTabTitle } from "../layout/surfaceTabLabels";
 import { runInNewLayoutTab } from "../layout/layoutStore";
 import {
+  type ThreadChatBridge,
   useThreadChatBridge,
   useThreadChatBridgeStore,
   waitForThreadChatSendReady,
@@ -89,7 +88,7 @@ import {
   useProject,
   useServerConfigs,
   useQuietThreadShell,
-  useQuietThreadProjection,
+  useThreadOutline,
 } from "../state/entities";
 import { deviceEnvironment } from "../state/device";
 import { previewEnvironment } from "../state/preview";
@@ -107,6 +106,11 @@ import { focusActivePanelTerminal, focusTerminal } from "../lib/terminalFocus";
 import { requestSideChatComposerFocus } from "../lib/workspaceFocus";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
+import {
+  type ThreadWorkspace,
+  useThreadFilesMutationId,
+  useThreadWorkspaceRevision,
+} from "../hooks/useWorkspaceRevision";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
@@ -252,7 +256,7 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
     threadRef.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const projection = useQuietThreadProjection(threadRef)?.projection;
+  const projection = useThreadOutline(threadRef)?.projection;
   const sideChat = useSideChat({
     threadRef:
       canOperateThread &&
@@ -939,7 +943,10 @@ function ThreadFilePanel({
     [];
   const attachment = surface.kind === "file" ? surface.attachment : undefined;
   // A panel nobody sees does not refetch on every workspace change; it catches up when shown.
-  const liveMutationId = bridge?.workspaceMutationId ?? null;
+  const liveMutationId = useThreadFilesMutationId(
+    bridge?.workspace.detailRef ?? null,
+    bridge?.filesHead ?? null,
+  );
   const [workspaceMutationId, setWorkspaceMutationId] = useState(liveMutationId);
   if (shown && workspaceMutationId !== liveMutationId) setWorkspaceMutationId(liveMutationId);
   return (
@@ -975,6 +982,26 @@ function ThreadFilePanel({
       onPendingChange={onPendingChange}
       selectedFilePending={surface.kind === "file" && pending}
       workspaceMutationId={shown ? liveMutationId : workspaceMutationId}
+    />
+  );
+}
+
+const NO_WORKSPACE: ThreadWorkspace = {
+  detailRef: null,
+  visit: { threadKey: null, visit: 0, revision: "", awaitsBaseline: false, baseline: undefined },
+};
+
+/** Reads what the diff is under itself: each finished tool changes it. */
+function ThreadDiffPanel({
+  bridge,
+  ...props
+}: Omit<ComponentProps<typeof DiffPanel>, "workspaceMutationId"> & {
+  readonly bridge: ThreadChatBridge | null;
+}) {
+  return (
+    <DiffPanel
+      {...props}
+      workspaceMutationId={useThreadWorkspaceRevision(bridge?.workspace ?? NO_WORKSPACE)}
     />
   );
 }
@@ -1084,11 +1111,11 @@ function SelectedThreadSurface({
     case "diff":
       return (
         <Suspense fallback={null}>
-          <DiffPanel
+          <ThreadDiffPanel
+            bridge={bridge}
             visible={visible}
             mode="embedded"
             composerDraftTarget={context.composerDraftTarget}
-            workspaceMutationId={bridge?.workspaceRevision ?? null}
             threadRef={context.isServerThread || context.threadless ? threadRef : null}
             projectRef={context.threadless ? context.projectRef : null}
             folder={context.threadless && !context.projectRef ? context.workspaceRoot : null}

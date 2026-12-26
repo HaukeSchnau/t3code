@@ -1,7 +1,6 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -11,14 +10,18 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
+import {
+  backgroundWorkRefusedRunId,
+  isBackgroundWorkRefusal,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
-  CommonActions,
   StackActions,
   useIsFocused,
   useNavigation,
   useRoute,
   type StaticScreenProps,
+  CommonActions,
 } from "@react-navigation/native";
 import {
   createContext,
@@ -33,21 +36,17 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  isProviderNativeSubagentThread,
-  MessageId,
-  type RunId,
-  type ScopedThreadRef,
-  ThreadId,
-  type ProjectScript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, MessageId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
@@ -78,9 +77,6 @@ import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useQuietThreadShell } from "../../state/entities";
-import { useMovedThreadFollow } from "../../state/threadMoves";
-import type { MovedThreadFollow } from "@t3tools/client-runtime/state/thread-moves";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -98,7 +94,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
-  useSelectedQuietThreadStructure,
+  useQuietVisibleTurnItemsValue,
+  useSelectedThreadOutline,
+  useThreadStructureValue,
   useSelectedThreadDetailError,
   useSelectedThreadDetailHistory,
   useSelectedThreadDetailStatus,
@@ -116,15 +114,13 @@ import {
 } from "../terminal/terminalLaunchContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
-import { preparesWorktree } from "@t3tools/shared/orchestrationV2ThreadError";
 import { draftRouteIdentity, submittedThreadParams } from "./thread-route-state";
-import { linkedThreadRouteParams } from "./linkedThreadRoute";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import {
   ThreadAgentsSheet,
-  useThreadActivityAction,
   useThreadHasSubagents,
+  useThreadActivityAction,
 } from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -133,14 +129,19 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
-import { useCodexTurnContinuation } from "./useCodexTurnContinuation";
+import type {
+  ThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   type EnvironmentProject,
   SYNCING_SHOW_DELAY_MS,
+  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
@@ -171,8 +172,11 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
-import { useThreadView } from "./useThreadView";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
+import type { MovedThreadFollow } from "@t3tools/client-runtime/state/thread-moves";
+import { preparesWorktree } from "@t3tools/shared/orchestrationV2ThreadError";
+import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -187,9 +191,20 @@ import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
 } from "../layout/workspace/workspace-selection-store";
+import { useMovedThreadFollow } from "../../state/threadMoves";
+import { linkedThreadRouteParams } from "./linkedThreadRoute";
+import { useCodexTurnContinuation } from "./useCodexTurnContinuation";
+import { useThreadView } from "./useThreadView";
 
 const FIND_COMMANDS = ["focusSearch"] as const;
 const NO_COMMANDS = [] as const;
+
+const selectHasDeferredTurnWork = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
+  rows.some((row) => row.item.deferredWork?.deferredTurn === true);
+
+const selectRetryablePreparation = (structure: ThreadStructure | null) =>
+  structure !== null &&
+  workspacePreparationRetryRunIds(structure.runs, structure.turnItems).size > 0;
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -894,7 +909,11 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     AuthTerminalOperateScope,
   );
-  const selectedThreadDetail = useSelectedQuietThreadStructure()?.projection ?? null;
+  const selectedThreadDetail = useSelectedThreadOutline()?.projection ?? null;
+  const retryablePreparation = useThreadStructureValue(
+    selectedThreadDetailRef,
+    selectRetryablePreparation,
+  );
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
@@ -941,15 +960,15 @@ function ThreadRouteContent(
     label: "set thread interaction mode",
     reportFailure: false,
   });
-  const codexContinuation = useCodexTurnContinuation(selectedThread, selectedThreadDetail);
+  const codexContinuation = useCodexTurnContinuation(selectedThread, selectedThreadDetailRef);
   const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     label: "load earlier thread history",
     reportFailure: false,
   });
-  const hasDeferredTurnWork =
-    selectedThreadDetail?.visibleTurnItems.some(
-      (row) => row.item.deferredWork?.deferredTurn === true,
-    ) === true;
+  const hasDeferredTurnWork = useQuietVisibleTurnItemsValue(
+    selectedThreadDetailRef,
+    selectHasDeferredTurnWork,
+  );
   const historyControls = (() => {
     const history = detailHistory;
     if (!selectedThread) {
@@ -1330,6 +1349,9 @@ function ThreadRouteContent(
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
+        if (isBackgroundWorkRefusal(error)) {
+          setBackgroundShownFor(routeThreadIdentity);
+        }
         Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       }
       return;
@@ -1497,10 +1519,7 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
-    retryablePreparation:
-      selectedThreadDetail !== null &&
-      workspacePreparationRetryRunIds(selectedThreadDetail.runs, selectedThreadDetail.turnItems)
-        .size > 0,
+    retryablePreparation,
     runs: selectedThreadDetail?.runs ?? [],
     userMessages: [
       ...(selectedThreadDetail?.messages ?? []).flatMap((message) =>
@@ -1634,6 +1653,14 @@ function ThreadRouteContent(
         ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
         : null;
     }
+    // The creation is held until its detail loads, so a failed load would read as preparing forever.
+    if (
+      selectedThreadCreation.outcome?.kind === "delivered" &&
+      selectedThreadDetail === null &&
+      props.detailError !== null
+    ) {
+      return null;
+    }
     if (selectedThreadCreation.outcome?.kind === "failed") {
       return {
         kind: "failed",
@@ -1719,6 +1746,18 @@ function ThreadRouteContent(
   const backgroundShown =
     canShowBackground && backgroundShownFor !== null && backgroundShownFor === routeThreadIdentity;
   if (backgroundShownFor !== null && !backgroundShown) setBackgroundShownFor(null);
+  // A refused message says to press Stop, which only the background line has.
+  const composerError = useAtomValue(threadComposerErrorsAtom)[routeThreadIdentity ?? ""];
+  const refusal = !canShowBackground
+    ? null
+    : composerError?.blockedByBackgroundWork
+      ? composerError.messageId
+      : backgroundWorkRefusedRunId(selectedThread);
+  const [seenRefusal, setSeenRefusal] = useState<string | null>(null);
+  if (refusal !== seenRefusal) {
+    setSeenRefusal(refusal);
+    if (refusal !== null) setBackgroundShownFor(routeThreadIdentity);
+  }
   const hideBackground = () => setBackgroundShownFor(null);
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
@@ -1856,6 +1895,7 @@ function ThreadRouteContent(
         worktreeSetup={
           worktreeSetup
             ? {
+                environmentId: selectedThread.environmentId,
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
                 onCancel: () => void handleCancelWorktreeSetup(),

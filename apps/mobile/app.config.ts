@@ -1,10 +1,9 @@
 /// <reference types="node" />
 
 import type { ExpoConfig } from "expo/config";
-
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
-import { iosBundleIdentifierBase } from "../../scripts/lib/mobile-app-ids.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { iosBundleIdentifierBase } from "../../scripts/lib/mobile-app-ids.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -250,7 +249,7 @@ const config: ExpoConfig = {
   slug: "t3-code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.2",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.3",
   // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
   // Distribution CI pins the fingerprint it resolved so binary and updates agree across build hosts.
   runtimeVersion: MOBILE_RUNTIME_VERSION ?? { policy: RUNTIME_VERSION_POLICY },

@@ -1,6 +1,5 @@
-import type { ServerAuthDescriptor } from "@t3tools/contracts";
+import type { ServerAuthDescriptor } from "@t3tools/contracts/auth";
 import { T, Var } from "gt-react";
-
 import { startOidcSignIn } from "../../oidcSignIn";
 import { Button } from "../ui/button";
 

@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 // 32px PNGs map to 16pt @2x in Electron menus; a 30px draw inset by 1px matches web's 15px icons.

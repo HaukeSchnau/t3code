@@ -3,14 +3,14 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ThreadId, type ChatAttachment } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, resolveAsset } from "./assets/AssetAccess.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";

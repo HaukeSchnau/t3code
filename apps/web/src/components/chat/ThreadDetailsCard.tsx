@@ -1,13 +1,14 @@
 import { useGT } from "gt-react";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
   useLayoutEffect,
   useState,
   type MouseEventHandler,
-  type PointerEventHandler,
   type ReactNode,
   type RefObject,
+  type PointerEventHandler,
 } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ScrollArea } from "../ui/scroll-area";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
@@ -15,8 +16,8 @@ import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore
 import { useChatCanvas } from "./ChatCanvasContext";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { requestWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const round = (value: number) => Math.round(value * 100) / 100;
 

@@ -1,35 +1,12 @@
-import { textDirection } from "~/textDirection";
 import {
   parsePullRequestAnchor,
-  pullRequestAnchorMatchesUrl,
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
 } from "@t3tools/shared/pullRequestAnchor";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
-import {
-  internPullRequestReference,
-  pullRequestRefKey,
-  usePullRequestDetail,
-} from "./usePullRequestDetail";
-import { PullRequestDetailCrumbs } from "./PullRequestDetailCrumbs";
-import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
-import { PullRequestBaseBranch, PullRequestBaseFreshnessWarning } from "./PullRequestBaseBranch";
-import {
-  PullRequestCheckoutMenuItems,
-  PullRequestFinishedMenuItems,
-  PullRequestResolveConflictsButton,
-  PullRequestApproveAction,
-  PullRequestPrimaryAction,
-  PullRequestPrimaryActionMenu,
-  PullRequestStateBadge,
-} from "./PullRequestDetailActions";
-import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
-import { pullRequestCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { copyThreadReference } from "~/lib/copyThreadReference";
-import { usePaneCommands } from "../../layout/paneCommands";
-import { openPullRequestWorkspace } from "../../layout/openRules";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -41,29 +18,31 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type PullRequestAction,
-  type PullRequestDetail,
-  type PullRequestMergeMethod,
-  type PullRequestListEntry,
-  type PullRequestUpdateMethod,
-  type PullRequestRef,
-  type PullRequestReviewGuideStop,
-  type PullRequestSummary,
-  resolveEnvironmentMachineKind,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  PullRequestAction,
+  PullRequestDetail,
+  PullRequestMergeMethod,
+  PullRequestListEntry,
+  PullRequestUpdateMethod,
+  PullRequestRef,
+  PullRequestSummary,
+} from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   ArrowLeftIcon,
+  FileDiffIcon,
+  PanelRightIcon,
+  TriangleAlertIcon,
   BookOpenIcon,
   CodeIcon,
-  FileDiffIcon,
   HistoryIcon,
   type LucideIcon,
   PackageOpenIcon,
-  PanelRightIcon,
   TextIcon,
-  TriangleAlertIcon,
 } from "lucide-react";
 import {
   lazy,
@@ -77,18 +56,15 @@ import {
 } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, select, plural, part, type Msg } from "gt-react";
-
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
-
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentSettings, useScrollingWorkspacesEnabled } from "~/hooks/useSettings";
-import { usePanelAnimationSettings } from "~/panelAnimations";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
-import type { ShortcutMatchContext } from "~/keybindings";
+import { type ShortcutMatchContext } from "~/keybindings";
 import {
   prepareDraftCheckout,
   usePullRequestDefaultMergeMethodResolver,
@@ -99,7 +75,7 @@ import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions"
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
-import { type ReviewCommentContext } from "~/reviewCommentContext";
+import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
@@ -122,20 +98,40 @@ import { useUiStateStore } from "~/uiStateStore";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
-import { TooltipProvider } from "../ui/tooltip";
 import { PullRequestPrivateBadge } from "./PullRequestDetailLayout";
 import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { TextFieldSpeechPresentedContext } from "~/speech/useTextFieldSpeech";
+import { textDirection } from "~/textDirection";
+import { copyThreadReference } from "~/lib/copyThreadReference";
+import { usePanelAnimationSettings } from "~/panelAnimations";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  internPullRequestReference,
+  pullRequestRefKey,
+  usePullRequestDetail,
+} from "./usePullRequestDetail";
+import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
+import {
+  PullRequestApproveAction,
+  PullRequestPrimaryAction,
+  PullRequestResolveConflictsButton,
+  PullRequestCheckoutMenuItems,
+  PullRequestFinishedMenuItems,
+  PullRequestPrimaryActionMenu,
+  PullRequestStateBadge,
+} from "./PullRequestDetailActions";
+import { PullRequestBaseBranch, PullRequestBaseFreshnessWarning } from "./PullRequestBaseBranch";
+import { PullRequestDetailCrumbs } from "./PullRequestDetailCrumbs";
+import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import { SourceControlAppAccessNotice } from "../SourceControlAppAccessNotice";
 import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
-import { type PullRequestAgentSelectionInput } from "./PullRequestCodeTab";
+import type { PullRequestAgentSelectionInput } from "./PullRequestCodeTab";
 import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
@@ -152,40 +148,43 @@ import {
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildResolveConflictsPrompt,
+  latestPullRequestReviewOutcomes,
   loadingPullRequestCheckoutCommand,
   isPullRequestNotFound,
   isStackedPullRequestBase,
   pullRequestActionNeedsHostRefresh,
   pullRequestCheckoutCommand,
-  pullRequestConversationItems,
-  pullRequestConversationItemComments,
   pullRequestFindingKey,
   pullRequestHandoffLabels,
   PULL_REQUEST_MERGE_METHOD_LABELS,
   checkoutFailureDescription,
   mergeHeadPin,
   seenPullRequestHead,
-  latestPullRequestReviewOutcomes,
-  resolvePullRequestViewerReview,
   readableFailure,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
+  resolvePullRequestViewerReview,
   allowsSinglePullRequestMerge,
   resolveBaseFreshness,
   resolvePullRequestMergeMethod,
   pullRequestTabUsesActivity,
   type PullRequestChatSubject,
+  type PullRequestCodeReveal,
   type PullRequestFinding,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
+  PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+  PullRequestCommentOrderSchema,
+  pullRequestConversationItems,
+  pullRequestConversationItemComments,
 } from "./pullRequestDetail.logic";
 import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
 } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
-import { PullRequestReadinessCard } from "./PullRequestReadinessCard";
 import {
   PullRequestActorLabel,
   pullRequestChecksState,
@@ -193,14 +192,18 @@ import {
   resolvePullRequestState,
   summarizePullRequestChecks,
 } from "./pullRequestPresentation";
-import { PullRequestGlyph } from "./pullRequestIcons";
 import { resolveFilterOptions } from "./pullRequestListOptions";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 import { guideRunKey, useGuideRunStore } from "./guide/guideRunStore";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
-import { useInlineActionConfirm } from "./useInlineActionConfirm";
-
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
+import { usePaneCommands } from "../../layout/paneCommands";
+import { openPullRequestWorkspace } from "../../layout/openRules";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { TooltipProvider } from "../ui/tooltip";
+import { PullRequestReadinessCard } from "./PullRequestReadinessCard";
+import { PullRequestGlyph } from "./pullRequestIcons";
+import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 const actionFailureLabels = (
   term: ChangeRequestTermKind,
@@ -361,6 +364,7 @@ function pullRequestMarkdownContext(
   url: string | null,
   repository: string | null,
   threadRef: ScopedThreadRef | null,
+  projectId: ProjectId,
 ) {
   return {
     extensions: pullRequestMarkdownExtensions(
@@ -369,6 +373,7 @@ function pullRequestMarkdownContext(
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    projectId,
   };
 }
 
@@ -396,6 +401,8 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
     case "checks":
     case "summary":
       return "summary";
+    case "artifacts":
+      return "artifacts";
     default:
       return null;
   }
@@ -504,9 +511,13 @@ export function PullRequestDetailPanel({
   const view = useOwnerWindow();
   const revealAnchor = parsePullRequestAnchor(revealUrl);
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
-    () => linkedTab(revealAnchor) ?? initialTab,
+    () => linkedTab(parsePullRequestAnchor(revealUrl, false)) ?? initialTab,
   );
-  const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
+  const [timelineOrder, setTimelineOrder] = useLocalStorage(
+    PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+    "newest",
+    PullRequestCommentOrderSchema,
+  );
   const scrollingWorkspaces = useScrollingWorkspacesEnabled();
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
@@ -558,6 +569,8 @@ export function PullRequestDetailPanel({
     detail === null || isTabAvailable(effectiveTabBeforeDetail)
       ? effectiveTabBeforeDetail
       : "summary";
+  // Only the loaded details say whether there is an Artifacts tab to open.
+  const artifactsLinkPending = revealAnchor?.kind === "artifacts" && detail === null;
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
     else setTab(next);
@@ -582,13 +595,10 @@ export function PullRequestDetailPanel({
     selectCodeCommit(oid);
     selectTab("code");
   };
-  const [codeRevealRequest, setCodeRevealRequest] = useState<{
-    readonly path: string;
-    readonly nonce: number;
-  } | null>(null);
-  const openFileInCode = (path: string) => {
+  const [codeRevealRequest, setCodeRevealRequest] = useState<PullRequestCodeReveal | null>(null);
+  const openFileInCode = (path: string, at?: PullRequestCodeReveal["at"]) => {
     selectCodeCommit(null);
-    setCodeRevealRequest((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
+    setCodeRevealRequest((previous) => ({ path, at, nonce: (previous?.nonce ?? 0) + 1 }));
     void loadCodeTab();
     selectTab("code");
   };
@@ -602,8 +612,9 @@ export function PullRequestDetailPanel({
     onRevealSettled?.(url);
   };
   const followLink = useEffectEvent(() => {
-    if (revealUrl === undefined) return;
-    const next = linkedTab(revealAnchor);
+    if (revealUrl === undefined || artifactsLinkPending) return;
+    const target = parsePullRequestAnchor(revealUrl, !!artifactsUrl);
+    const next = linkedTab(target);
     if (next === null) return settleReveal(revealUrl);
     if (next === "code") {
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
@@ -611,14 +622,15 @@ export function PullRequestDetailPanel({
     }
     selectTab(next);
     // These name a tab, not a place in it.
-    if (revealAnchor?.kind === "code" || revealAnchor?.kind === "commits") settleReveal(revealUrl);
+    if (target?.kind === "code" || target?.kind === "commits" || target?.kind === "artifacts")
+      settleReveal(revealUrl);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clicked link lives in the panel store and selects its tab even when the panel is already mounted
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- link navigation selects the PR tab and commit scope
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked link is a navigation request
-  }, [revealUrl]);
+  }, [revealUrl, artifactsLinkPending]);
   // Hidden Code tabs must not fetch later pull requests' diffs.
   const mountedTabs =
     tabMountState.key === tabScopeKey ? tabMountState.tabs : new Set<PullRequestDetailTab>([tab]);
@@ -796,6 +808,7 @@ export function PullRequestDetailPanel({
     detail?.url ?? null,
     detail?.repository ?? null,
     threadRef,
+    reference.projectId,
   );
   const authorProfileUrl =
     detail?.author && repositoryUrl !== null
@@ -1712,6 +1725,7 @@ export function PullRequestDetailPanel({
     !queue &&
     canMergeSinglePullRequest &&
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
+    !detail?.unresolvedThreadsBlockMerge &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
   const statePresentation = detail
@@ -1770,6 +1784,7 @@ export function PullRequestDetailPanel({
   const startFixFindingStable = useStableCallback(startFixFinding);
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
+  const openFileInCodeStable = useStableCallback(openFileInCode);
 
   const stackMenuProps =
     detail !== null && nativeStack
@@ -1812,7 +1827,12 @@ export function PullRequestDetailPanel({
   const primaryControl = hasPrimaryControl ? (
     <PullRequestPrimaryAction
       primaryAction={primaryAction}
-      mergeBlockedReason={mergeBlockedReason}
+      mergeBlockedReason={
+        mergeBlockedReason ??
+        (primaryAction === "merge" && detail?.unresolvedThreadsBlockMerge
+          ? gt`Resolve all threads before merging`
+          : null)
+      }
       handoff={handoff}
       unavailable={attachTarget === null && (checkoutRoot === null || !canPrepareWorktree)}
       onResolve={startResolveConflicts}
@@ -2557,6 +2577,7 @@ export function PullRequestDetailPanel({
                     fixFindingLabel={handoffLabels.fixFinding}
                     {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
                     {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
+                    {...(codeTabAvailable ? { onOpenFile: openFileInCodeStable } : {})}
                     onRefresh={refreshDetail}
                   />
                 </TextFieldSpeechPresentedContext>

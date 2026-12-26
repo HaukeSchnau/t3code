@@ -1,5 +1,6 @@
 import { markdownProseDirection } from "~/textDirection";
-import type { PullRequestActor, ScopedThreadRef } from "@t3tools/contracts";
+import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
@@ -10,14 +11,12 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { LRUCache } from "~/lib/lruCache";
 import { formatFullTimestamp } from "~/timestampFormat";
-
 import { InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

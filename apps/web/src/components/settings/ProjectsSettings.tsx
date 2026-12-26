@@ -1,42 +1,47 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, plural, part } from "gt-react";
 import {
-  ChevronRightIcon,
   FolderOpenIcon,
   FolderPlusIcon,
-  GitBranchIcon,
   LayersIcon,
+  Trash2Icon,
+  ChevronRightIcon,
+  GitBranchIcon,
   MessageSquareDashedIcon,
   PencilIcon,
   PlayIcon,
 } from "lucide-react";
-
 import { openCommandPalette } from "../../commandPaletteBus";
-import { useScratchProject } from "../../hooks/useScratchProject";
-import { usePrimaryEnvironmentId } from "../../state/environments";
-
-import { ProjectFavicon } from "../ProjectFavicon";
+import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
+import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
-  SettingsEmptyState,
-  SettingsEmptyTile,
-  SettingsEmptyTiles,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
+  SettingsEmptyState,
+  SettingsEmptyTile,
+  SettingsEmptyTiles,
 } from "./settingsLayout";
-import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
   ALL_ENVIRONMENTS_VALUE,
   projectScopeMenuGroups,
   selectEnvironmentAxis,
   selectProjectAxis,
 } from "./settingsScopeAxis";
+import { useScratchProject } from "../../hooks/useScratchProject";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 
 export function ProjectsSettings() {
@@ -129,6 +134,38 @@ function AddProjectButton({ primary = false }: { primary?: boolean }) {
   );
 }
 
+/** Removes a project, or only its checkouts on the machine in scope. Phones leave it out. */
+function RemoveProjectButton({ group }: { group: SidebarProjectSnapshot }) {
+  const gt = useGT();
+  const { search } = useSettingsScope();
+  const removeProjectMembers = useRemoveProjectMembers();
+  const editableIds = useEnvironmentsWithScope(group.memberProjects, AuthOrchestrationOperateScope);
+  const members = group.memberProjects.filter(
+    (member) => search.machine === undefined || member.environmentId === search.machine,
+  );
+  if (!members.every((member) => editableIds.has(member.environmentId))) return null;
+  const scopedGroup = scopeProjectSettingsGroup(group, members);
+  return (
+    <span className="absolute inset-y-0 end-9 hidden items-center opacity-0 transition-opacity group-focus-within/choice:opacity-100 group-hover/choice:opacity-100 pointer-coarse:opacity-100 sm:flex">
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-destructive"
+            aria-label={gt`Remove ${{ name: scopedGroup.displayName }}`}
+            onClick={() => void removeProjectMembers(members, scopedGroup, group.memberProjects)}
+          />
+        }
+        label={
+          members.length < group.memberProjects.length ? gt`Remove checkout` : gt`Remove project`
+        }
+      >
+        <Trash2Icon />
+      </SharedTooltipTrigger>
+    </span>
+  );
+}
+
 /** With no project in scope: every project to pick from, or what a project holds when there are none. */
 function ProjectChooser() {
   const gt = useGT();
@@ -211,7 +248,7 @@ function ProjectChooser() {
                     },
                   )}`;
             return (
-              <div key={group.projectKey} className="p-1">
+              <div key={group.projectKey} className="group/choice relative p-1">
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -228,6 +265,7 @@ function ProjectChooser() {
                     <span className="min-w-0 flex-1 truncate text-left text-meta text-dim-foreground">
                       {location}
                     </span>
+                    <span aria-hidden className="hidden w-6 shrink-0 sm:block" />
                     <ChevronRightIcon
                       aria-hidden
                       className="size-3.5 shrink-0 text-dim-foreground"
@@ -240,6 +278,7 @@ function ProjectChooser() {
                     </span>
                   </TooltipPopup>
                 </Tooltip>
+                <RemoveProjectButton group={group} />
               </div>
             );
           })}

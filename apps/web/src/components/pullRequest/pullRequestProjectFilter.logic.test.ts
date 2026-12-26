@@ -1,10 +1,10 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   pullRequestFilterProjects,
   pullRequestProjectFilterQueries,
 } from "@t3tools/client-runtime/pull-request-project-filter";
+import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 
 const cups = EnvironmentId.make("env-cups");
 const nucbox = EnvironmentId.make("env-nucbox");

@@ -15,10 +15,8 @@ import { GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePortalContainer } from "../ui/portal-container";
-
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
 import { THREAD_DETAILS_COMPOSER_CLASS_NAME } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
@@ -26,6 +24,7 @@ import {
   THREAD_DETAILS_BLOCKS,
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
+import { Button } from "../ui/button";
 
 type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
 

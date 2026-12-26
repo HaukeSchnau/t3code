@@ -1,30 +1,31 @@
 import {
   CheckpointId,
   CheckpointScopeId,
-  ContextHandoffId,
   EnvironmentId,
   MessageId,
   RuntimeRequestId,
   NodeId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RunAttemptId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+  ContextHandoffId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2RunAttempt,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
+import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
@@ -33,6 +34,7 @@ import {
   workEntryRowLabel,
   threadFeedCompactionLabels,
   createThreadFeedCache,
+  feedReplyIsInProgress,
   deriveThreadFeedPresentation,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
@@ -308,6 +310,52 @@ it("attaches a run's handoff to its prompt without emitting standalone handoff r
     { type: "message", switchHandoff: switchRow },
   ]);
   expect(buildThreadFeed([switchRow], { cache })).toEqual([]);
+});
+
+it("finds a cited HTML preview by its tool item id", () => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("chart", "2026-08-29T00:00:00.000Z", 1),
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__html_render",
+    input: {},
+    output: { htmlRender: { attachmentId: "report", title: "Chart", height: 240 } },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(command(), 1),
+    projected(item, 2),
+    projected(assistantMessage(), 3),
+  ]);
+  expect(feed.some((entry) => threadFeedEntryMatchesSource(entry, item.id))).toBe(true);
+
+  const step = (sourceId: string) =>
+    threadMessageJumpStep({
+      sourceId,
+      feed,
+      presented: deriveThreadFeedPresentation(feed, null, new Set()),
+      latestRun: null,
+    });
+  expect(step(item.id)).toMatchObject({ _tag: "show", entry: { itemId: item.id } });
+  expect(step("not-loaded")).toEqual({ _tag: "load" });
+  const early = {
+    ...assistantMessage(),
+    id: TurnItemId.make("early"),
+    messageId: MessageId.make("early"),
+  };
+  const longFeed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(early, 1),
+    projected(command(), 2),
+    projected(assistantMessage(), 3),
+  ]);
+  expect(
+    threadMessageJumpStep({
+      sourceId: "early",
+      feed: longFeed,
+      presented: deriveThreadFeedPresentation(longFeed, null, new Set()),
+      latestRun: null,
+    }),
+  ).toMatchObject({ _tag: "unfold", fold: { runId } });
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
@@ -1273,6 +1321,24 @@ describe("buildThreadFeed", () => {
     });
   });
 
+  it("labels a lone finished command without its shell wrapper", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("wrapped-command", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      input: `/bin/zsh -lc "echo ${"x".repeat(240)}"`,
+      output: "",
+      exitCode: 0,
+    };
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]),
+      null,
+      new Set([runId]),
+    );
+    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ groupStandIn: { label: `echo ${"x".repeat(195)}...` } }],
+    });
+  });
+
   it("anchors feedback before later committed turns", () => {
     const laterUser = {
       ...userMessage("2026-08-29T00:00:05.000Z"),
@@ -1480,7 +1546,9 @@ describe("buildThreadFeed", () => {
 
     const running = activityFor("running");
     expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
-    expect(workEntryRowLabel(running.workEntry, true)).toBe(`${message} Retrying in 3600s.`);
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(
+      `${message} Waiting 3600s before retry.`,
+    );
     const recovered = activityFor("completed");
     expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
   });
@@ -4447,4 +4515,14 @@ it("deduplicates synthetic assistant error replies that repeat a failed run erro
         row.activities.some((activity) => activity.projectedItem.item.type === "error"),
     ),
   ).toBe(true);
+});
+
+it("holds back a run-less reply's footer only while run-less work is active", () => {
+  const imported = { runId: null, streaming: false };
+  const idle = { unsettledRunId: null, runlessWorkActive: false };
+  expect(feedReplyIsInProgress(imported, idle)).toBe(false);
+  expect(feedReplyIsInProgress(imported, { ...idle, unsettledRunId: RunId.make("run") })).toBe(
+    false,
+  );
+  expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
 });

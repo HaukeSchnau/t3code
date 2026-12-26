@@ -1,6 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
@@ -18,33 +18,28 @@ import {
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
-
 import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
-import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -53,7 +48,6 @@ import {
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -65,6 +59,7 @@ import {
   type TreeRowProps,
   type TreeRowStop,
 } from "../../ui/TreeRow.tsx";
+import { confirmDeleteThread } from "../home/threadListActions.ts";
 import { QueuedPill } from "./QueueSheet.tsx";
 import {
   buildSubagentProviderLookup,
@@ -77,12 +72,15 @@ import {
   toneColor,
 } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
-import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
-import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { ThreadSideChatsSection } from "./ThreadSideChatsRow.tsx";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
+import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
+import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
+import { Button } from "../../ui/Button.tsx";
+import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
+import { ThreadSideChatsSection } from "./ThreadSideChatsRow.tsx";
 
 type Subagent = OrchestrationV2Subagent;
 
@@ -361,6 +359,7 @@ function AgentRowBody(props: {
   const m = useMessages();
   const { row, tree } = props;
   const { environmentId, reach } = tree;
+  const { childShell } = row;
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -399,6 +398,7 @@ function AgentRowBody(props: {
             {presentation.statusLabel}
           </MetaText>
           <MetaElapsed
+            environmentId={environmentId}
             timing={{
               status: row.status,
               startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
@@ -437,6 +437,14 @@ function AgentRowBody(props: {
       }
       onPress={target === null ? undefined : () => tree.onOpen(target, presentation.title)}
       stop={props.stop}
+      onDelete={
+        childShell === null || row.subtreeActive
+          ? null
+          : {
+              label: m(msg({ context: "verb, thread action" })`Delete`),
+              onPress: () => void confirmDeleteThread(scopeThreadShell(environmentId, childShell)),
+            }
+      }
     />
   );
 }

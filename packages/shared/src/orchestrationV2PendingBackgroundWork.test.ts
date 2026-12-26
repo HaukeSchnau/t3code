@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -8,6 +8,7 @@ import {
   monitorHoldsWakeCompletion,
   threadWaitCheckIn,
 } from "./orchestrationV2PendingBackgroundWork.ts";
+import * as DateTime from "effect/DateTime";
 
 describe("backgroundWorkHoldsCompletion", () => {
   it.each([

@@ -1,15 +1,7 @@
-import {
-  createHighlightCacheKey,
-  estimateHighlightedSize,
-  extractFenceLanguage,
-  highlighterLanguageOf,
-} from "./MarkdownCodeBlock.logic";
-import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { useGT } from "gt-react";
-import { CheckIcon, CopyIcon, PlayIcon, WrapTextIcon } from "lucide-react";
+import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
 import React, { use, useEffect, useState, type ReactNode } from "react";
-
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import type { DiffThemeName } from "../../lib/diffRendering";
@@ -27,6 +19,13 @@ import {
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { HighlightedCodeLines } from "./HighlightedCodeLines";
+import {
+  createHighlightCacheKey,
+  estimateHighlightedSize,
+  extractFenceLanguage,
+  highlighterLanguageOf,
+} from "./MarkdownCodeBlock.logic";
+import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
@@ -66,7 +65,7 @@ export function MarkdownCodeBlockFrame({
     <Wrapper
       dir="ltr"
       className={cn(
-        "chat-markdown-codeblock surface-well my-[0.65rem] text-start overflow-hidden rounded-lg shadow-none! leading-snug",
+        "chat-markdown-codeblock surface-well my-[0.65rem] text-start overflow-clip rounded-lg shadow-none! leading-snug",
         /^(?:text|plaintext|txt)$/.test(language) &&
           "[&_pre]:text-foreground! [&_code]:text-foreground! [&_.line_span]:text-foreground!",
       )}
@@ -227,7 +226,12 @@ export function MarkdownCodeBlock({
       fenceTitle={fenceTitle}
       theme={theme}
       wrapped={canWrap && wrapped}
-      headerProps={THREAD_FIND_IGNORE_PROPS}
+      headerProps={{
+        ...THREAD_FIND_IGNORE_PROPS,
+        className: canWrap
+          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
+          : undefined,
+      }}
       actions={
         <span
           className="flex items-center gap-0.5"

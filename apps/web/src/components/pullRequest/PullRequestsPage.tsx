@@ -7,8 +7,8 @@ import {
   resetPullRequestHosts,
   type PullRequestHostRead,
 } from "@t3tools/client-runtime/pull-request-list-merge";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { cn } from "~/lib/utils";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
@@ -24,38 +24,33 @@ import type { PullRequestSpeedActionResult } from "~/components/pullRequest/Pull
 import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullRequestActions";
 import { SidebarPointerSensor } from "~/components/Sidebar.pointer";
 import { resolveSidebarSweepKeys } from "~/components/Sidebar.logic";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestAction,
   PullRequestInvolvement,
   PullRequestListCursors,
   PullRequestListInput,
   PullRequestListResult,
   PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowDownUpIcon, CircleAlertIcon, LayersIcon, Plug2Icon } from "lucide-react";
-import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
+import { ArrowDownUpIcon, LayersIcon, Plug2Icon, CircleAlertIcon } from "lucide-react";
+import { T, useGT, useMessages, useLocale, plural, part } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
 import {
   collectPullRequestListFacets,
   narrowPullRequestsToFilters,
   mergePullRequestDiffStats,
-  settlePullRequestSortStats,
   pullRequestDiffStatKey,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
   rankPullRequestMatches,
-  pullRequestStatsKeysToRequest,
   pullRequestStatsRefreshBatches,
   pullRequestStatsRequestBatches,
   retainVisiblePullRequestStatsBatches,
   type PullRequestDiffStats,
-  type PullRequestSortStats,
   type PullRequestStatsBatch,
   type PullRequestStatsPolicy,
   type PullRequestStatsScope,
@@ -66,6 +61,9 @@ import {
   settlePullRequestOverrides,
   largestPullRequestReadCount,
   samePullRequestListCursors,
+  settlePullRequestSortStats,
+  pullRequestStatsKeysToRequest,
+  type PullRequestSortStats,
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -78,11 +76,11 @@ import { environmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 import {
   PullRequestFiltersMenu,
-  describePullRequestListFilters,
   PullRequestSearchInput,
   pullRequestHostLabel,
   pullRequestProjectKey,
   type PullRequestFilterOption,
+  describePullRequestListFilters,
 } from "./PullRequestListFilters";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import {
@@ -91,7 +89,6 @@ import {
   SORT_OPTIONS,
   STATE_TABS,
 } from "./pullRequestListOptions";
-import { WorkItemListColumn } from "../workItem/WorkItemListColumn";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -99,17 +96,15 @@ import {
   usePullRequestDisplayGroups,
   usePullRequestQueryFilters,
   usePullRequestScope,
-  validatePullRequestsSearch,
   type PullRequestsSearch,
+  validatePullRequestsSearch,
 } from "./usePullRequestListView";
 import { pullRequestGroups, pullRequestListEntryId } from "./pullRequestListGroups.logic";
 import { PullRequestListEmptyState, PullRequestListNotice } from "./PullRequestListEmptyState";
-import { PullRequestGlyph } from "./pullRequestIcons";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { type PullRequestRowTarget } from "./PullRequestRow";
 import { RightPanelTabs, type RightPanelTabsHandle } from "../RightPanelTabs";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
-import { isModalDialogOpen } from "~/lib/modalDialog";
 import { isElectron } from "~/env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -117,19 +112,15 @@ import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanel
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
-import { RefreshIcon } from "../ui/refresh-icon";
 import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "~/hooks/usePreviewPanelInlineSize";
-import { observeResize } from "~/lib/observeResize";
-import { useLayoutPageLocation } from "~/layout/pageNavigation";
-import { useLayoutPane, useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { copyActiveReference } from "~/lib/copyThreadReference";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import {
   PULL_REQUESTS_PANEL_REF,
+  isRightPanelOpen,
   selectActiveRightPanelSurface,
   selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
@@ -148,12 +139,21 @@ import {
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { cn } from "~/lib/utils";
+import { readPagePanelRef } from "~/state/pagePanel";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
-
+import { isModalDialogOpen } from "~/lib/modalDialog";
+import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "~/hooks/usePreviewPanelInlineSize";
+import { observeResize } from "~/lib/observeResize";
+import { useLayoutPageLocation } from "~/layout/pageNavigation";
+import { useLayoutPane, useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
+import { WorkItemListColumn } from "../workItem/WorkItemListColumn";
+import { PullRequestGlyph } from "./pullRequestIcons";
+import { RefreshIcon } from "../ui/refresh-icon";
 
 /** The windowed list reuses row slots, so document order is not the order on screen. */
 function rowsInScreenOrder(viewport: HTMLElement | null): HTMLElement[] {
@@ -168,6 +168,7 @@ function getShortcutContext() {
     terminalOpen: false,
     previewFocus: false,
     previewOpen: false,
+    rightPanelOpen: isRightPanelOpen(readPagePanelRef("/pull-requests")),
     modelPickerOpen: false,
     isWeb: !isElectron,
     isDesktop: isElectron,
@@ -872,38 +873,33 @@ export function PullRequestsPage() {
     scrollRef.current = element;
     setScrollElement(element);
   };
-  const {
-    entries,
-    listedPullRequestTabStatuses,
-    groups,
-    entriesByStatsKey,
-    heldPullRequestsBySurface,
-  } = pullRequestGroups({
-    known: shownEntries,
-    // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
-    baseline:
-      typedParsed.filters.checks === undefined && baselineQuery.data !== null
-        ? shownBaseline
-        : undefined,
-    providers: baselineQuery.data?.providers ?? listData?.providers ?? [],
-    viewers,
-    involvement: search.involvement,
-    localFilters,
-    hasLocalFilters,
-    text: typedParsed.text,
-    answeredLocally: querySettled && !showingCarried,
-    baselineEmpty,
-    held:
-      heldPartitions === undefined
-        ? undefined
-        : {
-            authored: shownHeldAuthored,
-            reviewing: shownHeldReviewing,
-          },
-    authored: partitionsWanted && authoredQuery.data !== null ? shownAuthored : undefined,
-    reviewing: partitionsWanted && reviewingQuery.data !== null ? shownReviewing : undefined,
-    partitionsWanted,
-  });
+  const { listedPullRequestTabStatuses, groups, entriesByStatsKey, heldPullRequestsBySurface } =
+    pullRequestGroups({
+      known: shownEntries,
+      // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
+      baseline:
+        typedParsed.filters.checks === undefined && baselineQuery.data !== null
+          ? shownBaseline
+          : undefined,
+      providers: baselineQuery.data?.providers ?? listData?.providers ?? [],
+      viewers,
+      involvement: search.involvement,
+      localFilters,
+      hasLocalFilters,
+      text: typedParsed.text,
+      answeredLocally: querySettled && !showingCarried,
+      baselineEmpty,
+      held:
+        heldPartitions === undefined
+          ? undefined
+          : {
+              authored: shownHeldAuthored,
+              reviewing: shownHeldReviewing,
+            },
+      authored: partitionsWanted && authoredQuery.data !== null ? shownAuthored : undefined,
+      reviewing: partitionsWanted && reviewingQuery.data !== null ? shownReviewing : undefined,
+      partitionsWanted,
+    });
 
   const visibleStatsKeys = useRef({ key: filterKey, values: new Set<string>() });
   const sortStatsKey = JSON.stringify([
@@ -1609,7 +1605,8 @@ export function PullRequestsPage() {
           onClearFilters={clearListFilters}
           onShowAll={() => updateListScope({ state: "all" })}
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
-          canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
+          listErrors={answered?.errors ?? []}
+          canLoadMore={answered?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}
           onLoadMore={loadMore}
@@ -1655,7 +1652,7 @@ export function PullRequestsPage() {
           </div>
         </div>
       ) : null}
-      {listData?.truncated && entries.length > 0 ? (
+      {listData?.truncated && shownCount > 0 ? (
         <div className="flex justify-center py-3 text-xs text-muted-foreground">
           {loadingMore ? (
             <span className="flex items-center gap-2">

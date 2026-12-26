@@ -7,15 +7,11 @@ import {
   isReasoningControl,
   isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
-import {
-  type ModelSelection,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-  type ScopedThreadRef,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
@@ -42,7 +38,7 @@ import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 import { useComposerMenuState } from "./useComposerMenuState";
-import { DESCRIPTOR_PRESETS_BY_KIND } from "../settings/customModelEditor.logic";
+import { optionPresets } from "@t3tools/client-runtime/custom-model-editor";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
@@ -85,7 +81,7 @@ function buildUnavailableModelOptionDescriptors(
   provider: ProviderDriverKind | undefined,
   resolve: MessageResolver,
 ): ReadonlyArray<ProviderOptionDescriptor> {
-  const presets = provider ? DESCRIPTOR_PRESETS_BY_KIND[provider] : undefined;
+  const presets = optionPresets(provider ?? null, resolve);
   return (selections ?? []).map((selection) => {
     if (typeof selection.value === "boolean") {
       return {
@@ -96,14 +92,14 @@ function buildUnavailableModelOptionDescriptors(
       };
     }
     const value = selection.value;
-    const choices = presets?.find((preset) => preset.id === selection.id)?.choices;
+    const choices = presets.find((preset) => preset.id === selection.id)?.choices;
     return {
       id: selection.id,
       label: savedOptionLabel(selection.id, resolve),
       type: "select" as const,
       options:
         choices?.some((choice) => choice.id === value) === true
-          ? choices.map(({ id, label }) => ({ id, label: resolve(label) }))
+          ? choices.map(({ id, label }) => ({ id, label }))
           : [{ id: value, label: value }],
       currentValue: value,
     };

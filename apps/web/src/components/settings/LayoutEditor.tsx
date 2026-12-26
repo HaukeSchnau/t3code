@@ -2,7 +2,7 @@
  * Keep drag previews local and commit once on release.
  * Reuse live-layout drop targets and snapping so the template follows the same rules.
  */
-import type { LayoutPaneKind, LayoutTemplate, LayoutWhenNoRoom } from "@t3tools/contracts";
+import type { LayoutPaneKind, LayoutTemplate, LayoutWhenNoRoom } from "@t3tools/contracts/settings";
 import { msg, T, useGT, useMessages, mSource } from "gt-react";
 import {
   ArrowDownIcon,
@@ -27,7 +27,6 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-
 import type { MessageResolver } from "~/i18n/messages";
 import { snapToPreset } from "../../layout/ColumnResizeHandle";
 import { resolveLayoutDropTarget, type LayoutDropTarget } from "../../layout/layoutDrag";

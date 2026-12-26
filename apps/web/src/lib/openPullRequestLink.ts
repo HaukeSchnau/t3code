@@ -1,7 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
@@ -128,6 +129,7 @@ function useOpenChangeRequestLinkWithOpenLink(
   openLink: ReturnType<typeof useOpenLink>,
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,
+  projectId?: ProjectId,
 ): (
   event: Pick<
     MouseEvent<HTMLElement>,
@@ -162,7 +164,9 @@ function useOpenChangeRequestLinkWithOpenLink(
         projectId:
           (clickedThreadRef && clickedThreadRef !== resolvedThreadRef
             ? readThreadShell(clickedThreadRef)?.projectId
-            : undefined) ?? commitThread?.projectId,
+            : undefined) ??
+          projectId ??
+          commitThread?.projectId,
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });
@@ -348,9 +352,13 @@ export function startDeferredChangeRequestLinkOpen(panel?: ScopedThreadRef): () 
   return () => isLatestOpen() && window.location.href === location && isPanelUnchanged();
 }
 
-export function useOpenChangeRequestLink(threadRef?: ScopedThreadRef, panelRef?: ScopedThreadRef) {
+export function useOpenChangeRequestLink(
+  threadRef?: ScopedThreadRef,
+  panelRef?: ScopedThreadRef,
+  projectId?: ProjectId,
+) {
   const openLink = useOpenLink(threadRef);
-  return useOpenChangeRequestLinkWithOpenLink(openLink, threadRef, panelRef);
+  return useOpenChangeRequestLinkWithOpenLink(openLink, threadRef, panelRef, projectId);
 }
 
 export function useOpenPrLink(threadRef?: ScopedThreadRef) {

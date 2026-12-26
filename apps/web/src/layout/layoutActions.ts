@@ -37,7 +37,7 @@ import { useLayoutStore } from "./layoutStore";
 import { isWorkspaceTabPageKind, WORKSPACE_PAGE_ROUTES } from "./pageRoutes";
 import { followLayoutCompanions, restoreThreadSidePaneFill } from "./openRules";
 import type { LauncherSurfaceKind } from "../components/SurfaceLauncher";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadlessSurfacesRef } from "../threadlessSurfaces";
 
 /** Remove a parked or discarded thread everywhere, without settling it again. */

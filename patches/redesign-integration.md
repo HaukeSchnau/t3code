@@ -41,6 +41,12 @@ conflicts. Fork UI follows the redesign's design-system lint (type roles, `surfa
 
 ## Refreshing
 
+When Maria's head hasn't moved since the last refresh, merge `main@origin` into the bookmark instead
+of rebuilding it: `jj new redesign@origin main@origin`. The push is a fast-forward, so open pull
+requests stay valid. Resolve against the last `main` commit whose work `redesign` already has as the
+merge base; Git's own base predates the backports, so work on both sides collides with itself. Then
+do steps 4 and 5, without the tag. The steps below rebuild the stack once her head has moved.
+
 1. Fetch: `jj git fetch --remote origin`, then
    `git fetch upstream 'refs/heads/maria/redesign/*:refs/remotes/upstream/maria/redesign/*'`.
    Note the commit `redesign@origin` points at: the refresh rebuilds that head.
@@ -137,9 +143,13 @@ A refresh keeps the redesign's file for these, so the next one need not port the
 - The worktree check shows the project in its details (upstream's `check-project` stage): the
   redesign's setup row has no details pane, so it shows only "Checking project and base branch"
   and hides Cancel and Work locally until setup starts.
+- Thread Details keeps Environment, Workspace and Open in on short cards (#61679): the redesign's card
+  has no density levels, so it always shows them and scrolls.
+- A stopped turn opens its fold until the next run starts (part of #63910): the redesign's fold names
+  how the turn ended. Its other half, that a turn you expanded stays open, is carried over.
+- Running tools shimmer without repainting their text (#63760): the redesign's live rows already
+  shimmer through an overlay.
 - Small changes to markup the redesign rewrote:
-  - A summary under the folded Authorized clients section while it loads (#59866): that section has
-    no summary line.
   - Larger borderless buttons in the image dialog (#58350): it has its own toolbar.
   - The split command-notice label (#57355): wake rows already put the outcome first.
   - Setup errors under a collapsed worktree card (#60807): failed rows open to them.
@@ -156,6 +166,10 @@ A refresh keeps the redesign's file for these, so the next one need not port the
     button or list, so `splitThreadNames` is gone.
 - A click on a filename includes it in a commit (#58558, #61034): the redesign's dialog always shows
   checkboxes, and the filename opens the file.
+- The scope sentence above settings pages, with "Showing access for" on Sharing & access (#64329): the
+  breadcrumb's `SettingsScopePicker` holds the scope, and on that page it offers environments only.
+- The remove button in upstream's shared project list (`renderProjectAction` in
+  `SettingsScopeNotice`): it sits on the rows of the redesign's `ProjectChooser` instead.
 - Hide terminal (#57530): terminals are tabs, so the button appears only in a popped-out thread.
 - Codex compaction sizes: Maria's count accepts only a reading from the same turn, so upstream's
   second count from the latest usage stays out of `CodexAdapter.ts`.

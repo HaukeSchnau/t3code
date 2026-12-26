@@ -6,13 +6,11 @@ import {
   unsentSelections,
   withoutSelection,
 } from "@t3tools/client-runtime/state/page-selections";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-
 import { useThreadShell } from "~/state/entities";
 import { pageSelectionStore, usePageThread } from "~/state/pageSelections";
-
 import { queueThreadReply } from "../needsYou/askReply";
 import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";

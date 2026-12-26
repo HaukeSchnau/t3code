@@ -4,20 +4,17 @@ import {
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type {
-  EnvironmentId,
-  OrchestrationV2TurnItem,
-  ProviderApprovalDecision,
-  RuntimeRequestId,
-} from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import { msg, T, useMessages, type Msg, useGT } from "gt-react";
 import {
+  ShieldIcon,
   CheckIcon,
   FileDiffIcon,
   FileMinusIcon,
   FilePlusIcon,
   MinusIcon,
-  ShieldIcon,
 } from "lucide-react";
 import {
   memo,
@@ -29,23 +26,23 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { formatWorkspaceRelativeDetail, formatWorkspaceRelativePath } from "../../filePathDisplay";
-import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
-import { cn } from "../../lib/utils";
 import { type PendingApproval } from "../../session-logic";
-import { useTurnItemDetail } from "../../state/queries";
-import { Button, InlineButton } from "../ui/button";
+import { InlineButton, Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ApprovalText } from "./ApprovalText";
-import { BackgroundThreadContext } from "./backgroundThread";
 import {
   ComposerPendingApprovalActions,
   DEFAULT_APPROVAL_OPTIONS,
   resolveApprovalPrimaryDecision,
 } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
-import { TimelineApprovalCtx, TimelineRowCtx } from "./timelineRowContext";
+import { TimelineRowCtx, TimelineApprovalCtx } from "./timelineRowContext";
+import { formatWorkspaceRelativeDetail, formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
+import { cn } from "../../lib/utils";
+import { useTurnItemDetail } from "../../state/queries";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { BackgroundThreadContext } from "./backgroundThread";
 import { WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
 
 function keepsApprovalKeys(target: EventTarget | null): boolean {

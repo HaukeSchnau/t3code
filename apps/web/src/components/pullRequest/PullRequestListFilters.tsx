@@ -1,39 +1,37 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestActor,
   PullRequestFilterOptionsInput,
   PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
   PullRequestListState,
-  ScopedProjectRef,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
-  CircleDotIcon,
-  FolderIcon,
-  ServerIcon,
   CircleSlashIcon,
   CircleXIcon,
   EyeOffIcon,
   FolderGit2Icon,
   LayersIcon,
-  ChevronDownIcon,
   ListFilterIcon,
   SearchIcon,
-  XIcon,
   TagIcon,
   UserRoundIcon,
+  CircleDotIcon,
+  FolderIcon,
+  ServerIcon,
+  ChevronDownIcon,
+  XIcon,
   UsersRoundIcon,
 } from "lucide-react";
-import { mSource, msg, T, useGT, useMessages, plural, part, select as gtSelect } from "gt-react";
-import { type ElementType, useRef, useState } from "react";
-
+import { msg, T, useGT, useMessages, plural, part, mSource, select as gtSelect } from "gt-react";
+import { type ElementType, useState, useRef } from "react";
 import { textDirection } from "~/textDirection";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useDebouncedValue } from "~/state/queries";
@@ -41,7 +39,6 @@ import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/stat
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Button } from "../ui/button";
-
 import {
   Menu,
   MenuCheckboxItem,
@@ -69,12 +66,11 @@ import {
   type PullRequestAuthorFacet,
   type PullRequestLabelFacet,
 } from "./pullRequestList.logic";
-import type { MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "./pullRequestListOptions";
 import { PullRequestActorAvatar } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import type { Unresolved } from "~/i18n/messages";
+import type { Unresolved, MessageResolver } from "~/i18n/messages";
 
 export interface PullRequestFilterOption<Value extends string> {
   readonly value: Value;
@@ -524,7 +520,10 @@ function PullRequestLabelChoices({
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate" dir={textDirection(option.name)}>
+                <span
+                  className="min-w-0 flex-1 truncate text-left"
+                  dir={textDirection(option.name)}
+                >
                   {option.name}
                 </span>
                 {option.count > 0 ? (

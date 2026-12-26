@@ -1,28 +1,27 @@
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
+import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   IdleCompactionMode,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import {
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
-  resolveEnvironmentMachineKind,
-  type ServerSettings,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
-import { ArrowUpRightIcon, ChevronRightIcon, FolderGit2Icon, LayersIcon } from "lucide-react";
-import { createContext, type ReactNode } from "react";
+} from "@t3tools/contracts/t3ProjectFile";
+import { ChevronRightIcon, LayersIcon, ArrowUpRightIcon, FolderGit2Icon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
-import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
-import { Badge } from "../ui/badge";
-import { Button, ContentButton, InlineButton } from "../ui/button";
+import { Button, InlineButton, ContentButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -33,8 +32,12 @@ import {
   pickSettingField,
 } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "../../textDirection";
+import { runtimeModeConfig } from "../chat/runtimeModeConfig";
+import { Badge } from "../ui/badge";
+import { createContext, type ReactNode } from "react";
 
 interface InheritanceLayer {
   readonly key: "project" | "environment" | "t3.json" | "built-in";
@@ -282,6 +285,27 @@ export function SettingOverrideCount({ count }: { count: number }) {
   );
 }
 
+function ApplyToAll({
+  settingKey,
+  field,
+  source,
+}: {
+  settingKey: keyof ServerSettings;
+  field: SettingField | undefined;
+  source: ScopedSettingsTarget;
+}) {
+  const updateSettings = useUpdateScopedSettings();
+  const value = settingValueForLayer(source.settings, settingKey);
+  const patch: ServerSettingsPatch = {
+    [settingKey]: pickSettingField(value, typeof field === "string" ? [field] : field),
+  };
+  return (
+    <Button size="xs" variant="secondary" onClick={() => updateSettings(patch, { source })}>
+      <T>Apply to all</T>
+    </Button>
+  );
+}
+
 /**
  * narrowing to a project does not add a caption line to every row. The
  * popover owns the row's reset actions: `footer` holds the row's own reset
@@ -296,6 +320,7 @@ export function SettingInheritance({
   keys,
   projectLabel,
   field,
+  canApplyToAll,
   overridingProjects = [],
   onClearOverrides,
   footer,
@@ -311,6 +336,7 @@ export function SettingInheritance({
   /** The selected project's name, shown for its own layer at a project scope. */
   projectLabel?: string;
   field?: SettingField | undefined;
+  canApplyToAll: boolean;
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
   footer?: ReactNode;
@@ -364,10 +390,13 @@ export function SettingInheritance({
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
         layers,
         winningLayer,
+        source: isProjectScopedSettingKey(key) ? target.sources[key] : "environment",
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key, value }) => [key, value]),
-          settings: keys.map((settingKey) => settingValueForLayer(target.settings, settingKey)),
+          settings: keys.map((settingKey) =>
+            pickSettingField(settingValueForLayer(target.settings, settingKey), field),
+          ),
         },
       },
     ];
@@ -596,6 +625,17 @@ export function SettingInheritance({
                     ) : null}
                   </>
                 )}
+                {canApplyToAll &&
+                chains.some(
+                  (other) =>
+                    other.source !== first.source ||
+                    !Equal.equals(other.resolution.settings, first.resolution.settings),
+                ) &&
+                winningLayer?.key === (target.projectId === null ? "environment" : "project") ? (
+                  <div className="px-2 pt-0.5">
+                    <ApplyToAll settingKey={key} field={field} source={target} />
+                  </div>
+                ) : null}
               </section>
             );
           })}

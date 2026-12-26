@@ -5,15 +5,15 @@ import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
  * and its menu are built by the detail panel, which owns every action; this card only lays out
  * the answer and the rows that explain it.
  */
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestCheck,
   PullRequestChecksState,
   PullRequestDetailView,
   PullRequestRef,
   PullRequestUpdateMethod,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
@@ -23,11 +23,9 @@ import {
   PlayIcon,
 } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
-
 import { useOpenLink } from "~/browser/useOpenLink";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-
 import { Button, ContentButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Group } from "../ui/group";

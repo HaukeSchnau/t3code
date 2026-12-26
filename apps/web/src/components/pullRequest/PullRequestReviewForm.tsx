@@ -1,13 +1,9 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-/**
- * with whatever line comments the review is holding. The verdict is picked by the composer's
- * segmented control; the popover around it belongs to PullRequestComposer.
- */
-import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
-import { getMessages, msg, useGT, plural, part, type Msg } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import { MessageSquareIcon, XIcon } from "lucide-react";
+import { getMessages, msg, useGT, type Msg, plural, part } from "gt-react";
 import { useEffect, type RefObject } from "react";
-
 import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
@@ -15,12 +11,10 @@ import {
 } from "~/speech/useTextFieldSpeech";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { readableFailure } from "./pullRequestDetail.logic";
-import { PullRequestSubmitKeyHint } from "./PullRequestSubmitKeyHint";
 import {
   pullRequestReviewKey,
   usePendingReviewComments,
@@ -30,8 +24,8 @@ import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-
 import { ApprovalNote } from "./pullRequestPresentation";
+import { PullRequestSubmitKeyHint } from "./PullRequestSubmitKeyHint";
 
 const SENT: Record<PullRequestReviewVerdict, string | Msg> = {
   comment: msg("Review submitted"),

@@ -1,30 +1,28 @@
-import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState, useSyncExternalStore } from "react";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { RefreshIcon } from "../ui/refresh-icon";
-import {
-  type EnvironmentId,
-  isManagedDriverAllowed,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { mSource, msg, T, useGT } from "gt-react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import {
+  InfoIcon,
   BotOffIcon,
   CircleAlertIcon,
-  InfoIcon,
   KeyRoundIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
-import { InlineCodeText } from "../InlineCodeText";
 import type { MessageResolver } from "../../i18n/messages";
 import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { RefreshIcon } from "../ui/refresh-icon";
+import { InlineCodeText } from "../InlineCodeText";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 function getIncompatibleVersion(status: ServerProvider) {

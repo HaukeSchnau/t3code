@@ -3,14 +3,22 @@
  * (patches/fleet-placement.md). A preview or launch asks its peers for their load over their links;
  * a launch picks its machine at once and, when none has room, waits on the best one.
  */
+import { type AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import {
-  type AuthMcpClientAccess,
   ChatAttachment,
   ChatAttachmentId,
   ChatFileAttachment,
   ChatImageAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import {
   CommandId,
   type EnvironmentId,
+  type ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type PlacementCandidate,
   type PlacementMatch,
   PlacementError,
@@ -18,17 +26,12 @@ import {
   PlacementHydrateResult,
   type PlacementPreview,
   PlacementReport,
-  type ProjectId,
-  type ProviderInstanceId,
-  type RuntimeMode,
-  type ProviderInteractionMode,
-  repositoryGroupingKeyOf,
-  RunId,
-  ThreadId,
-  type OrchestrationMessageContext,
   ThreadPlacement,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type RuntimeMode, type ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
   decidePlacement,
@@ -63,7 +66,6 @@ import type * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -1749,6 +1751,9 @@ const make = Effect.gen(function* () {
                   ...(input.generateTitle === undefined
                     ? {}
                     : { generateTitle: input.generateTitle }),
+                  ...(input.initialMessage?.scheduledTaskId === undefined
+                    ? {}
+                    : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
                 },
                 ...(mayClone && userLaunch
                   ? { cloneLimits: { runtimeMode: "full-access", interactionMode: "default" } }

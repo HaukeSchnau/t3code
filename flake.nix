@@ -73,9 +73,9 @@
           # `web` and `server` of another package to use instead of building them.
           bundles ? null,
           pnpmDepsHashes ? {
-            web = "sha256-t9gs8MTFAHsSdpESYSnzmqpCiJNBPea5BNNIfT1HfHE=";
-            server = "sha256-fXGnTvTZCVyv1R1EAxa5xAhpIlrixV4suCCI8Nvsvo0=";
-            runtime = "sha256-fXGnTvTZCVyv1R1EAxa5xAhpIlrixV4suCCI8Nvsvo0=";
+            web = "sha256-nOVKbKHXdft1rSI9wUF4YqkmWC7+LezLcPjJKIYDrMo=";
+            server = "sha256-SdttcDCL0RTY1/EWG0Q6yvFGtRfSTQ/Y9Chz8ynhiFU=";
+            runtime = "sha256-SdttcDCL0RTY1/EWG0Q6yvFGtRfSTQ/Y9Chz8ynhiFU=";
           },
         }:
         let

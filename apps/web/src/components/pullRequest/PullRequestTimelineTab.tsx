@@ -1,43 +1,37 @@
-import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { holdScrollTop } from "./holdLinkedNodeInView";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
   PullRequestActor,
-  PullRequestCommit,
   PullRequestDetailView,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+  PullRequestCommit,
+} from "@t3tools/contracts/pullRequest";
 import {
-  CheckIcon,
-  CircleCheckIcon,
   ChevronDownIcon,
-  ChevronRightIcon,
+  CircleCheckIcon,
   ExternalLinkIcon,
-  FileCodeIcon,
   GitCommitHorizontalIcon,
   MessageSquarePlusIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  FileCodeIcon,
   UserPlusIcon,
   XIcon,
 } from "lucide-react";
-import { Select, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part, select, Select } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
-
-import { holdScrollTop } from "./holdLinkedNodeInView";
-
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
+  type PullRequestChatSubject,
   buildPullRequestRail,
   pullRequestBodyPreview,
   visibleBody,
-  type PullRequestChatSubject,
   type PullRequestRailEntry,
 } from "./pullRequestDetail.logic";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
@@ -49,11 +43,14 @@ import {
   PullRequestActorAvatar,
   PullRequestReviewOutcomeIcon,
   pullRequestReviewOutcomeStaleLabel,
-  pullRequestReviewOutcomeVerb,
   pullRequestReviewOutcomeToneClassName,
+  pullRequestReviewOutcomeVerb,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Badge } from "../ui/badge";
 
 type OpenOnHost = (
   url: string,

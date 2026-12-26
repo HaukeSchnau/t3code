@@ -1,7 +1,6 @@
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ScopedProjectRef } from "@t3tools/contracts";
-
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";

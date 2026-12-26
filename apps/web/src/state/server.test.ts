@@ -4,27 +4,25 @@ import {
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
-import {
-  CALM_HOST_PRESSURE,
-  EnvironmentId,
-  type KeybindingRule,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingRule } from "@t3tools/contracts/keybindings";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-
 import {
   shouldSubscribeEnvironmentThemes,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
 import { resolveShortcutCommand } from "../keybindings";
-import { withoutHostPressure } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import {
   createProviderLastCheckedAtAtom,
@@ -35,6 +33,7 @@ import {
   serverEnvironment,
 } from "./server";
 import { environmentSession } from "./session";
+import { withoutHostPressure } from "./presentation";
 
 const PRIMARY = EnvironmentId.make("primary");
 const A = EnvironmentId.make("a");

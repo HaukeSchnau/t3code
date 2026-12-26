@@ -1,17 +1,15 @@
 // Fork (patches/capsules.md): a world thread moves to another host between turns, or is shelved on
 // its own host (schnau/t3code#301).
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
-  type ThreadId,
   type ThreadMove,
   type ThreadMoveState,
   type ThreadMoveStep,
-  WS_METHODS,
-} from "@t3tools/contracts";
-import type { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/capsules";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";

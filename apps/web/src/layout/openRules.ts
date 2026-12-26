@@ -1,8 +1,7 @@
 /** Surface toggles reuse saved placement and hide tabs without ending resources; ordinary opens
  * create tabs. */
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { closeThreadSurface, hideThreadSurfaces } from "../components/ThreadSurfaceTab";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";

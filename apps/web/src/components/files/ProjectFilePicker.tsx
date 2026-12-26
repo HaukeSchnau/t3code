@@ -1,29 +1,27 @@
 import { useAtomValue } from "@effect/atom-react";
-import { FileSearchIcon } from "lucide-react";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
-
 import type { MessageResolver } from "~/i18n/messages";
-
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useTheme } from "~/hooks/useTheme";
-import { shortcutLabelForCommand } from "~/keybindings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-
+import { shortcutLabelForCommand } from "~/keybindings";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { Spinner } from "../ui/spinner";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
-import { Kbd } from "../ui/kbd";
 import {
   getProjectFilePickerMatches,
   groupMatchRanges,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "./ProjectFilePicker.logic";
 import { useProjectFilePickerQuery } from "./projectFilesQueryState";
+import { Kbd } from "../ui/kbd";
+import { FileSearchIcon } from "lucide-react";
 
 interface ProjectFilePickerProps {
   readonly setOpen: (open: boolean) => void;
@@ -159,7 +157,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       />
     ),
     run: async () => {
-      useRightPanelStore.getState().openFile(target.threadRef, match.path);
+      useRightPanelStore.getState().openFile(target.threadRef, projectPanelPath(match.path));
     },
   }));
 

@@ -1,10 +1,8 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, plural, part } from "gt-react";
 import { CornerDownLeftIcon, Undo2Icon } from "lucide-react";
-
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-
 import { Button } from "../ui/button";
 
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];

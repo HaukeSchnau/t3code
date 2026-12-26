@@ -1,11 +1,11 @@
+import type { PullRequestStack } from "@t3tools/contracts/pullRequest";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestStack } from "@t3tools/contracts";
-import { useGT, useMessages, select } from "gt-react";
+import { useMessages, useGT, select } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { resolvePullRequestState } from "./pullRequestPresentation";
 import { Badge } from "../ui/badge";
 import { changeRequestTermKind } from "./changeRequestTerm";
-import { resolvePullRequestState } from "./pullRequestPresentation";
 
 /**
  * Stack navigation puts the title over its number and branch; confirmations use a compact row.

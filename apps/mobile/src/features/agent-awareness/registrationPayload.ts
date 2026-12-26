@@ -1,6 +1,5 @@
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
-import type { AgentAwarenessDeviceRegistrationInput } from "@t3tools/contracts";
-
+import type { AgentAwarenessDeviceRegistrationInput } from "@t3tools/contracts/agentAwareness";
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";
 

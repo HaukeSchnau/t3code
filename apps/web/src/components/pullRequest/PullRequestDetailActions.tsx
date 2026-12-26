@@ -1,53 +1,53 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestAction,
+  PullRequestMergeMethod,
+  PullRequestRef,
+  PullRequestUpdateMethod,
+} from "@t3tools/contracts/pullRequest";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  CheckIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  MessageSquareIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { useMessages, msg, T, useGT, select } from "gt-react";
+import { useId, useState, type ReactNode } from "react";
+import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import {
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuGroup,
+  MenuGroupLabel,
+} from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import {
+  readableFailure,
+  resolvePullRequestPrimaryControl,
+  PULL_REQUEST_MERGE_METHOD_LABELS,
+} from "./pullRequestDetail.logic";
+import { PullRequestGlyph } from "./pullRequestIcons";
+import { ApprovalNote } from "./pullRequestPresentation";
+import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import {
   pullRequestReviewKey,
   usePendingReviewComments,
   usePullRequestReviewStore,
 } from "./pullRequestReviewStore";
-import {
-  type EnvironmentId,
-  type PullRequestRef,
-  type PullRequestAction,
-  type PullRequestMergeMethod,
-  type PullRequestUpdateMethod,
-} from "@t3tools/contracts";
-import {
-  CheckIcon,
-  MessageSquareIcon,
-  FolderGit2Icon,
-  GitBranchIcon,
-  RotateCcwIcon,
-  Trash2Icon,
-} from "lucide-react";
-import { msg, T, useGT, useMessages, select } from "gt-react";
-import { useId, useState, type ReactNode } from "react";
-import { cn } from "~/lib/utils";
-import {
-  readableFailure,
-  PULL_REQUEST_MERGE_METHOD_LABELS,
-  resolvePullRequestPrimaryControl,
-} from "./pullRequestDetail.logic";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
-import {
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-} from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { PullRequestGlyph } from "./pullRequestIcons";
 import { changeRequestTermKind } from "./changeRequestTerm";
-import { ApprovalNote } from "./pullRequestPresentation";
-import { type PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 
 export type PerformPullRequestAction = (
   action: PullRequestAction,

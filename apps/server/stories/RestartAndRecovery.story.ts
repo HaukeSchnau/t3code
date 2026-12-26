@@ -1,12 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, MessageId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { WorldThreadHooks } from "../src/world/WorldThreadHooks.ts";
 import * as MemoryGateFixtures from "../testkit/MemoryGateFixtures.ts";
 import * as ReleaseLeaseFixtures from "../testkit/ReleaseLeaseFixtures.ts";
-import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
+import { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
   const autoContinueStory = Story.make({

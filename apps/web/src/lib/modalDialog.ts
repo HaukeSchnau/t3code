@@ -3,6 +3,7 @@ import { openLayerMatches } from "./openLayers";
 const MODAL_DIALOG_SELECTOR = [
   "[data-app-modal]",
   '[data-slot="dialog-popup"][data-open]',
+  '[data-slot="media-dialog-popup"][data-open]',
   '[data-slot="alert-dialog-popup"][data-open]',
 ].join(",");
 

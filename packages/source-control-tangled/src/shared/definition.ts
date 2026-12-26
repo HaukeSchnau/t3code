@@ -1,9 +1,7 @@
-import {
-  makeProviderSettingsSchema,
-  SettingsSecretValue,
-  SourceControlProviderKind,
-  TrimmedString,
-} from "@t3tools/contracts";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { TrimmedString } from "@t3tools/contracts/baseSchemas";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import {
   buildCommitUrl,

@@ -3,15 +3,19 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
+import {
   ClientServerSettingsPatch,
-  EnvironmentHttpApi,
   requiredScopesForServerSettingsPatch,
-  type ServerSettingsApplyInput,
   ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import {
+  type ServerSettingsApplyInput,
   type ServerSettingsSnapshot,
   type StoredSettingsUpdateResult,
   StoredSettingsDocument,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsCli";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -23,10 +27,13 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient, HttpClientError } from "effect/http";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";

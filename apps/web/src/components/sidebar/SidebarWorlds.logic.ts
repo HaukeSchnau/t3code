@@ -1,4 +1,4 @@
-import type { ProjectIconColor } from "@t3tools/contracts";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   declaredWorldsFromConfigs,
@@ -8,7 +8,6 @@ import {
   worldScopeKey,
   worldShortTitle,
 } from "@t3tools/client-runtime/state/worlds";
-
 import { deriveProjectIdentity } from "../../projectIdentity";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useProjects, useServerConfigs } from "../../state/entities";

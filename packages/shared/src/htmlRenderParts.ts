@@ -2,8 +2,8 @@
  * T3's live parts in a page (patches/front-page.md): the elements an agent places and T3 draws.
  * The app builds what each part shows, in the user's language; the page's `parts.js` only draws it.
  */
-import type { ThreadOpenAsk, ThreadPullRequestLink } from "@t3tools/contracts";
-
+import type { ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { staticMarkupOf } from "./htmlRender.ts";
 
 const PART_NAMES = ["status", "ask", "change", "decided"] as const;

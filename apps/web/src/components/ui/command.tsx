@@ -16,17 +16,29 @@ import {
   AutocompleteListVirtualized,
 } from "~/components/ui/autocomplete";
 import {
-  COMMAND_DIALOG_POPUP_CLASS,
-  COMMAND_SURFACE_CLASS,
   DIALOG_BACKDROP_CLASS,
   DIALOG_POPUP_LAYOUT_CLASS,
+  COMMAND_DIALOG_POPUP_CLASS,
+  COMMAND_SURFACE_CLASS,
 } from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
+import {
+  closeOpenPopups,
+  PopupActionsProvider,
+  renderWithCloseOnBack,
+  usePopupActionsRef,
+} from "~/components/ui/open-popups";
 import { Kbd, KbdGroup } from "~/components/ui/kbd";
-import { closeOpenPopups } from "~/components/ui/open-popups";
 import { usePortalContainer } from "./portal-container";
 
-const CommandDialog = CommandDialogPrimitive.Root;
+function CommandDialog<Payload>(props: CommandDialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  return (
+    <PopupActionsProvider value={actionsRef}>
+      <CommandDialogPrimitive.Root {...props} actionsRef={actionsRef} />
+    </PopupActionsProvider>
+  );
+}
 
 function CommandDialogPortal(props: CommandDialogPrimitive.Portal.Props) {
   return <CommandDialogPrimitive.Portal container={usePortalContainer()} {...props} />;
@@ -164,6 +176,7 @@ function CommandDialogPopup({
           )}
           data-slot="command-dialog-popup"
           data-surface={surface}
+          render={renderWithCloseOnBack}
           {...props}
         >
           {children}

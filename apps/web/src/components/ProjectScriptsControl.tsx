@@ -1,11 +1,9 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ThreadId,
-  type ProjectScript,
-  type T3ProjectFileScript,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
 import { useAtomValue } from "@effect/atom-react";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
@@ -13,25 +11,20 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ChevronDownIcon,
   DownloadIcon,
-  FileDownIcon,
-  PencilIcon,
   PlusIcon,
   SettingsIcon,
+  WrenchIcon,
+  FileDownIcon,
+  PencilIcon,
   SquareIcon,
   SquareTerminalIcon,
-  WrenchIcon,
 } from "lucide-react";
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useThreadDiscoveredPorts } from "../portDiscoveryState";
-import { useEnvironment } from "../state/environments";
-import { previewEnvironment } from "../state/preview";
-import { useAtomCommand } from "../state/use-atom-command";
-
 import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
 import { textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -49,7 +42,6 @@ import {
 } from "./projectScriptEditor";
 import { Button } from "./ui/button";
 import { Group, GroupSeparator } from "./ui/group";
-import { Kbd, KbdGroup } from "./ui/kbd";
 import {
   Menu,
   MenuGroup,
@@ -66,6 +58,11 @@ import {
 } from "./ui/menu";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useThreadDiscoveredPorts } from "../portDiscoveryState";
+import { useEnvironment } from "../state/environments";
+import { previewEnvironment } from "../state/preview";
+import { useAtomCommand } from "../state/use-atom-command";
+import { Kbd, KbdGroup } from "./ui/kbd";
 import { StatusDot } from "./ui/status-dot";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 

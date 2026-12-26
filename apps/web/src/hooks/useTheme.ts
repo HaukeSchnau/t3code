@@ -1,8 +1,7 @@
-import { pipe } from "effect/Function";
-import type { DesktopBridge } from "@t3tools/contracts";
+import * as Function from "effect/Function";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 import {
   applyThemePalette,
@@ -13,22 +12,23 @@ import {
   getThemePreferenceMode,
   getThemePreviewAppearance,
   parseThemeHalves,
-  readStoredBlackChrome,
   resolveDesktopTheme,
   resolveThemeAppearance,
   resolveThemeHalf,
   subscribeToThemePreview,
   THEME_PREVIEW_ID,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
-  THEME_BLACK_CHROME_STORAGE_KEY,
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   THEME_HALVES_STORAGE_KEY,
-  themeVariantHalves,
   ThemePreference,
   type ThemeAppearance,
   type ThemeHalves,
   type ThemePreferenceMode,
+  readStoredBlackChrome,
+  THEME_BLACK_CHROME_STORAGE_KEY,
+  themeVariantHalves,
 } from "../themePalette";
+import { msg } from "gt-react";
 
 type Theme = ThemePreference;
 type ThemeSnapshot = {
@@ -589,7 +589,7 @@ function setThemeSelection(next: Theme, halves?: ThemeHalves): boolean {
   if (typeof window === "undefined") return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
-    pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
+    Function.pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
     // Retain the mix to restore it on a failed preference write.
     const previousHalvesRaw = window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
     if (halves && (halves.light !== undefined || halves.dark !== undefined)) {

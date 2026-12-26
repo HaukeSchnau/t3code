@@ -1,12 +1,13 @@
 import {
   HtmlRenderSource,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type HtmlRenderCallToolResult,
-  type HtmlRenderContextRecord,
   type HtmlRenderSubscriptionEvent,
+} from "@t3tools/contracts/htmlRender";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import {
+  type HtmlRenderContextRecord,
   type OrchestrationMessageContext,
-  ThreadDecision,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import {
   formatComposerContextReference,
   toKindScopedComposerContextId,
@@ -15,9 +16,6 @@ import {
   HTML_RENDER_ACTIVATED_METHOD,
   HTML_RENDER_CALL_TOOL_METHOD,
   HTML_RENDER_COPY_METHOD,
-  HTML_RENDER_PARTS_METHOD,
-  HTML_RENDER_PARTS_PICK_METHOD,
-  HTML_RENDER_PARTS_STATE_METHOD,
   HTML_RENDER_SEND_METHOD,
   HTML_RENDER_STORAGE_MAX_BYTES,
   HTML_RENDER_STORAGE_METHOD,
@@ -25,8 +23,12 @@ import {
   HTML_RENDER_SUBSCRIPTION_METHOD,
   HTML_RENDER_UNLOAD_METHOD,
   HTML_RENDER_UNSUBSCRIBE_METHOD,
+  HTML_RENDER_PARTS_METHOD,
+  HTML_RENDER_PARTS_PICK_METHOD,
+  HTML_RENDER_PARTS_STATE_METHOD,
   HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH,
 } from "@t3tools/shared/htmlRender";
+import { ThreadDecision } from "@t3tools/contracts/threadFrontPage";
 import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";

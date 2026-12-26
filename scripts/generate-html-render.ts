@@ -6,7 +6,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import { build } from "esbuild";
 import { format } from "vite-plus/fmt";
 
@@ -35,6 +36,7 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
     try: () =>
       build({
         absWorkingDir: directory,
+        // The fork's mobile client frames the page, so it needs no upstream nativeOpenImage.js.
         entryPoints: [
           "base.css",
           "bootstrap.js",
@@ -42,6 +44,7 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
           "escape.js",
           "filePreviewScroll.js",
           "parts.js",
+          "selection.js",
         ],
         outdir: "dist",
         write: false,

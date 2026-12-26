@@ -1,7 +1,6 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { type M, getMessages, msg, T, Var } from "gt-react";
 import { ArrowRightIcon, DownloadIcon } from "lucide-react";
-
 import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseUrl,

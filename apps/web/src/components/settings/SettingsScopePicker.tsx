@@ -1,11 +1,10 @@
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { T, useGT, plural, part } from "gt-react";
 import { CheckIcon, FolderIcon, LayersIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
-
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
-
 import { cn, normalizeSearchText } from "~/lib/utils";
 import { readLocalApi } from "../../localApi";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -15,7 +14,7 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { Button, ContentButton } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { useOptionalSettingsScope } from "./SettingsScopeContext";
+import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { RESETTABLE_PROJECT_OVERRIDE_KEYS, summarizeProjectOverrides } from "./scopedSettings";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
@@ -37,7 +36,27 @@ import {
   settingsScopeEnvironmentLabels,
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
+import { useAccessEnvironment } from "./useAccessEnvironment";
 import { useClearProjectOverridesOn } from "./useScopedSettings";
+
+/** Access has no projects, so a picked one is left alone and not shown. */
+function AccessScopePicker({ children }: { children: ReactNode }) {
+  const { search, selectScope } = useSettingsScope();
+  const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
+  const { candidates } = useAccessEnvironment(machine);
+  if (candidates.length < 2) return children;
+  return (
+    <ScopePopover
+      trigger={children}
+      value={search.machine === undefined ? {} : { machine: search.machine }}
+      groups={[]}
+      environments={candidates}
+      singleEnvironment={false}
+      environmentsOnly
+      onChange={(next) => selectScope({ ...search, machine: next.machine })}
+    />
+  );
+}
 
 /**
  * The scope segment of the settings tab (pen EV7oi, bwjGD): the project and
@@ -54,6 +73,8 @@ export function SettingsScopePicker({
 }) {
   const scope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
+  if (scope !== null && pathname === "/settings/access")
+    return <AccessScopePicker>{children}</AccessScopePicker>;
   if (
     scope === null ||
     SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
@@ -78,6 +99,7 @@ function ScopePopover({
   groups,
   environments,
   singleEnvironment,
+  environmentsOnly = false,
   onChange,
 }: {
   trigger: ReactNode;
@@ -86,6 +108,8 @@ function ScopePopover({
   environments: readonly EnvironmentPresentation[];
   /** Pages like Providers configure one environment, so "All environments" is not offered. */
   singleEnvironment: boolean;
+  /** Leaves out projects and their overrides. */
+  environmentsOnly?: boolean;
   onChange: (next: SettingsScopeSearch) => void;
 }) {
   const gt = useGT();
@@ -250,7 +274,7 @@ function ScopePopover({
         <div
           className={cn(
             "flex max-w-[calc(100vw-2rem)] flex-col [-webkit-app-region:no-drag]",
-            checkouts.length > 0 ? "w-[43rem]" : "w-[28.75rem]",
+            environmentsOnly ? "w-72" : checkouts.length > 0 ? "w-[43rem]" : "w-[28.75rem]",
           )}
         >
           <div className="p-2">
@@ -263,41 +287,49 @@ function ScopePopover({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder={gt`Find a project or environment`}
-                aria-label={gt`Find a project or environment`}
+                placeholder={
+                  environmentsOnly ? gt`Find an environment` : gt`Find a project or environment`
+                }
+                aria-label={
+                  environmentsOnly ? gt`Find an environment` : gt`Find a project or environment`
+                }
               />
             </InputGroup>
           </div>
           <div className="flex min-h-0">
-            <ScopeColumn label={gt`Project`}>
-              <ScopeRow
-                icon={<LayersIcon aria-hidden className="size-3.5" />}
-                label={gt`All projects`}
-                selected={projectValue === ALL_PROJECTS_VALUE}
-                onSelect={() => choose(selectProjectAxis(value, ALL_PROJECTS_VALUE))}
-              />
-              {visibleGroups.map(({ group, secondary }) => (
-                <ScopeRow
-                  key={group.projectKey}
-                  icon={<ProjectFavicon project={group} className="size-3.5" defer />}
-                  label={group.displayName}
-                  secondary={
-                    group.archived
-                      ? [secondary, gt({ context: "project state" })`Archived`]
-                          .filter(Boolean)
-                          .join(", ")
-                      : secondary
-                  }
-                  meta={overrides.countByProjectKey.get(group.projectKey)}
-                  metaLabel={gt({
-                    context: "screen reader text after a count of settings",
-                  })`overridden settings`}
-                  selected={projectValue === group.projectKey}
-                  onSelect={() => choose(selectProjectAxis(value, group.projectKey))}
-                />
-              ))}
-            </ScopeColumn>
-            <div aria-hidden className="w-px shrink-0 bg-border" />
+            {environmentsOnly ? null : (
+              <>
+                <ScopeColumn label={gt`Project`}>
+                  <ScopeRow
+                    icon={<LayersIcon aria-hidden className="size-3.5" />}
+                    label={gt`All projects`}
+                    selected={projectValue === ALL_PROJECTS_VALUE}
+                    onSelect={() => choose(selectProjectAxis(value, ALL_PROJECTS_VALUE))}
+                  />
+                  {visibleGroups.map(({ group, secondary }) => (
+                    <ScopeRow
+                      key={group.projectKey}
+                      icon={<ProjectFavicon project={group} className="size-3.5" defer />}
+                      label={group.displayName}
+                      secondary={
+                        group.archived
+                          ? [secondary, gt({ context: "project state" })`Archived`]
+                              .filter(Boolean)
+                              .join(", ")
+                          : secondary
+                      }
+                      meta={overrides.countByProjectKey.get(group.projectKey)}
+                      metaLabel={gt({
+                        context: "screen reader text after a count of settings",
+                      })`overridden settings`}
+                      selected={projectValue === group.projectKey}
+                      onSelect={() => choose(selectProjectAxis(value, group.projectKey))}
+                    />
+                  ))}
+                </ScopeColumn>
+                <div aria-hidden className="w-px shrink-0 bg-border" />
+              </>
+            )}
             <ScopeColumn label={gt`Environment`}>
               {singleEnvironment ? null : (
                 <ScopeRow
@@ -359,28 +391,30 @@ function ScopePopover({
               </>
             ) : null}
           </div>
-          <div className="flex items-center gap-2 border-t border-border px-3.5 py-2">
-            <p className="min-w-0 flex-1 truncate text-meta text-dim-foreground">
-              {overriddenProjectCount === 0
-                ? gt`No project overrides settings`
-                : gt`${plural(
-                    { count: overriddenProjectCount },
-                    {
-                      one: part`${{ count: overriddenProjectCount }} project overrides some settings`,
-                      other: part`${{ count: overriddenProjectCount }} projects override some settings`,
-                    },
-                  )}`}
-            </p>
-            <Button
-              size="xs"
-              variant="secondary"
-              disabled={overriddenProjectCount === 0}
-              onClick={() => void resetOverrides()}
-            >
-              <RotateCcwIcon />
-              <T>Reset overrides</T>
-            </Button>
-          </div>
+          {environmentsOnly ? null : (
+            <div className="flex items-center gap-2 border-t border-border px-3.5 py-2">
+              <p className="min-w-0 flex-1 truncate text-meta text-dim-foreground">
+                {overriddenProjectCount === 0
+                  ? gt`No project overrides settings`
+                  : gt`${plural(
+                      { count: overriddenProjectCount },
+                      {
+                        one: part`${{ count: overriddenProjectCount }} project overrides some settings`,
+                        other: part`${{ count: overriddenProjectCount }} projects override some settings`,
+                      },
+                    )}`}
+              </p>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={overriddenProjectCount === 0}
+                onClick={() => void resetOverrides()}
+              >
+                <RotateCcwIcon />
+                <T>Reset overrides</T>
+              </Button>
+            </div>
+          )}
         </div>
       </PopoverPopup>
     </Popover>

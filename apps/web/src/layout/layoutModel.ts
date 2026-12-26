@@ -1,8 +1,7 @@
 /** Layout functions stay pure and preserve identity on no-ops. Scoped tab keys permit multiple
  * environments; cameraWidth keeps long strips from reflowing. */
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { nextActiveIdAfterBulkClose, reorderTabGroup } from "../lib/tabSelection";
 import type { ThreadRouteTarget } from "../threadRoutes";
 import type { LayoutNewTabPosition, LayoutWhenNoRoom } from "./layoutBehavior";

@@ -1,4 +1,5 @@
-import type { OrchestrationV2Notification, ThreadPullRequestKey } from "@t3tools/contracts";
+import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 /**

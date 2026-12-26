@@ -1,18 +1,17 @@
-import { msg, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon, SettingsIcon } from "lucide-react";
-
-import { SettingsScopePicker } from "./SettingsScopePicker";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
+import { SettingsScopePicker } from "./SettingsScopePicker";
+import { ChevronRightIcon, SettingsIcon } from "lucide-react";
 
 const SETTINGS_LABEL = msg("Settings");
 
-const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
+const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string | Msg>> = {
   ...SETTINGS_SECTION_LABELS,
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/open-source-licenses": msg("Open source licenses"),
 };
 
-function settingsBreadcrumbLabel(pathname: string): string | null {
+function settingsBreadcrumbLabel(pathname: string): string | Msg | null {
   const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
   return SETTINGS_BREADCRUMB_LABELS[normalizedPathname] ?? null;
 }

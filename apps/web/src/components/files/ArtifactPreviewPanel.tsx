@@ -1,18 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isPublishedMarkdownUrl } from "@t3tools/shared/markdownLinks";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { artifactMarkdown } from "~/state/projects";
-import { ChevronRightIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import { ExternalLinkIcon, RefreshCwIcon, ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import { useGT } from "gt-react";
-
 import { Button } from "~/components/ui/button";
-import { ScrollArea } from "~/components/ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { artifactReloadUrl } from "~/lib/artifactLink";
+import { ScrollArea } from "~/components/ui/scroll-area";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,

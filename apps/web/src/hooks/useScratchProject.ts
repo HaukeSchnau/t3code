@@ -8,20 +8,19 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg, mSource } from "gt-react";
 import { useContext, useRef } from "react";
-
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import type { MessageResolver } from "~/i18n/messages";
 import {
   type EnvironmentPresentation,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-import { useDraftSendOnOpenStore } from "~/draftSendOnOpenStore";
 import { projectEnvironment } from "~/state/projects";
+import type { MessageResolver } from "~/i18n/messages";
+import { useDraftSendOnOpenStore } from "~/draftSendOnOpenStore";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
 // The server offers no scratch folder when its data dir sits in a git work tree.

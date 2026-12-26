@@ -1,5 +1,6 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef, PullRequestStackMembership } from "@t3tools/contracts/pullRequest";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId, PullRequestRef, PullRequestStackMembership } from "@t3tools/contracts";
 import { T, useGT, Var, select } from "gt-react";
 import { useState } from "react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
@@ -7,8 +8,8 @@ import { Menu, MenuTrigger, MenuPopup, MenuGroup, MenuGroupLabel, MenuItem } fro
 import { PullRequestStackLayers } from "./PullRequestStackLayers";
 import { PullRequestStackHeader } from "./PullRequestStackHeader";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { changeRequestTermKind } from "./changeRequestTerm";
 
 // Mount only on open to avoid per-row stack fetches.
 function StackBody({

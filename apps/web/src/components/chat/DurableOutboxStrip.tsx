@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { CommandId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
-
 import { useComposerDraftStore } from "../../composerDraftStore";
 import {
   durableCommandOutbox,

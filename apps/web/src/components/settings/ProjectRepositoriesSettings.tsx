@@ -8,18 +8,14 @@ import {
   getBrowseParentPath,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
-import {
-  AuthOrchestrationOperateScope,
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type EnvironmentId,
-  type ProjectTrackedFolder,
-  type WorkspaceFolderState,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { FolderGit2Icon, FolderIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { FolderIcon, PlusIcon, FolderGit2Icon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useId, useState } from "react";
-
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 import { useEnvironments } from "../../state/environments";
@@ -45,10 +41,10 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { SettingsRow, SettingsSection, SettingsNote } from "./settingsLayout";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { SettingsNote, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const NO_TRACKED_FOLDERS: ReadonlyArray<ProjectTrackedFolder> = [];
 const BROWSE_SUGGESTION_LIMIT = 100;

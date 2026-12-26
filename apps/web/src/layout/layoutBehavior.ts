@@ -4,9 +4,8 @@
  * happens when a new pane has no room. Settings › Layout sets these for
  * this client (`useSyncLayoutBehavior`, mounted once with the layout host).
  */
-import type { LayoutSettings } from "@t3tools/contracts";
+import type { LayoutSettings } from "@t3tools/contracts/settings";
 import { create } from "zustand";
-
 import type { LayoutCompanionKind } from "./layoutModel";
 
 export type {
@@ -15,7 +14,7 @@ export type {
   LayoutSidePanePlacement,
   LayoutTerminalPlacement,
   LayoutWhenNoRoom,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 export type LayoutBehavior = Omit<LayoutSettings, "template"> & {
   /** The share a new terminal or side pane takes from its chat (Your layout). */

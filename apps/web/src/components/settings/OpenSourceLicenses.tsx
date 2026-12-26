@@ -3,18 +3,17 @@ import {
   translatableMessage,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { FetchHttpClient, HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Atom from "effect/reactivity/Atom";
 import { getMessages, msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
-
 import {
   decodeThirdPartyLicenseManifest,
   filterThirdPartyLicenseEntries,
@@ -22,18 +21,18 @@ import {
   thirdPartyLicenseEntryKey,
   type ThirdPartyLicenseEntry,
 } from "@t3tools/shared/thirdPartyLicenses";
-
 import { Button, ContentButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Badge } from "../ui/badge";
 import {
+  SettingsPageContainer,
+  SettingsSection,
   SettingsLoadingRows,
   SettingsNoMatches,
-  SettingsPageContainer,
   SettingsSearchField,
-  SettingsSection,
   SettingsToolbar,
 } from "./settingsLayout";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Badge } from "../ui/badge";
 
 class LicenseManifestLoadError extends Schema.TaggedError<LicenseManifestLoadError>()(
   "LicenseManifestLoadError",

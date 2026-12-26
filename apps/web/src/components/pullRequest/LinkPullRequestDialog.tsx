@@ -1,17 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   pullRequestLinkProject,
   resolveLinkPullRequestInput,
 } from "@t3tools/client-runtime/pull-request-link-input";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg, T, useGT, useMessages, Var, select } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
-import { observeResize } from "~/lib/observeResize";
-
+import { useRef, useState, useLayoutEffect } from "react";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
@@ -24,15 +23,16 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { textDirection } from "~/textDirection";
 import { threadPopoutWindow } from "~/threadPopoutStore";
+import { observeResize } from "~/lib/observeResize";
 import { registerChatOverlay } from "../chat/threadOverlayRetention";
-import { Atom } from "effect/reactivity";
-import { SubmitKbd } from "../SubmitKbd";
-import { Badge } from "../ui/badge";
+import * as Atom from "effect/reactivity/Atom";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { resolvePullRequestState } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { SubmitKbd } from "../SubmitKbd";
+import { Badge } from "../ui/badge";
 import { changeRequestTermKind } from "./changeRequestTerm";
 
 // Host in chat to survive command palette dismissal.

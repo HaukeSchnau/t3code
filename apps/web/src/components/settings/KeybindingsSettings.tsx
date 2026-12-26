@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentsWithScope, readEnvironmentScope } from "../../state/session";
 import {
@@ -12,46 +11,47 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useScrollingWorkspacesEnabled } from "../../hooks/useSettings";
-import { isScrollingWorkspaceCommand } from "../../layout/layoutBehavior";
-import { useLayoutPageLocation } from "../../layout/pageNavigation";
 import {
   type KeyboardEvent,
   memo,
   type ReactNode,
   useDeferredValue,
-  useEffect,
   useReducer,
   useRef,
   useState,
+  useEffect,
 } from "react";
 import { flushSync } from "react-dom";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  type KeybindingCommand,
-  type KeybindingShortcut,
-  type KeybindingWhenNode,
-  type ServerRemoveKeybindingInput,
-  type ServerUpsertKeybindingInput,
-} from "@t3tools/contracts";
+import { T, useGT, useMessages, msg, Var } from "gt-react";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type {
+  KeybindingCommand,
+  KeybindingShortcut,
+  KeybindingWhenNode,
+} from "@t3tools/contracts/keybindings";
+import type {
+  ServerRemoveKeybindingInput,
+  ServerUpsertKeybindingInput,
+} from "@t3tools/contracts/server";
 import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
 import {
+  omitUnsetWhenConditions,
+  unsetWhenCondition,
+} from "@t3tools/client-runtime/keybinding-when";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { useClientSettings } from "../../hooks/useSettings";
+import { useClientSettings, useScrollingWorkspacesEnabled } from "../../hooks/useSettings";
 import { Badge } from "../ui/badge";
 import { Skeleton } from "../ui/skeleton";
 import { Button } from "../ui/button";
@@ -100,18 +100,20 @@ import {
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
 import {
-  SettingsNoMatches,
   SettingsPageContainer,
+  SettingsSection,
+  SettingsNoMatches,
   SettingsSearchField,
   SettingsSearchTarget,
   useSettingsSearchTargetId,
-  SettingsSection,
   SettingsToolbar,
 } from "./settingsLayout";
 import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isScrollingWorkspaceCommand } from "../../layout/layoutBehavior";
+import { useLayoutPageLocation } from "../../layout/pageNavigation";
 
 function KeybindingPill({
   shortcut,
@@ -276,12 +278,10 @@ function WhenVariableSelect({
   onChange: (value: string) => void;
 }) {
   const gt = useGT();
-  const selected = variables.find((option) => option === value);
-  const options =
-    selected || variables.some((option) => option === value) ? variables : [value, ...variables];
+  const options = value === "" || variables.includes(value) ? variables : [value, ...variables];
 
   return (
-    <Select value={value} onValueChange={(nextValue) => nextValue && onChange(nextValue)}>
+    <Select value={value || null} onValueChange={(nextValue) => nextValue && onChange(nextValue)}>
       <SelectTrigger size="compact" className="min-w-0 flex-1">
         <SelectValue placeholder={gt`Condition`} />
         {unknownIdentifiers && unknownIdentifiers.length > 0 ? (
@@ -348,16 +348,21 @@ function WhenExpressionNodeEditor({
   const condition = conditionParts(node);
 
   if (condition) {
-    const unknownIdentifiers = isKnownWhenVariable(condition.identifier)
-      ? []
-      : [condition.identifier];
+    const unknownIdentifiers =
+      condition.identifier === "" || isKnownWhenVariable(condition.identifier)
+        ? []
+        : [condition.identifier];
 
     return (
       <div className="flex items-center gap-2 rounded-row surface-well px-2 py-2">
         <Toggle
           pressed={condition.negated}
           onPressedChange={(pressed) => onChange(setConditionNegated(node, pressed))}
-          aria-label={gt`Negate ${{ condition: condition.identifier }}`}
+          aria-label={
+            condition.identifier
+              ? gt`Negate ${{ condition: condition.identifier }}`
+              : gt`Negate condition`
+          }
           variant="outline"
           size="compact"
           className="min-w-10"
@@ -468,7 +473,7 @@ function WhenExpressionNodeEditor({
   };
 
   const addCondition = () => {
-    const nextNode = buildWhenExpressionGroup([...children, defaultWhenCondition()], operator);
+    const nextNode = buildWhenExpressionGroup([...children, unsetWhenCondition()], operator);
     if (nextNode) onChange(nextNode);
   };
 
@@ -564,7 +569,7 @@ function WhenExpressionBuilder({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const expression = whenAstToExpression(value);
+  const expression = whenAstToExpression(omitUnsetWhenConditions(value));
   const [expressionDraft, setExpressionDraft] = useState(expression);
   const parseResult = parseWhenExpressionDraft(expressionDraft, m);
   const parseError = parseResult.ok ? null : parseResult.message;
@@ -581,17 +586,17 @@ function WhenExpressionBuilder({
   };
 
   const updateExpressionValue = (nextValue: KeybindingWhenNode | undefined) => {
-    setExpressionDraft(whenAstToExpression(nextValue));
+    setExpressionDraft(whenAstToExpression(omitUnsetWhenConditions(nextValue)));
     onValidityChange?.(true);
     onChange(nextValue);
   };
 
   const addRootCondition = () => {
     if (!value) {
-      updateExpressionValue(defaultWhenCondition());
+      updateExpressionValue(unsetWhenCondition());
       return;
     }
-    updateExpressionValue({ type: "and", left: value, right: defaultWhenCondition() });
+    updateExpressionValue({ type: "and", left: value, right: unsetWhenCondition() });
   };
 
   const addRootGroup = () => {
@@ -750,7 +755,7 @@ function useKeybindingRowEditor({
   });
   const pillRef = useRef<HTMLButtonElement>(null);
   const { keyDraft, whenDraft, isRecording, isWhenDraftValid } = draft;
-  const whenDraftExpression = whenAstToExpression(whenDraft);
+  const whenDraftExpression = whenAstToExpression(omitUnsetWhenConditions(whenDraft));
   const isDirty = keyDraft !== row.key || whenDraftExpression !== row.when;
   const conflictLabels = keybindingConflictLabels(
     allRows,
@@ -1277,7 +1282,7 @@ function useNewKeybindingDraft({
     isWhenDraftValid: true,
   });
   const { keyDraft, whenDraft, isRecording, isWhenDraftValid } = draft;
-  const whenDraftExpression = whenAstToExpression(whenDraft);
+  const whenDraftExpression = whenAstToExpression(omitUnsetWhenConditions(whenDraft));
   const conflictLabels = keybindingConflictLabels(
     allRows,
     {

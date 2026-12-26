@@ -1,6 +1,5 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useEffect, useEffectEvent } from "react";
-
 import { useOwnerWindow } from "../lib/ownerWindow";
 import type { ShortcutMatchContext } from "../keybindings";
 import { registerCommands, type CommandHandlers } from "../shortcuts/dispatcher";

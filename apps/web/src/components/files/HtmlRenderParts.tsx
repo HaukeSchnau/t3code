@@ -1,9 +1,8 @@
 import { pagePartsState } from "@t3tools/client-runtime/html-render-parts";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
 import { useMessages } from "gt-react";
 import { useEffect } from "react";
-
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { usePrimarySettings } from "~/hooks/useSettings";
 import { useThreadShell } from "~/state/entities";

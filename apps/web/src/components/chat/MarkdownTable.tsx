@@ -1,9 +1,7 @@
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useRef, useState, type ComponentProps } from "react";
-
+import { useRef, type ComponentProps, useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { observeResize } from "../../lib/observeResize";
 import {
   serializeTableElementForChat,
   serializeTableElementToCsv,
@@ -15,6 +13,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { reportMarkdownActionFailure, type TableCopyFormat } from "./markdownActionFailure";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { observeResize } from "../../lib/observeResize";
 
 type TableTextFormat = Exclude<TableCopyFormat, "png" | "chat">;
 
@@ -98,7 +97,7 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
       >
         <ScrollArea
           chainVerticalScroll
-          scrollFade={hasHorizontalOverflow}
+          scrollFade={hasHorizontalOverflow && "horizontal"}
           className="w-full max-w-full"
         >
           <table {...props}>{children}</table>

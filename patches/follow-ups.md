@@ -152,7 +152,7 @@ clients can show how work connects without asking an agent. The name stays "foll
   `T3WorkspaceNavigationModule.kt`, so a new tab needs a native build); the `FollowUp` route in
   `Stack.tsx`.
 - Quote to follow-up: on web `followUps/QuoteFollowUpAction.tsx`, which
-  `AssistantSelectionToolbar.tsx` mounts beside Cite; on mobile `ThreadFeed.tsx`,
+  `AssistantSelectionToolbar.tsx` and `AssistantSelectionMenu.tsx` mount beside Cite; on mobile `ThreadFeed.tsx`,
   `EnrichedMarkdownText.tsx` and `SelectableMarkdownText.types.ts` pass a selection menu item to
   the markdown library.
 - Phone capture: the `FollowUpCapture` route in `Stack.tsx`, the app shortcuts (iOS now publishes

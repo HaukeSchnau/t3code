@@ -4,42 +4,46 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpLaunchEnvironmentTarget,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  ProviderThreadId,
-  RunId,
-  RuntimeMode,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as Ref from "effect/Ref";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import * as LocalPlacement from "../placement/LocalPlacement.ts";
-import * as Placement from "../placement/Placement.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as LocalPlacement from "../placement/LocalPlacement.ts";
+import * as Placement from "../placement/Placement.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const here = EnvironmentId.make("environment");
@@ -81,7 +85,7 @@ const seedThread = (
 const seedRun = (
   projections: ProjectionStore.ProjectionStoreV2["Service"],
   threadId: ThreadId,
-  status: "running" | "completed",
+  status: "queued" | "running" | "completed",
 ) => {
   const runId = RunId.make(`run:${threadId}`);
   return projections.apply({
@@ -830,6 +834,35 @@ it.effect("starts a launch that placement already sent here without placing it a
     );
     expect([outcome, yield* Ref.get(decided)]).toEqual(["here", 0]);
   }),
+);
+
+it.effect("waits for the run of a turn that the agent started on its own", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const wakes = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    yield* wakes.offer({
+      threadId: endedThreadId,
+      providerThreadId: ProviderThreadId.make("provider-thread:wake"),
+      driver: ProviderDriverKind.make("codex"),
+      detail: null,
+    });
+    const acting = yield* call("acts_as_caller", ended).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const { release, settle } = yield* wakes.take;
+    release();
+    const started = wakes.track!(endedThreadId);
+    yield* seedRun(projections, endedThreadId, "queued");
+    settle();
+    yield* call("reads", ended);
+    expect(acting.pollUnsafe()).toBeUndefined();
+    yield* seedRun(projections, endedThreadId, "running");
+    started();
+    expect(yield* Fiber.join(acting)).toBe("ran");
+    // The probe server's own queue is a stub.
+  }).pipe(
+    Effect.provide(ProviderContinuationRequests.layer.pipe(Layer.provideMerge(probeServer()))),
+  ),
 );
 
 it.effect("refuses to build a thread-bound tool that outside clients would be offered", () =>

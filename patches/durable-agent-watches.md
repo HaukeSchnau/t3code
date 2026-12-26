@@ -67,7 +67,9 @@ shutdown first, because a service manager can kill the command before the server
 that exit must not close the watch.
 
 Web and mobile render `monitor` notifications as a work row with an eye icon and the summary; the
-web inspector also shows the output in `detail`. Open watches count as waits in the thread shell,
+web inspector also shows the output in `detail`. Watches live only in the thread shell, so during a
+live run, when clients read background work from the loaded thread, `ChatView.tsx` adds the shell's
+watches to it. Open watches count as waits in the thread shell,
 auto-settle and check-ins ([thread waits](thread-waits.md)). The feature works the same for every
 provider with access to the `t3-code` MCP server.
 

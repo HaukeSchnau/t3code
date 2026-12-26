@@ -2,7 +2,7 @@ import { useMessages } from "gt-react";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { formatRunningFor } from "@t3tools/client-runtime/work-log/presentation";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** " for 1m 5s" after a running command's label, ticking without re-rendering the row. */
 export function RunningFor({

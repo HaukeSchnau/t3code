@@ -1,11 +1,10 @@
-import { SURFACE_STYLES } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SettingsGroup } from "./SettingsGroup";
+import { SURFACE_STYLES } from "@t3tools/contracts/settings";
 
 const state = vi.hoisted(() => ({
   searchTargetId: null as string | null,

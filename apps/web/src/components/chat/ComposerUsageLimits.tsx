@@ -1,13 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { limitsNotice, formatResetsIn, formatRunsOutIn } from "@t3tools/shared/usageLimitsCopy";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type EnvironmentId,
-  isProviderAvailable,
-  type ProviderInstanceId,
-  type ServerProvider,
   type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
-  type UsageLimitsReport,
-} from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+} from "@t3tools/contracts/providerUsageLimits";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   collectLimitAccounts,
@@ -17,26 +17,24 @@ import {
   remainingPercent,
   tightestSessionLimit,
 } from "@t3tools/shared/usageLimits";
-import { formatResetsIn, formatRunsOutIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { mSource, msg, T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, Var, part as gtPart } from "gt-react";
 import { GaugeIcon, InfoIcon } from "lucide-react";
-import { useRef, useState } from "react";
-
-import { useNowMinute } from "../../hooks/useNowMinute";
 import type { MessageResolver } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
-import { InlineCodeText } from "../InlineCodeText";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { InlineCodeText } from "../InlineCodeText";
 import { Badge } from "../ui/badge";
 import { Text } from "../ui/text";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useRef, useState } from "react";
 
 function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   if (account.email?.trim()) return account.email.trim();

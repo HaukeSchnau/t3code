@@ -1,5 +1,5 @@
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react";
 import {
   ArrowUpIcon,
@@ -21,7 +21,6 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
-
 import { peekRememberedThreadTimeline } from "../components/ChatView.logic";
 import { PaneNotch, PANE_TAB_CLASS } from "../components/PaneNotch";
 import { COMPOSER_PROMPT_PLACEHOLDER } from "../composerPlaceholder";

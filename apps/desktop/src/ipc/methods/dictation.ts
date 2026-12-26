@@ -5,11 +5,10 @@ import {
   DesktopDictationPrepareRequest,
   DesktopDictationStatus,
   DesktopDictationTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
 import * as DesktopDictation from "../../dictation/DesktopDictation.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";

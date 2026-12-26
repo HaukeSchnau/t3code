@@ -1,9 +1,7 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { msg, mSource } from "gt-react";
 import { TypeIcon } from "lucide-react";
-
 import type { MessageResolver } from "~/i18n/messages";
-
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { getComposerPromptInputLength } from "./composerSubmission";

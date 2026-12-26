@@ -1,4 +1,3 @@
-import { prepareFocusReturn, tooltipSafeFinalFocus } from "./focus-return";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
 import { useGT } from "gt-react";
@@ -9,26 +8,28 @@ import {
   createContext,
   type ReactNode,
   use,
-  useId,
   useRef,
   useState,
+  useId,
 } from "react";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { Button, type ButtonSize, type ButtonVariant } from "~/components/ui/button";
 import {
-  DIALOG_APP_POPUP_CLASS,
-  DIALOG_APP_PANEL_POPUP_CLASS,
-  DIALOG_APP_PANEL_BACKDROP_CLASS,
   DIALOG_BACKDROP_CLASS,
   DIALOG_MEDIA_BACKDROP_CLASS,
   DIALOG_MEDIA_POPUP_CLASS,
   DIALOG_MOBILE_SHEET_CLASS,
   DIALOG_POPUP_CLASS,
+  DIALOG_APP_POPUP_CLASS,
+  DIALOG_APP_PANEL_POPUP_CLASS,
+  DIALOG_APP_PANEL_BACKDROP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { createPartPresence } from "~/components/ui/part-presence";
+import { CloseOnBack, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
+import { prepareFocusReturn, tooltipSafeFinalFocus } from "./focus-return";
 
 const { PartPresenceContext, useParts, usePart } = createPartPresence<"header">();
 
@@ -53,12 +54,14 @@ function RetainedWhileClosed({ open, children }: { open: boolean; children: Reac
 function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
   return (
     <div {...props}>
+      <CloseOnBack open={state.open} />
       <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed>
     </div>
   );
 }
 
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
   const portalContainer = usePortalContainer();
   const ownerDoc =
     portalContainer?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
@@ -77,7 +80,9 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   return (
     <ControlledOpenContext value={props.open}>
       <DialogOpenerContext value={opener}>
-        <DialogPrimitive.Root {...props} />
+        <PopupActionsProvider value={actionsRef}>
+          <DialogPrimitive.Root {...props} actionsRef={actionsRef} />
+        </PopupActionsProvider>
       </DialogOpenerContext>
     </ControlledOpenContext>
   );
@@ -215,7 +220,7 @@ function DialogPopup({
           className,
         )}
         data-has-header={parts.length > 0 ? "" : undefined}
-        data-slot="dialog-popup"
+        data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         initialFocus={initialFocus}
         render={renderRetainedPopup}
         {...props}

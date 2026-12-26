@@ -23,19 +23,18 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FollowUp,
   FollowUpFlowWeek,
   FollowUpId,
   FollowUpMap,
   FollowUpPriority,
   FollowUpSaveInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
 import { T, useGT, useMessages, Var, part, plural } from "gt-react";
 import { BellOffIcon, MessageSquareReplyIcon, Trash2Icon, XIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";

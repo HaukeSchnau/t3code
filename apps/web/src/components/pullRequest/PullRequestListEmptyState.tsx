@@ -1,5 +1,13 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { part, plural, T, useGT, Var } from "gt-react";
+import { PlusIcon, SearchIcon, FolderGit2Icon, ServerIcon, SettingsIcon } from "lucide-react";
+import { openCommandPalette } from "../../commandPaletteBus";
+import { Button } from "../ui/button";
+import { PullRequestListGhost } from "./PullRequestGhosts";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
+import { PullRequestGlyph } from "./pullRequestIcons";
 /**
  *
  * A list narrowed to nothing (search, filters) wears the design's small notice: one glyph, a
@@ -9,16 +17,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
  *
  */
 import { Link } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
-import { FolderGit2Icon, PlusIcon, SearchIcon, ServerIcon, SettingsIcon } from "lucide-react";
 import type { ElementType, ReactNode } from "react";
-
-import { openCommandPalette } from "../../commandPaletteBus";
-import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
-import { Button } from "../ui/button";
-import { PullRequestListGhost } from "./PullRequestGhosts";
-import { PullRequestGlyph } from "./pullRequestIcons";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 
 function shortQuery(query: string): string {
   return query.length <= 48 ? query : `${graphemePrefix(query, 48).trimEnd()}…`;
@@ -94,6 +93,7 @@ export function PullRequestListEmptyState({
   filtered,
   filterSummary,
   searching,
+  listErrors,
   hasProjects,
   signIn,
   canLoadMore,
@@ -110,6 +110,7 @@ export function PullRequestListEmptyState({
   /** The active filters as one sentence, said where the list would be. */
   filterSummary: string | null;
   searching: boolean;
+  listErrors: ReadonlyArray<{ readonly message: string }>;
   hasProjects: boolean;
   /**
    * Every host the projects live on is signed out or missing its CLI, so the empty list is not
@@ -134,6 +135,11 @@ export function PullRequestListEmptyState({
 }) {
   const gt = useGT();
   const shownQuery = shortQuery(query);
+  const loadMoreButton = canLoadMore ? (
+    <Button size="sm" variant="secondary" disabled={loadingMore} onClick={onLoadMore}>
+      {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
+    </Button>
+  ) : null;
   if (!hasProjects) {
     return (
       <PullRequestPageEmpty
@@ -207,25 +213,67 @@ export function PullRequestListEmptyState({
     );
   }
 
+  const listError = listErrors[0];
+  const otherErrorCount = listErrors.length - 1;
+  const errorDetail =
+    listError === undefined || otherErrorCount === 0
+      ? listError?.message
+      : gt`${{ error: listError.message }} ${plural(
+          { count: otherErrorCount },
+          {
+            one: part`${{ count: otherErrorCount }} more project could not be searched.`,
+            other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
+          },
+        )}`;
+
   if (query.length > 0) {
     return (
       <PullRequestListNotice
         icon={SearchIcon}
         title={
-          <T>
-            Nothing matches “<Var>{shownQuery}</Var>”
-          </T>
+          listError ? (
+            <T>
+              Could not finish searching for “<Var>{shownQuery}</Var>”
+            </T>
+          ) : (
+            <T>
+              Nothing matches “<Var>{shownQuery}</Var>”
+            </T>
+          )
         }
         description={
-          <T>
-            The hosts were searched for it. Try fewer words, or search by number, author or branch.
-          </T>
+          listError ? (
+            errorDetail
+          ) : canLoadMore ? (
+            <T>
+              Nothing loaded so far matches it. Load more pull requests to search older ones, or try
+              fewer words.
+            </T>
+          ) : (
+            <T>
+              The hosts were searched for it. Try fewer words, or search by number, author or
+              branch.
+            </T>
+          )
         }
       >
+        {loadMoreButton}
         <Button size="sm" variant="secondary" onClick={onClearQuery}>
           <T>Clear search</T>
         </Button>
-        {}
+        <CheckAgainButton refreshing={refreshing} onRefresh={onRefresh} />
+      </PullRequestListNotice>
+    );
+  }
+
+  if (listError) {
+    return (
+      <PullRequestListNotice
+        icon={PullRequestGlyph.closed}
+        title={<T>Could not load pull requests</T>}
+        description={errorDetail}
+      >
+        {loadMoreButton}
         <CheckAgainButton refreshing={refreshing} onRefresh={onRefresh} />
       </PullRequestListNotice>
     );
@@ -242,11 +290,7 @@ export function PullRequestListEmptyState({
           <T>Clear filters</T>
         </Button>
         {/* The filters were only applied to the pages read so far. */}
-        {canLoadMore ? (
-          <Button size="sm" variant="secondary" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
-          </Button>
-        ) : null}
+        {loadMoreButton}
       </PullRequestListNotice>
     );
   }
@@ -257,11 +301,7 @@ export function PullRequestListEmptyState({
       description={<T>Open pull requests from every project in this workspace appear here.</T>}
       actions={
         <>
-          {canLoadMore ? (
-            <Button size="sm" variant="ghost" disabled={loadingMore} onClick={onLoadMore}>
-              {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
-            </Button>
-          ) : null}
+          {loadMoreButton}
           <CheckAgainButton refreshing={refreshing} onRefresh={onRefresh} />
         </>
       }

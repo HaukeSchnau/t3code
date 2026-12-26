@@ -1,4 +1,4 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -19,13 +19,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
@@ -49,18 +47,18 @@ import {
   type MouseEvent,
 } from "react";
 import { flushSync } from "react-dom";
-
+import { textDirection } from "~/textDirection";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button, InlineButton } from "../ui/button";
-import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { Kbd } from "../ui/kbd";
-import { Text } from "../ui/text";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
+import { Kbd } from "../ui/kbd";
+import { Text } from "../ui/text";
 
 export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -84,7 +82,7 @@ export function SecretRequestCard(props: {
         wrapLabel
         label={
           <>
-            {item.label} {display.label.toLowerCase()}
+            <bdi dir={textDirection(item.label)}>{item.label}</bdi> {display.label.toLowerCase()}
           </>
         }
       />
@@ -247,7 +245,7 @@ function PendingSecretRequestForm(props: {
     }
     setValues(typed);
     if (!isAtomCommandInterrupted(result)) {
-      pipe(
+      Function.pipe(
         squashAtomCommandFailure(result),
         (failure) => secretRequestFailureMessage(failure, messages),
         setError,
@@ -277,6 +275,7 @@ function PendingSecretRequestForm(props: {
     ownerDocument.getElementById(inputId(Math.max(empty, 0)))?.focus();
   };
   const reason = secretRequestReasonParts(item);
+  const labelDirection = textDirection(item.label);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
@@ -306,12 +305,15 @@ function PendingSecretRequestForm(props: {
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1">
         <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
         {multiple ? (
-          <p dir="auto" className="min-w-0 flex-1 text-label wrap-anywhere text-foreground">
+          <p
+            dir={labelDirection}
+            className="min-w-0 flex-1 text-label wrap-anywhere text-foreground"
+          >
             {item.label}
           </p>
         ) : (
           <label
-            dir="auto"
+            dir={labelDirection}
             htmlFor={inputId(0)}
             className="min-w-0 flex-1 text-label wrap-anywhere text-foreground"
           >
@@ -340,7 +342,9 @@ function PendingSecretRequestForm(props: {
             padding="compact"
             touchBackdrop
           >
-            <p className="text-label wrap-anywhere">{item.label}</p>
+            <p dir={labelDirection} className="text-label wrap-anywhere">
+              {item.label}
+            </p>
             <p className="text-meta text-muted-foreground">
               {secretRequestPrivacyNote(item, messages)}
             </p>
@@ -353,7 +357,10 @@ function PendingSecretRequestForm(props: {
       {/* Flat paints wells and secondary buttons with the composer fill, so this box takes the tray fill. */}
       <div className="flex min-w-0 flex-col gap-2.5 rounded-lg surface-composer px-2.5 pt-2 pb-2.5 in-data-[surface-style=flat]:[--composer-fill:var(--tray-fill)]">
         {reason.before !== "" || reason.link !== null ? (
-          <p className="min-w-0 px-1 text-body wrap-anywhere whitespace-pre-line text-muted-foreground">
+          <p
+            dir={textDirection(item.reason)}
+            className="min-w-0 px-1 text-body wrap-anywhere whitespace-pre-line text-muted-foreground"
+          >
             {reason.before}
             {reason.link !== null ? (
               <HostLink href={reason.link.href} host={reason.link.host} />
@@ -515,7 +522,11 @@ function SecretRequestField(props: {
   if (props.label === undefined) return control;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={props.id} className="px-1 text-meta wrap-anywhere text-muted-foreground">
+      <label
+        dir={input.labelDirection}
+        htmlFor={props.id}
+        className="px-1 text-meta wrap-anywhere text-muted-foreground"
+      >
         {props.label}
       </label>
       {control}

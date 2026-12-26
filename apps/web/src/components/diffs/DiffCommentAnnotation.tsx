@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
 import { isMacPlatform } from "~/lib/utils";
@@ -18,8 +18,7 @@ import {
   type TextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
 import { markdownProseDirection } from "~/textDirection";
-import { useNowMinute } from "~/hooks/useNowMinute";
-import { formatElapsedDurationLabel } from "~/timestampFormat";
+import { RelativeTime } from "~/components/RelativeTime";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
 
@@ -53,17 +52,6 @@ interface DiffCommentAnnotationProps {
   createdAt?: string | undefined;
   /** Where the comment lives now, such as "In composer", as a chip at the end of the head. */
   stateLabel?: string | undefined;
-}
-
-/** A relative time that moves on by itself, once a minute, instead of freezing at "just now". */
-function RelativeCommentTime({ createdAt }: { createdAt: string }) {
-  const now = useNowMinute();
-  const messages = useMessages();
-  return (
-    <span className="shrink-0">
-      {formatElapsedDurationLabel(createdAt, Date.parse(now), messages)}
-    </span>
-  );
 }
 
 /** Avatar, author, then a range or time, and the comment's state at the far end. */
@@ -158,7 +146,9 @@ export function DiffCommentAnnotation({
           <CommentCardHead
             meta={
               createdAt ? (
-                <RelativeCommentTime createdAt={createdAt} />
+                <span className="shrink-0">
+                  <RelativeTime timestamp={createdAt} />
+                </span>
               ) : (
                 reviewCommentRangeText(rangeLabel, messages)
               )

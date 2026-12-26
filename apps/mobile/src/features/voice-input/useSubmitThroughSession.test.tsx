@@ -1,11 +1,8 @@
-import {
-  MOBILE_VOICE_INPUT_BEHAVIOR,
-  type VoiceTranscriber,
-} from "@t3tools/client-runtime/voice-input";
+import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
+import { MOBILE_VOICE_INPUT_BEHAVIOR } from "@t3tools/client-runtime/voice-input";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-
 import { useSubmitThroughSession } from "./useSubmitThroughSession";
 import { createVoiceInputTarget, VoiceInputSession } from "./voiceInputSession";
 

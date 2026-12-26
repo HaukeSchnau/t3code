@@ -1,21 +1,13 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-  type ThreadFrontPage,
-  type ThreadId,
-  type ThreadMove,
-  type ThreadPlacement,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -23,36 +15,47 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { type ThreadMove } from "@t3tools/contracts/capsules";
+import { type ThreadPlacement } from "@t3tools/contracts/placement";
+import { type ThreadFrontPage } from "@t3tools/contracts/threadFrontPage";
+import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import type { ThreadOrigin } from "@t3tools/client-runtime/thread-origin";
-import { GitForkIcon, SquarePenIcon, SquareTerminal } from "lucide-react";
 import {
-  Fragment,
   memo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  Fragment,
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
-import { Separator } from "../ui/separator";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useAtomValue } from "@effect/atom-react";
-import { primaryServerKeybindingsAtom } from "../../state/server";
-import { beginLayoutContentDrag, beginLayoutTabDrag } from "../../layout/layoutDrag";
-import { THREAD_TERMINAL_SURFACE_ID } from "../../layout/layoutModel";
-import { useClientSettings } from "../../hooks/useSettings";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
+import { primaryServerKeybindingsAtom } from "../../state/server";
+import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
+import { useClientSettings } from "../../hooks/useSettings";
+import { GuestShareIndicator } from "./GuestShareControls";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadPagesControl } from "./ThreadPagesControl";
+import { ThreadMoveChip } from "./ThreadMoveChip";
+import { ThreadPlacementChip } from "./ThreadPlacementChip";
+import { Separator } from "../ui/separator";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { beginLayoutContentDrag, beginLayoutTabDrag } from "../../layout/layoutDrag";
+import { THREAD_TERMINAL_SURFACE_ID } from "../../layout/layoutModel";
 import {
   PANE_GHOST_TAB_TITLE_CLASS,
   PANE_TAB_CLASS,
@@ -61,13 +64,7 @@ import {
   PaneTabButton,
 } from "../PaneNotch";
 import { ContentButton } from "../ui/button";
-import { cn } from "~/lib/utils";
-import { textDirection } from "~/textDirection";
-import { GuestShareIndicator } from "./GuestShareControls";
 import { ThreadViewSwitch } from "./ThreadFrontPage";
-import { ThreadPagesControl } from "./ThreadPagesControl";
-import { ThreadMoveChip } from "./ThreadMoveChip";
-import { ThreadPlacementChip } from "./ThreadPlacementChip";
 import { useLayoutPane } from "../../layout/layoutPaneContext";
 import { handlePaneTabClick, useIsLayoutTabSelected } from "../../layout/paneTabSelection";
 import {
@@ -90,7 +87,7 @@ import {
   useLayoutTabRenameRequested,
 } from "../../layout/PaneTabs";
 import { useLayoutStore } from "../../layout/layoutStore";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { GitForkIcon, SquarePenIcon, SquareTerminal } from "lucide-react";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -211,6 +208,9 @@ export const ChatHeader = memo(function ChatHeader({
     AuthOrchestrationOperateScope,
   );
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
+  const canShareOriginWithGuest = useAtomValue(
+    canShareWithGuestAtom(originRef?.environmentId ?? activeThreadEnvironmentId),
+  );
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -301,6 +301,18 @@ export const ChatHeader = memo(function ChatHeader({
     onNewSideChat,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
+  const { openMenu: openOriginMenu } = useThreadActionMenu({
+    threadRef: originRef ?? null,
+    projectCwd: null,
+    canShareWithGuest: canShareOriginWithGuest,
+  });
+  const handleOriginContextMenu = (event: ReactMouseEvent) => {
+    // The header's own handler opens the current thread's menu.
+    event.stopPropagation();
+    if (originRef == null) return;
+    event.preventDefault();
+    openOriginMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+  };
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -432,6 +444,7 @@ export const ChatHeader = memo(function ChatHeader({
                 description={originDescription ?? originTitle}
                 threadRef={originRef ?? null}
                 onOpen={onOpenOrigin}
+                onContextMenu={handleOriginContextMenu}
               />
               <ParentThreadLinkSeparator />
             </>
@@ -452,9 +465,10 @@ export const ChatHeader = memo(function ChatHeader({
                 defaultValue={renamingTitle}
                 onBlur={(event) => {
                   if (renameCommittedRef.current) return;
+                  // Leaving by the origin link abandons an unfinished title; every other blur saves it.
                   if (
                     event.relatedTarget instanceof HTMLElement &&
-                    event.relatedTarget.closest("button")
+                    event.relatedTarget.closest("[data-abandons-rename]")
                   ) {
                     stopRenaming();
                     return;
@@ -618,11 +632,13 @@ function ThreadOriginLink({
   description,
   threadRef,
   onOpen,
+  onContextMenu,
 }: {
   readonly title: string;
   readonly description: string;
   readonly threadRef: ScopedThreadRef | null;
   readonly onOpen: () => void;
+  readonly onContextMenu: (event: ReactMouseEvent) => void;
 }) {
   return (
     <span className={LAYOUT_TAB_SLOT_CLASS}>
@@ -633,7 +649,9 @@ function ThreadOriginLink({
               variant="tab"
               type="button"
               aria-label={description}
+              data-abandons-rename
               onClick={onOpen}
+              onContextMenu={onContextMenu}
               onPointerDown={(event) => {
                 if (threadRef !== null)
                   beginLayoutContentDrag(event, { kind: "thread", threadRef });

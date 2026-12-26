@@ -1,8 +1,6 @@
-import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
+import { isIntermediateCheckpointBaseline } from "@t3tools/contracts/orchestrationV2";
+import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type {
-  CheckpointId,
-  MessageId,
-  NodeId,
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2DomainEvent,
@@ -14,7 +12,7 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,

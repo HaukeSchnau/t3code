@@ -2,8 +2,8 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   backgroundWorkHoldsCompletion,
   type PendingBackgroundWorkTask,

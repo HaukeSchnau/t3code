@@ -1,7 +1,7 @@
-import { MessageId, RunId, type ThreadAsk, ThreadAskId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadAskId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import type { HtmlRenderPick } from "../htmlRender/host.ts";
 import {
   askDraft,

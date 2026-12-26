@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -18,15 +18,13 @@ import {
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ThreadId,
   type WorkflowRunReference,
   type WorkflowRunSubject,
-  WorkflowRequestError,
   type WorkflowStep,
-} from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+  WorkflowRequestError,
+} from "@t3tools/contracts/workflow";
 import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -41,29 +39,21 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
+  useImperativeHandle,
   type Ref,
 } from "react";
-
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "../../hooks/usePreviewPanelInlineSize";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { resolveShortcutCommand } from "../../keybindings";
 import { latinLetterKey } from "../../lib/surfaceShortcutKey";
-import { observeResize } from "../../lib/observeResize";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import {
-  DictatedFieldMic,
-  DictatedTextarea,
-  useDictatedField,
-} from "../../speech/useTextFieldSpeech";
 import { useEnvironmentQuery } from "../../state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -76,8 +66,6 @@ import { Kbd } from "../ui/kbd";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import {
@@ -108,6 +96,16 @@ import {
   type WorkflowInboxLinks,
   type WorkflowInboxRow,
 } from "./workflowInbox.logic";
+import {
+  DictatedFieldMic,
+  DictatedTextarea,
+  useDictatedField,
+} from "../../speech/useTextFieldSpeech";
+import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "../../hooks/usePreviewPanelInlineSize";
+import { observeResize } from "../../lib/observeResize";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Skeleton } from "../ui/skeleton";
+import { useNavigate } from "@tanstack/react-router";
 
 const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 

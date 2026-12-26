@@ -1,21 +1,16 @@
+import { CommandId, MessageId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
+import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import {
-  CommandId,
-  type GitCommandError,
-  type TaskFolderError,
-  MessageId,
-  type ProjectId,
-  type RunId,
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
-  type VcsListRefsInput,
-  type VcsListRefsResult,
-  type WorldKeepHomeFileInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { type WorldKeepHomeFileInput } from "@t3tools/contracts/world";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -24,7 +19,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
-
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -32,13 +26,13 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
-import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
-import { managedWorkspaceHandoff } from "./ManagedWorkspaceHandoff.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { dispatchFailure, unavailable } from "./threadAccess.ts";
+import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
+import { managedWorkspaceHandoff } from "./ManagedWorkspaceHandoff.ts";
 import * as WorldHomeFiles from "../world/WorldHomeFiles.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
-import { dispatchFailure, unavailable } from "./threadAccess.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -244,10 +238,13 @@ const make = Effect.gen(function* () {
       Effect.mapError((error) => failure("invalid_request", error.detail)),
     );
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
-    const localStatus = yield* gitWorkflow
-      .localStatus({ cwd: projectCwd })
-      .pipe(asOperationFailed("Unable to read git status"));
-    if (projectIsRepository && !localStatus.isRepo) {
+    // Not the full status, which scans the whole checkout.
+    if (
+      projectIsRepository &&
+      (yield* gitWorkflow
+        .repositoryRoot(projectCwd)
+        .pipe(asOperationFailed("Unable to read the project's repository"))) === null
+    ) {
       return yield* failure(
         "invalid_request",
         `Project workspace '${projectCwd}' is not a git repository.`,
@@ -284,13 +281,16 @@ const make = Effect.gen(function* () {
       // Each repository starts from its own default branch.
       baseRef = "HEAD";
     } else if (baseRef === undefined) {
-      if (localStatus.refName === null) {
+      const currentBranch = yield* gitWorkflow
+        .currentBranch(projectCwd)
+        .pipe(asOperationFailed("Unable to read the current branch"));
+      if (currentBranch === null) {
         return yield* failure(
           "invalid_request",
           "Could not determine the current branch of the project workspace (detached HEAD?). Pass baseRef explicitly.",
         );
       }
-      baseRef = localStatus.refName;
+      baseRef = currentBranch;
     }
 
     const startFromOrigin =
@@ -301,7 +301,13 @@ const make = Effect.gen(function* () {
     let startedFromOrigin = false;
     // Set when a repository the project only contains could not get its worktree.
     let leftOutDetail: string | undefined;
+    let preparedCheckout: GitVcsDriver.CreateWorktreeOptions["preparedCheckout"];
     if (startFromOrigin && projectIsRepository) {
+      if (taskPlan === null) {
+        preparedCheckout = yield* gitWorkflow
+          .prepareWorktreeCheckout(projectCwd, baseRef)
+          .pipe(withRepositoryHooksNow);
+      }
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
         .pipe(
@@ -332,13 +338,16 @@ const make = Effect.gen(function* () {
             > =>
               taskPlan === null
                 ? gitWorkflow
-                    .createWorktree({
-                      cwd: projectCwd,
-                      refName: worktreeBaseRef,
-                      newRefName: input.branch,
-                      baseRefName,
-                      path: null,
-                    })
+                    .createWorktree(
+                      {
+                        cwd: projectCwd,
+                        refName: worktreeBaseRef,
+                        newRefName: input.branch,
+                        baseRefName,
+                        path: null,
+                      },
+                      { preparedCheckout },
+                    )
                     .pipe(Effect.map((created) => ({ ...created.worktree, taskFolder: null })))
                 : taskFolders
                     .create({
@@ -426,16 +435,9 @@ const make = Effect.gen(function* () {
               worktreePath,
               expectedWorktreePath: null,
               // Binding detaches the session and ends the caller; a later send could lose the race.
-              ...(input.continuationPrompt !== undefined
-                ? {
-                    continuation: {
-                      messageId: ids.continuationMessageId,
-                      text: input.continuationPrompt,
-                    },
-                  }
-                : resumeRunId === null
-                  ? {}
-                  : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
+              ...(resumeRunId === null
+                ? {}
+                : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
             })
             .pipe(
               Effect.catchCause((cause) => {
@@ -533,7 +535,7 @@ const make = Effect.gen(function* () {
         return result;
       }),
     );
-  });
+  }, Effect.scoped);
 
   const handoff: WorktreeMcpService["Service"]["handoff"] = Effect.fn("WorktreeMcpService.handoff")(
     function* (callerScope, input, activeRunId) {

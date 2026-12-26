@@ -1,7 +1,7 @@
-import type { EnvironmentId, WorldId, WorldListItem } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorldId, WorldListItem } from "@t3tools/contracts/world";
 import { CheckIcon, EarthIcon, PlusIcon } from "lucide-react";
 import { useGT, plural, part } from "gt-react";
-
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";

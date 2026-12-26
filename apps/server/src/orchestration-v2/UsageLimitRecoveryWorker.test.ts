@@ -2,22 +2,23 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
-  EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  UsageLimitSourceId,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2DomainEvent,
-  type ServerProviderUsageLimits,
-  type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+  EventId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { type OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import {
+  type ServerProviderUsageLimits,
+  type UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -26,15 +27,13 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
-
+import * as Ref from "effect/Ref";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -43,19 +42,20 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ThreadManagement from "./ThreadManagementService.ts";
-import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
   makeRun,
   makeThread,
   runEvent,
-  TEST_PROVIDER_DRIVER,
   threadCreatedEvent,
   turnItemUpdatedEvent,
+  TEST_PROVIDER_DRIVER,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { limitRecoveryCommand, limitRecoveryEarlyResume } from "./usageLimitRecovery.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {

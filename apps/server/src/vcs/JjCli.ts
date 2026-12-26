@@ -13,8 +13,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
-
-import { type VcsError, VcsProcessExitError } from "@t3tools/contracts";
+import { type VcsError, VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as VcsProcess from "./VcsProcess.ts";
 
 /** Colocated workspaces, `jj util snapshot` and `json()` templates all need this. */

@@ -1,11 +1,49 @@
-import { focusActivePanelTerminal } from "../../lib/terminalFocus";
-import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useMessages, msg } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import { AuthTerminalOperateScope } from "@t3tools/contracts";
-import { useEnvironmentScope } from "../../state/session";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect } from "react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import { useDiffPanelStore } from "../../diffPanelStore";
+import { type ThreadPanelPresentation } from "../../rightPanelLayout";
+import {
+  selectSelectedRightPanelSurface,
+  selectThreadPanelOpen,
+  selectThreadRightPanelState,
+  type RightPanelSurface,
+  useRightPanelStore,
+  withPullRequestUrlHost,
+  withoutConversationSurfaces,
+  selectActiveRightPanel,
+  selectActiveRightPanelSurface,
+} from "../../rightPanelStore";
+import { closeRightPanel } from "../../lib/closeRightPanel";
+import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { readThreadPreviewState, isPreviewSupportedInRuntime } from "../../previewStateStore";
+import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
+import { addBrowserSurface } from "../preview/addBrowserSurface";
+import { focusActivePanelTerminal } from "../../lib/terminalFocus";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { subscribePreviewAction } from "../preview/previewActionBus";
+import { dockFloatingPreviewInPanel, panelBrowserTabId } from "../preview/agentOpenedPreviews";
+import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
+import { readLoadedDeviceState } from "../../state/device";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { openDeviceSetupDialog } from "./ChatOverlayHosts";
+import { previewEnvironment } from "../../state/preview";
+import { useAtomCommand } from "../../state/use-atom-command";
+import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { useEnvironmentScope } from "../../state/session";
 import { useLayoutPane, useLayoutPaneOwnsThreadRef } from "../../layout/layoutPaneContext";
 import { registerLayoutOpenBesideAction, type LayoutBesideKind } from "../../layout/layoutActions";
 import { holdLayoutSurfacePlacement, openLayoutSurfaceAt } from "../../layout/surfaceSync";
@@ -16,46 +54,7 @@ import {
   toggleThreadSurfaceTab,
 } from "../../layout/openRules";
 import type { useChatTerminalActions } from "./useChatTerminalActions";
-import { isPreviewSupportedInRuntime, readThreadPreviewState } from "../../previewStateStore";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  type DeviceServiceState,
-  type ScopedThreadRef,
-  type PreviewSessionSnapshot,
-  type ServerSettings,
-} from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { useDiffPanelStore } from "../../diffPanelStore";
-import { type ThreadPanelPresentation } from "../../rightPanelLayout";
-import {
-  withoutConversationSurfaces,
-  selectActiveRightPanel,
-  selectActiveRightPanelSurface,
-  selectSelectedRightPanelSurface,
-  selectThreadPanelOpen,
-  selectThreadRightPanelState,
-  type RightPanelSurface,
-  useRightPanelStore,
-  withPullRequestUrlHost,
-} from "../../rightPanelStore";
-import { closeRightPanel } from "../../lib/closeRightPanel";
-import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
-import { addBrowserSurface } from "../preview/addBrowserSurface";
-import { subscribePreviewAction } from "../preview/previewActionBus";
-import { dockFloatingPreviewInPanel, panelBrowserTabId } from "../preview/agentOpenedPreviews";
-import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
-import { readLoadedDeviceState } from "../../state/device";
-import { stackedThreadToast, toastManager } from "../ui/toast";
-import { openDeviceSetupDialog } from "./ChatOverlayHosts";
-import { previewEnvironment } from "../../state/preview";
-import { useAtomCommand } from "../../state/use-atom-command";
-import type { ChatShortcutCommands } from "./useChatShortcuts";
+
 interface RightPanelActionsInput {
   readonly startTerminal: ReturnType<typeof useChatTerminalActions>["startTerminal"];
   readonly activeThreadRef: ScopedThreadRef | null;
@@ -221,6 +220,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     const surface =
       activeRightPanelSurface ??
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, activeThreadRef);
+    // A desktop page stays mounted and focused after the panel closes, so no focus loss is seen.
+    const focusedTabId = view.document.activeElement?.getAttribute("data-preview-server-tab");
+    if (focusedTabId && surface?.kind === "preview" && surface.resourceId === focusedTabId)
+      requestWorkspaceContentFocus(view.document);
     closeRightPanel(activeThreadRef, surface);
   };
   const togglePreviewPanel = () => {

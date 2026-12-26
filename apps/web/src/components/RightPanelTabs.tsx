@@ -1,11 +1,73 @@
+import { useAtomValue } from "@effect/atom-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { preloadRightPanelSurface } from "./chat/rightPanelSurfacePreload";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import { Atom } from "effect/reactivity";
+import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadShells } from "~/state/threads";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  closestCenter,
+  DndContext,
+  type DragEndEvent,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
+import {
+  horizontalListSortingStrategy,
+  SortableContext,
+  type SortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Volume2Icon,
+  VolumeOffIcon,
+  EllipsisIcon,
+} from "lucide-react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { isElectron } from "~/env";
+import type { DesktopPreviewOverlay } from "~/previewStateStore";
+import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import { cn } from "~/lib/utils";
+import { readLocalApi } from "~/localApi";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { Button } from "~/components/ui/button";
+import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { useBrowserDefaults } from "~/browser/browserDefaults";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
+import { useTheme } from "~/hooks/useTheme";
+import { useDeviceState } from "~/state/device";
+import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
+import {
+  COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+  COLLAPSED_SIDEBAR_INSET_EASE_CLASS,
+} from "~/workspaceTitlebar";
+import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
+import { previewBridge } from "./preview/previewBridge";
+import { dispatchPreviewAction } from "./preview/previewActionBus";
+import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { useLayoutPane, useLayoutPaneFocusedRef } from "../layout/layoutPaneContext";
 import { closeLayoutTabOrSelectionByUser } from "../layout/layoutActions";
 import { beginLayoutTabDrag } from "../layout/layoutDrag";
@@ -30,74 +92,7 @@ import {
   useLayoutTabRenameRequested,
 } from "../layout/PaneTabs";
 import { findLayoutTab, type LayoutTab } from "../layout/layoutModel";
-import type {
-  ContextMenuItem,
-  EnvironmentId,
-  PreviewSessionSnapshot,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
-import {
-  closestCenter,
-  DndContext,
-  type DragEndEvent,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
-import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
-import {
-  horizontalListSortingStrategy,
-  SortableContext,
-  type SortingStrategy,
-  useSortable,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import {
-  ChevronLeft,
-  ChevronRight,
-  EllipsisIcon,
-  Plus,
-  Volume2Icon,
-  VolumeOffIcon,
-} from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
-
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
-  type Ref,
-  type RefObject,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-
-import { isElectron } from "~/env";
-import type { DesktopPreviewOverlay } from "~/previewStateStore";
-import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
-import { cn } from "~/lib/utils";
-import { readLocalApi } from "~/localApi";
-import { useStableCallback } from "~/hooks/useStableCallback";
-import { Button } from "~/components/ui/button";
-import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
-import { useBrowserDefaults } from "~/browser/browserDefaults";
-import { ScrollArea } from "~/components/ui/scroll-area";
 import { scrollLeftByWheel, scrollTabStripFromRow } from "../motion/gesture";
-import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
-import { useTheme } from "~/hooks/useTheme";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import { useDeviceState } from "~/state/device";
-import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
-import { useRevealActiveTab } from "~/hooks/useRevealActiveTab";
-import {
-  COLLAPSED_SIDEBAR_INSET_EASE_CLASS,
-  COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-} from "~/workspaceTitlebar";
-
-import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
 import { PanelTabSlotsContext, usePanelTabActionsHost } from "./PanelTabBreadcrumb";
 import {
   PANE_BODY_UNDER_HEADER_CLASS,
@@ -106,13 +101,6 @@ import {
   PANE_TAB_TITLE_CLASS,
   PaneNotch,
 } from "./PaneNotch";
-import { previewBridge } from "./preview/previewBridge";
-import { dispatchPreviewAction } from "./preview/previewActionBus";
-import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
-import { observeResize } from "~/lib/observeResize";
-import { useOwnerWindow } from "~/lib/ownerWindow";
-import { textDirection } from "~/textDirection";
-import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import {
   previewFaviconOf,
   SurfaceIcon,
@@ -128,6 +116,13 @@ import {
   useSurfaceLauncherKeys,
   type SurfaceLauncherAction,
 } from "./SurfaceLauncher";
+import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { textDirection } from "~/textDirection";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { useRevealActiveTab } from "~/hooks/useRevealActiveTab";
 
 export { surfaceShortcutActionForKey } from "./SurfaceLauncher";
 

@@ -3,10 +3,11 @@
  * Measure targets from current DOM geometry on each move.
  */
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ContextMenuItem, RunId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { msg, mSource } from "gt-react";
-
 import {
   dropThreadContext,
   endThreadContextDrag,

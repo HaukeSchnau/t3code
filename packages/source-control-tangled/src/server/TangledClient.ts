@@ -1,4 +1,4 @@
-import { requireSettingsSecretLiteral } from "@t3tools/contracts";
+import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { parseUrl } from "@t3tools/shared/url";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -10,18 +10,15 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-
 import { definition, settings as settingsSchema } from "../shared/definition.ts";
 
 const REQUEST_TIMEOUT = "20 seconds";

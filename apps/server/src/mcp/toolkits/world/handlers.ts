@@ -1,11 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- task world roots are plain host directories.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-
 import * as ServerConfig from "../../../config.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";

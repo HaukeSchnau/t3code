@@ -1,6 +1,5 @@
-import type { ThreadFrontPage } from "@t3tools/contracts";
+import type { ThreadFrontPage } from "@t3tools/contracts/threadFrontPage";
 import { expect, it } from "vite-plus/test";
-
 import { threadViewChoice, type ThreadViewChoice } from "./frontPage.ts";
 
 const page = (seenAt: string | null) =>

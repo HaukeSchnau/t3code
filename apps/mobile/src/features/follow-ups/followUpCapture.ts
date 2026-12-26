@@ -1,11 +1,6 @@
 import { captureToFollowUp } from "@t3tools/client-runtime/state/follow-ups";
-import {
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type FollowUpOrigin,
-  type FollowUpSaveInput,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type FollowUpOrigin, type FollowUpSaveInput } from "@t3tools/contracts/followUps";
 
 /** The capture sheet's route params. Quoting a thread's message sets them; a bare capture has none. */
 export type FollowUpCaptureParams = {

@@ -1,16 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import {
+  DeviceServiceState,
+  EasDeviceHostConfig,
+  SimlockDeviceHostConfig,
   DeviceBootError,
   DeviceError,
   DeviceHostUnavailableError,
   DeviceOperationError,
-  DeviceServiceState,
   DeviceToolUnavailableError,
-  EasDeviceHostConfig,
-  SimlockDeviceHostConfig,
 } from "./device.ts";
 import { secretSettingsFields } from "./settings.ts";
+
 const encodeState = Schema.encodeSync(DeviceServiceState);
 const encodeDeviceWireError = Schema.encodeSync(
   Schema.Union([DeviceError, DeviceToolUnavailableError]),

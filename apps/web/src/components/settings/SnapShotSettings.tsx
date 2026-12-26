@@ -1,19 +1,18 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type {
+  DesktopSnapShotShortcutAvailability,
+  DesktopSnapShotSetupAction,
+} from "@t3tools/contracts/ipc";
 import {
   isModifierPairShortcut,
   type ClientSettingsPatch,
-  type DesktopSnapShotShortcutAvailability,
-  type DesktopSnapShotSetupAction,
   type SnapShotShortcut,
-} from "@t3tools/contracts";
-import { CameraIcon } from "lucide-react";
+} from "@t3tools/contracts/settings";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useContext, useRef, useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
-
 import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import {
@@ -42,8 +41,8 @@ import {
   snapShotDescription,
   snapShotAccessibilityUnavailableMessage,
   snapShotSetupComplete,
-  snapShotCaptureHelperStatus,
   type SnapShotSoundSelection,
+  snapShotCaptureHelperStatus,
 } from "./SnapShotSettings.logic";
 import {
   SettingsUnavailableGroup,
@@ -53,8 +52,6 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { Button } from "../ui/button";
-import { Badge } from "../ui/badge";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Switch } from "../ui/switch";
 import { SnapShotSetupDialog } from "./SnapShotSetupDialog";
 import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
@@ -64,6 +61,9 @@ import {
   captureSetupShouldDisableOnClose,
   type CaptureSetupStep,
 } from "./SnapShotSetupDialog.logic";
+import { Badge } from "../ui/badge";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { CameraIcon } from "lucide-react";
 
 type ShortcutCheck =
   | { readonly status: "idle"; readonly availability: null }

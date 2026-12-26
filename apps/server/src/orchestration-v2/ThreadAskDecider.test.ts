@@ -1,33 +1,35 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AskReplyContextRecord,
-  ChatAttachmentId,
-  CommandId,
   ComposerContextId,
   type ComposerContextRecord,
-  GuestMessageId,
+} from "@t3tools/contracts/composerContext";
+import {
+  CommandId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
-  THREAD_ASK_SHOWN_LIMIT,
   ThreadAskId,
   ThreadId,
   TurnItemId,
+  GuestMessageId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { THREAD_ASK_SHOWN_LIMIT, type ThreadAsk } from "@t3tools/contracts/threadAsks";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-  type ThreadAsk,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   askReplyMessage,
   formatComposerContextReference,
   withAskReply,
 } from "@t3tools/shared/composerContextReferences";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-
 import {
   boundAskReplies,
   decideThreadAskCommand,
@@ -36,10 +38,10 @@ import {
   threadAfterCancelledReply,
   threadAfterUserReply,
   withAskReplyStatus,
-  withOpenAsks,
   withdrawFailedRunAsks,
   withPageAskBinding,
   type ThreadAskCommand,
+  withOpenAsks,
 } from "./ThreadAskDecider.ts";
 
 const threadId = ThreadId.make("thread:asks");

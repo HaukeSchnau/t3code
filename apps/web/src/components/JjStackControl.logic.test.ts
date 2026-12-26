@@ -1,7 +1,6 @@
 import { buildJjStackView } from "@t3tools/client-runtime/state/vcs";
-import type { JjStackEntry, JjStatus } from "@t3tools/contracts";
+import type { JjStackEntry, JjStatus } from "@t3tools/contracts/jj";
 import { describe, expect, it } from "vite-plus/test";
-
 import { jjActionToast, jjRowActions, jjStackActions } from "./JjStackControl.logic";
 
 const entry = (changeId: string, overrides: Partial<JjStackEntry> = {}): JjStackEntry => ({

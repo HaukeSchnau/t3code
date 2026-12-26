@@ -1,5 +1,6 @@
 import { StrictMode, createRef, type ReactNode } from "react";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
@@ -7,8 +8,8 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
-import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";

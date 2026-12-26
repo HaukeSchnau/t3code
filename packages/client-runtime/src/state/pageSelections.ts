@@ -1,19 +1,20 @@
 import {
   AskReplyContextRecord,
   HtmlRenderContextRecord,
-  type MessageId,
   type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import { type MessageId } from "@t3tools/contracts/baseSchemas";
+import {
   type ThreadAsk,
   type ThreadAskAnswer,
   type ThreadAskChoice,
-  type ThreadObjection,
   threadAskLine,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadAsks";
+import { type ThreadObjection } from "@t3tools/contracts/threadFrontPage";
 import { askRepliesMessage } from "@t3tools/shared/composerContextReferences";
 import { DECIDE_CHOICE_ID, readHtmlRenderPick } from "@t3tools/shared/htmlRenderParts";
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
-
 import {
   htmlRenderMessage,
   type HtmlRenderPick,

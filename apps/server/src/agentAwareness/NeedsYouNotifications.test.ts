@@ -6,6 +6,15 @@ import {
   GuestShareId,
   MessageId,
   NodeId,
+  ProjectId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  ThreadAskId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2PendingBackgroundTask,
@@ -13,16 +22,9 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderSessionId,
-  RunId,
-  RuntimeRequestId,
-  type ThreadAsk,
-  ThreadAskId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -37,7 +39,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
   applyToProjection,
@@ -916,6 +917,36 @@ describe("NeedsYouNotifications", () => {
           );
         }),
       ),
+  );
+
+  it.effect("a finished side chat alerts, and is not returned to the lists it is not in", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        const parent = ThreadId.make("t");
+        yield* emit(w, world.thread("t"));
+        yield* emit(
+          w,
+          world.thread("side", {
+            lineage: {
+              rootThreadId: parent,
+              parentThreadId: parent,
+              relationshipToParent: "fork",
+              sideChat: true,
+            },
+          }),
+        );
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w);
+            yield* userRunEnds(server, "side", "r");
+            yield* server.settle;
+            assert.deepEqual(server.pushes, ["Thread side: Done: T3 Code"]);
+          }),
+        );
+      }),
+    ),
   );
 
   it.effect(

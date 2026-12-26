@@ -16,7 +16,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { NeedsYouStalledPill, useNeedsYouStalledServers } from "../needs-you/NeedsYouStalledPill";
+import { StoreUpdateToast } from "../app-store/StoreUpdateToast";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
@@ -24,13 +24,15 @@ import {
   readThreadUndoNotice,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
+import { NeedsYouStalledPill, useNeedsYouStalledServers } from "../needs-you/NeedsYouStalledPill";
 
 const PILL_GAP = 8;
 
 /**
  * The bottom notice slot: an undo while one is offered, otherwise stuck alerts above the machine
- * load pill. `onClearanceChange` reports how far above the bottom a list must end to stay clear of
- * them. The brief undo notice keeps what was reserved, so the list does not jump around it.
+ * load pill, which gives way to a store update while no machine is strained.
+ * `onClearanceChange` reports how far above the bottom a list must end to stay clear of them. The
+ * brief undo notice keeps what was reserved, so the list does not jump around it.
  */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
@@ -111,6 +113,10 @@ export function ThreadUndoNotice(props: {
     const height = measuredHeight ?? pills;
     props.onClearanceChange(height === null ? 0 : bottom + height + 8);
   };
+  const reportPillHeight = (height: number) => {
+    pillHeight.current = height;
+    reportClearance();
+  };
   const noticeCount = notice?.count ?? 1;
   const undoMessage =
     notice === null
@@ -179,10 +185,8 @@ export function ThreadUndoNotice(props: {
           ) : null}
           <HostPressurePill
             onOpenThread={props.onOpenThread}
-            onCollapsedHeightChange={(height) => {
-              pillHeight.current = height;
-              reportClearance();
-            }}
+            onCollapsedHeightChange={reportPillHeight}
+            fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
           />
         </View>
       ) : (

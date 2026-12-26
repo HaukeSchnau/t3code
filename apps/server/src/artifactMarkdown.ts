@@ -1,4 +1,4 @@
-import { ArtifactReadMarkdownError } from "@t3tools/contracts";
+import { ArtifactReadMarkdownError } from "@t3tools/contracts/artifact";
 import { isPublishedMarkdownUrl } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 

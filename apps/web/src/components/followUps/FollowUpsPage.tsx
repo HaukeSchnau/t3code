@@ -1,18 +1,17 @@
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FollowUp,
-  FollowUpFlowWeek,
   FollowUpId,
-  FollowUpMap,
   FollowUpType,
-} from "@t3tools/contracts";
+  FollowUpFlowWeek,
+  FollowUpMap,
+} from "@t3tools/contracts/followUps";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ListTodoIcon, PlugZapIcon } from "lucide-react";
-import { AsyncResult } from "effect/reactivity";
-
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isElectron } from "~/env";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -40,8 +39,8 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { FollowUpDetail } from "./FollowUpDetail";
 import { FollowUpGraphView } from "./FollowUpGraphView";
-import { FollowUpBoardView } from "./FollowUpBoard";
 import { followUpGraphKey } from "./followUps.logic";
+import { FollowUpBoardView } from "./FollowUpBoard";
 
 export interface FollowUpsSearch {
   /** The home environment that keeps `id`; a follow-up link names it. */

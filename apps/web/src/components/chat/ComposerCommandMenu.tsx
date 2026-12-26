@@ -1,19 +1,17 @@
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import { resolveProviderSkillSourceKind } from "@t3tools/client-runtime/providerSkills";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectEntry } from "@t3tools/contracts/project";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ProjectEntry,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type PullRequestContextMetadata,
-  type ScopedThreadRef,
-  type ServerProviderSkill,
-  type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
-import {
+  MessagesSquareIcon,
+  type LucideIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   BoxIcon,
@@ -21,41 +19,38 @@ import {
   EraserIcon,
   GitForkIcon,
   KeyRoundIcon,
-  type LucideIcon,
   MessageCircleQuestionIcon,
-  MessagesSquareIcon,
   SearchXIcon,
+  GiftIcon,
   TerminalIcon,
 } from "lucide-react";
-import { msg, mSource, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, mSource } from "gt-react";
 import {
-  Children,
   memo,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
+  type RefObject,
+  Children,
   type ComponentProps,
   type ReactNode,
-  type RefObject,
 } from "react";
-
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
-import { useNowMinute } from "../../hooks/useNowMinute";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
-import { Kbd } from "../ui/kbd";
-import { Spinner } from "../ui/spinner";
+import { Command, CommandGroup, CommandItem, CommandList, CommandGroupLabel } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { Kbd } from "../ui/kbd";
+import { Spinner } from "../ui/spinner";
 
 export type ComposerCommandItem = {
   readonly metadata?: string | undefined;
@@ -212,6 +207,7 @@ const SLASH_COMMAND_ICONS: Record<ComposerSlashCommand, LucideIcon> = {
   btw: MessageCircleQuestionIcon,
   fork: GitForkIcon,
   secret: KeyRoundIcon,
+  wrapped: GiftIcon,
 };
 
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';

@@ -7,16 +7,12 @@ import {
   type PageThread,
   selectedOnPage,
 } from "@t3tools/client-runtime/state/page-selections";
-import {
-  CommandId,
-  MessageId,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
 import { useMessages } from "gt-react-native";
 import { useEffect, useSyncExternalStore } from "react";
-
 import { useNowMinuteMs } from "../../lib/clock";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";

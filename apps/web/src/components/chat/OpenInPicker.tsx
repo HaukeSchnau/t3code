@@ -1,17 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import {
-  THREAD_DETAILS_PANEL_ICON_CLASS,
-  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
-} from "./threadDetailsPanelStyles";
-import { useLayoutPane } from "../../layout/layoutPaneContext";
-import {
-  AuthOrchestrationOperateScope,
-  buildRemoteOpenUrl,
-  EditorId,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { buildRemoteOpenUrl, EditorId } from "@t3tools/contracts/editor";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { memo, use } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -27,22 +18,20 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { environmentCatalog } from "../../connection/catalog";
-import { CheckIcon, ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
-
+import { ChevronDownIcon, SquareArrowOutUpRightIcon, CheckIcon } from "lucide-react";
 import { Group, GroupSeparator } from "../ui/group";
-import { Kbd } from "../ui/kbd";
 import {
   Menu,
-  MenuGroup,
-  MenuGroupLabel,
   MenuItem,
   MenuItemLabel,
   MenuPopup,
   MenuShortcut,
+  MenuTrigger,
+  MenuGroup,
+  MenuGroupLabel,
   MenuSub,
   MenuSubTrigger,
   MenuSubPopup,
-  MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
@@ -50,8 +39,15 @@ import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { shellEnvironment } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
+import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
+} from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useLayoutPane } from "../../layout/layoutPaneContext";
+import { Kbd } from "../ui/kbd";
 
 type OpenInOption = EditorIconOption & { label: string };
 

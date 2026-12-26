@@ -1,10 +1,9 @@
 import { useGT } from "gt-react";
-import { History, X } from "lucide-react";
-
+import { X, History } from "lucide-react";
 import { isValidHistoryTimestamp, type BrowserHistoryEntry } from "~/browserHistoryStore";
 import { RelativeTime } from "~/components/RelativeTime";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { textDirection } from "~/textDirection";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 interface Props {
   entry: BrowserHistoryEntry;

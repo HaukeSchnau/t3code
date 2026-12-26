@@ -6,29 +6,26 @@ import {
   writeTextToClipboard,
 } from "../hooks/useCopyToClipboard";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedWorkspacesCapability } from "@t3tools/contracts/workspace";
+import type { PlacementCandidate } from "@t3tools/contracts/placement";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type {
-  EnvironmentId,
-  ManagedWorkspacesCapability,
-  PlacementCandidate,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
 import { type M, msg, T, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import {
-  ChevronDownIcon,
   FolderGit2Icon,
   FolderGitIcon,
   FolderIcon,
-  GitBranchIcon,
-  HistoryIcon,
   PlusIcon,
   ScaleIcon,
+  ChevronDownIcon,
+  GitBranchIcon,
+  HistoryIcon,
 } from "lucide-react";
 import {
   Fragment,
@@ -41,7 +38,6 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-
 import { useAtomValue } from "@effect/atom-react";
 import {
   useComposerDraftStore,
@@ -57,7 +53,6 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { MachineCapacity } from "./MachineRoom";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject, useServerConfigs } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
@@ -65,15 +60,15 @@ import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
   type EnvironmentOption,
-  readContextStripCompaction,
-  resolveContextStripCompaction,
-  type ContextStripCompaction,
+  type PreviousWorktreeSeed,
   resolveCurrentWorkspaceLabel,
   resolveEnvModeLabel,
   resolveLockedWorkspaceLabel,
   resolvePreviousWorktreeLabel,
   resolvePreviousWorktreeSeed,
-  type PreviousWorktreeSeed,
+  readContextStripCompaction,
+  resolveContextStripCompaction,
+  type ContextStripCompaction,
 } from "./BranchToolbar.logic";
 import {
   BranchToolbarBranchSelector,
@@ -81,16 +76,7 @@ import {
 } from "./BranchToolbarBranchSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
-import { JjStackControl } from "./JjStackControl";
-import { ComposerContextLabel } from "./ComposerContextLabel";
-import { StartTruncatedPath } from "./StartTruncatedPath";
-import { Badge } from "./ui/badge";
-import { useRelativeTimeState } from "../hooks/useRelativeTimeState";
-import { useConnectedEnvironmentIds } from "../state/environments";
-import { useEnvironmentQuery } from "../state/query";
-import { vcsEnvironment } from "../state/vcs";
 import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
-import { ManagedWorkspaceSelector } from "./ManagedWorkspaceSelector";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
@@ -98,7 +84,6 @@ import {
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "./chat/threadDetailsPanelStyles";
 import { ComposerControl } from "./chat/ComposerControl";
-import { NewThreadControls } from "./chat/NewThreadMenu";
 import {
   Menu,
   MenuGroup,
@@ -114,19 +99,28 @@ import {
   MenuTrigger,
 } from "./ui/menu";
 import { MiddleTruncate } from "./ui/middle-truncate";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ComposerSurface } from "./chat/ComposerSurface";
+import { useComposerMenuProps } from "./chat/composerEventScope";
+import { cn } from "~/lib/utils";
+import { observeResize } from "~/lib/observeResize";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { MachineCapacity } from "./MachineRoom";
+import { JjStackControl } from "./JjStackControl";
+import { ManagedWorkspaceSelector } from "./ManagedWorkspaceSelector";
+import { StartTruncatedPath } from "./StartTruncatedPath";
+import { Badge } from "./ui/badge";
+import { useRelativeTimeState } from "../hooks/useRelativeTimeState";
+import { useConnectedEnvironmentIds } from "../state/environments";
+import { useEnvironmentQuery } from "../state/query";
+import { vcsEnvironment } from "../state/vcs";
+import { NewThreadControls } from "./chat/NewThreadMenu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { measureRestingComposerControls } from "./chat/restingComposerControlsMeasurement";
 import { contextStripGroupWidth } from "./contextStripMeasurement";
 import {
   resolveRestingComposerControlsMinimumWidth,
   resolveRestingComposerControlsNarrowestWidth,
 } from "./composerFooterLayout";
-import { useComposerMenuProps } from "./chat/composerEventScope";
-import { cn } from "~/lib/utils";
-
-import { observeResize } from "~/lib/observeResize";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);

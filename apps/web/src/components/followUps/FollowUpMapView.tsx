@@ -1,7 +1,6 @@
 import type { FollowUpMapLayout } from "@t3tools/client-runtime/state/follow-up-board";
-import type { FollowUpMapNode } from "@t3tools/contracts";
+import type { FollowUpMapNode } from "@t3tools/contracts/followUps";
 import { T, useGT, part, plural } from "gt-react";
-
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";

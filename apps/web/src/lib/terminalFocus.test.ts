@@ -1,7 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import {
@@ -15,12 +14,16 @@ const threadRef = (threadId: string) =>
   scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId));
 
 // Node has no DOM; entry only listens on the root's document for focus changes.
-const enterThread = (ref: ReturnType<typeof threadRef>, preserveFocus = false) =>
+const enterThread = (
+  ref: ReturnType<typeof threadRef>,
+  focusComposer: () => void,
+  preserveFocus = false,
+) =>
   restoreFocusOnThreadEnter(ref, {
     root: {
       ownerDocument: Object.assign(new EventTarget(), { activeElement: null }),
     } as unknown as HTMLElement,
-    focusComposer: () => {},
+    focusComposer,
     preserveFocus,
   });
 
@@ -80,35 +83,30 @@ describe("focusTerminal", () => {
     unregisterSecond();
   });
 
-  it("entering a thread with its drawer open focuses the active drawer terminal", () => {
+  it("focuses the composer when the drawer is open but the thread has no remembered focus", () => {
     const ref = threadRef("entered");
     useTerminalUiStateStore.getState().ensureTerminal(ref, "a", { open: true, active: true });
     const focus = vi.fn(() => true);
     const unregister = registerTerminalFocusTarget({ threadRef: ref, terminalId: "a", focus });
 
-    const leave = enterThread(ref);
+    const focusComposer = vi.fn();
+    const leave = enterThread(ref, focusComposer);
 
-    expect(focus).toHaveBeenCalledTimes(1);
+    expect(focusComposer).toHaveBeenCalledOnce();
+    expect(focus).not.toHaveBeenCalled();
     leave();
     unregister();
   });
 
-  it("keeps workspace focus when entering a pane with its drawer open", () => {
+  it("keeps workspace focus when entering a pane that asks to preserve it", () => {
     const ref = threadRef("workspace-focus");
-    useTerminalUiStateStore.getState().ensureTerminal(ref, "drawer", { open: true, active: true });
-    const drawer = vi.fn(() => true);
-    const unregister = registerTerminalFocusTarget({
-      threadRef: ref,
-      terminalId: "drawer",
-      focus: drawer,
-    });
-    const leave = enterThread(ref, true);
-    expect(drawer).not.toHaveBeenCalled();
+    const focusComposer = vi.fn();
+    const leave = enterThread(ref, focusComposer, true);
+    expect(focusComposer).not.toHaveBeenCalled();
     leave();
-    const leaveAgain = enterThread(ref);
-    expect(drawer).toHaveBeenCalledTimes(1);
+    const leaveAgain = enterThread(ref, focusComposer);
+    expect(focusComposer).toHaveBeenCalledOnce();
     leaveAgain();
-    unregister();
   });
 
   it("refocuses the panel terminal only when closing changed the active surface", () => {

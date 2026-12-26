@@ -1,14 +1,13 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
-import type { useSideChats } from "../../state/entities";
 import { useThreadListActions } from "../home/useThreadListActions";
+import type { useSideChats } from "../../state/entities";
 
 export function ThreadSideChatsSection(props: {
   readonly sideChats: ReturnType<typeof useSideChats>;

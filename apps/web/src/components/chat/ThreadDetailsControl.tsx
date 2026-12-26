@@ -2,18 +2,17 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { T, Var } from "gt-react";
 import type { ComponentProps, Ref } from "react";
-
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import {
   THREAD_DETAILS_PANEL_ROW_CLASS,
-  THREAD_DETAILS_PANEL_CHOICE_ROW_CLASS,
   THREAD_DETAILS_PANEL_INLINE_CLASS,
   THREAD_DETAILS_PANEL_ICON_ACTION_CLASS,
   THREAD_DETAILS_PANEL_META_ACTION_CLASS,
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+  THREAD_DETAILS_PANEL_CHOICE_ROW_CLASS,
 } from "./threadDetailsPanelStyles";
-import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, ChevronRightIcon } from "lucide-react";
 
 const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,

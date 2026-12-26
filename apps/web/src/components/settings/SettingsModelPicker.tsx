@@ -1,11 +1,8 @@
-import type {
-  ProviderDriverKind,
-  ProviderOptionSelection,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { useGT } from "gt-react";
 import type { ComponentProps } from "react";
-
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { resolveTraitsTriggerLabel, TraitsPicker } from "../chat/TraitsPicker";
 import { cn } from "../../lib/utils";

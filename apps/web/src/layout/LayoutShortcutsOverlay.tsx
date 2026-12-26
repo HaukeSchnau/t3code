@@ -2,7 +2,7 @@ import type {
   KeybindingCommand,
   KeybindingShortcut,
   ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 import { evaluateWhenNode, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isKeybindingCaptureTarget } from "../lib/keybindingCapture";
 import { isModalDialogOpen } from "../lib/modalDialog";

@@ -1,16 +1,15 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { useGT, T } from "gt-react";
 import { useState, type CSSProperties } from "react";
-
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
-import { VideoTransport } from "./MediaTransport";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
+import { VideoTransport } from "./MediaTransport";
 
 interface MediaVideoPlayerProps {
   readonly src: string | null;
@@ -27,6 +26,9 @@ interface MediaVideoPlayerProps {
   readonly stateClassName?: string | undefined;
   readonly style?: CSSProperties | undefined;
   readonly copyMarkdown?: string | undefined;
+  readonly onNaturalDimensions?:
+    | ((dimensions: { readonly width: number; readonly height: number }) => void)
+    | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
   /** "custom" swaps the browser's controls for the redesign's transport bar. */
@@ -52,6 +54,7 @@ export function MediaVideoPlayer({
   stateClassName,
   style,
   copyMarkdown,
+  onNaturalDimensions,
   onRetry,
   actionsSource,
   transport = "native",
@@ -208,6 +211,9 @@ export function MediaVideoPlayer({
           onLoadedMetadata={(event) => {
             const video = event.currentTarget;
             prepareVideoFirstFrame(video);
+            if (video.videoWidth > 0 && video.videoHeight > 0) {
+              onNaturalDimensions?.({ width: video.videoWidth, height: video.videoHeight });
+            }
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
             onMetadata?.({
               width: video.videoWidth,

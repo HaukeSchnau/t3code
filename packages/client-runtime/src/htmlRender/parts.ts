@@ -1,4 +1,5 @@
-import type { ThreadAsk, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { ThreadAsk } from "@t3tools/contracts/threadAsks";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   DECIDE_CHOICE_ID,
   pullRequestOfPart,
@@ -10,7 +11,6 @@ import {
   type HtmlRenderStatusPart,
 } from "@t3tools/shared/htmlRenderParts";
 import { msg, type M } from "gt-i18n";
-
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import {
   askAnswerText,

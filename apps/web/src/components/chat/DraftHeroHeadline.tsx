@@ -1,25 +1,23 @@
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { useGT, useMessages } from "gt-react";
 import {
   FolderPlusIcon,
-  FoldersIcon,
   ListTreeIcon,
+  FoldersIcon,
   MessageSquareDashedIcon,
   PinIcon,
   PinOffIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import type { ComponentProps, KeyboardEventHandler, ReactNode } from "react";
-
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { readNewThreadProject } from "~/lib/newThreadProject";
-import { useNewThreadWorlds } from "~/lib/newThreadWorlds";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -34,23 +32,25 @@ import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
-import { cn } from "~/lib/utils";
-import { projectIconColorClassName } from "~/projectIconColors";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { useNewThreadWorlds } from "~/lib/newThreadWorlds";
+import { cn } from "~/lib/utils";
+import { projectIconColorClassName } from "~/projectIconColors";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
-import { isProjectPinShortcut } from "../ProjectPinButton";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { isProjectPinShortcut } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
-import { worldColor } from "../sidebar/SidebarWorlds.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { DraftProjectName } from "./DraftProjectName";
+import { TriageDraftHero } from "./TriageDraftHero";
+import { worldColor } from "../sidebar/SidebarWorlds.logic";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Text } from "../ui/text";
-import { DraftProjectName } from "./DraftProjectName";
-import { TriageDraftHero } from "./TriageDraftHero";
 import { useDraftProjectMoves } from "./useDraftProjectMoves";
+import type { ComponentProps, KeyboardEventHandler, ReactNode } from "react";
 
 interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;

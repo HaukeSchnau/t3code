@@ -1,21 +1,19 @@
 import {
   EnvironmentId,
-  ProviderInstanceId,
   RunId,
+  ThreadId,
   RuntimeRequestId,
   ThreadAskId,
-  ThreadId,
-} from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
 import {
   createInboxReturnTracker,
-  inboxReturnTime,
   isThreadWorking,
   askOptions,
   shownAsk,
   sortInboxThreadsByReturn,
+  inboxReturnTime,
   sortThreadsByNeed,
   threadNeedLabel,
   threadNeedsYou,
@@ -24,6 +22,7 @@ import {
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { dismissAsks } from "./threadShellUpdates.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
+import * as DateTime from "effect/DateTime";
 
 const environmentId = EnvironmentId.make("environment-1");
 

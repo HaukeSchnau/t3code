@@ -10,30 +10,28 @@ import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   ClockIcon,
-  EyeOffIcon,
   FolderIcon,
   GitBranchIcon,
-  MoveHorizontalIcon,
   ShuffleIcon,
   TerminalIcon,
-  Trash2Icon,
   TypeIcon,
+  EyeOffIcon,
+  MoveHorizontalIcon,
+  Trash2Icon,
 } from "lucide-react";
 import {
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
-
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
-
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
@@ -50,20 +48,17 @@ import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
-  type PreviewThread,
   previewThreads,
   seededPreviewRandom,
+  type PreviewThread,
   stageThread,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
-
-import { observeResize } from "~/lib/observeResize";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { cn } from "~/lib/utils";
+import { observeResize } from "~/lib/observeResize";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
@@ -73,7 +68,6 @@ import {
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
-  type SidebarRowVisibleLine,
   findSidebarRowToken,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
@@ -83,19 +77,12 @@ import {
   setSidebarRowTokenForm,
   sidebarRowItemForms,
   storedSidebarRowLayout,
+  type SidebarRowVisibleLine,
 } from "../sidebar/sidebarRowLayout";
 import { Button, ContentButton } from "../ui/button";
-import { Label } from "../ui/label";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { SelectButton } from "../ui/select";
-import { Switch } from "../ui/switch";
-import { Text } from "../ui/text";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { PopoverAction, PopoverSection } from "./LayoutEditor";
 import {
   Dialog,
-  DialogAction,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -103,9 +90,20 @@ import {
   DialogPopup,
   DialogTitle,
   DialogTrigger,
+  DialogAction,
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { Label } from "../ui/label";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SelectButton } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { Text } from "../ui/text";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { PopoverAction, PopoverSection } from "./LayoutEditor";
 
 function saveLayout(layout: SidebarRowLayout) {
   updateClientSettings({

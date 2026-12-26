@@ -1,12 +1,10 @@
 import { useAtomMount } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useImperativeHandle, useRef, type Ref } from "react";
-
 import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 
 interface PullRequestIntentTarget {

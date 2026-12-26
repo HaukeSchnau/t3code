@@ -36,6 +36,7 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   Fragment,
+  Mark,
   Slice,
   type Node as ProseMirrorNode,
   type NodeType,
@@ -44,9 +45,9 @@ import {
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
-  type ComposerContextClipboardFragment,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -69,7 +70,6 @@ import {
   type RefObject,
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
-
 import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
@@ -204,7 +204,8 @@ export interface ComposerPromptEditorHandle {
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
-  waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
+  /** Skips the wait when `draftKey` is given and the editor shows another draft. */
+  waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
@@ -969,24 +970,60 @@ function isInCode(view: EditorView): boolean {
     schema,
   } = view.state;
   if (schema.marks.code?.isInSet($from.marks())) return true;
-  const sourceType = schema.marks[MARKDOWN_SOURCE_MARK];
-  if (!sourceType) return false;
+  const at = $from.parentOffset;
+  const units = shownCodeUnits($from.parent, at, at);
+  return Boolean(units[at - 1] || units[at]);
+}
+
+/**
+ * Like `isInCode`, but a selection counts only when all of it is text of one code span. Dragging
+ * with the mouse leaves the span styled; selecting with the keyboard shows its source.
+ */
+function isSelectionInInlineCode(view: EditorView): boolean {
+  const { empty, $from, $to } = view.state.selection;
+  if (empty) return isInCode(view);
+  if (!$from.sameParent($to)) return false;
+  const { parent, parentOffset: from } = $from;
+  const to = $to.parentOffset;
+  const marks = $from.nodeAfter?.marks ?? [];
+  if (marks.some((mark) => mark.type.name === "code")) {
+    // Touching spans that differ in styling are separate pieces of code.
+    let sameSpan = true;
+    parent.nodesBetween(from, to, (node) => {
+      sameSpan &&= Mark.sameSet(node.marks, marks);
+    });
+    return sameSpan;
+  }
+  const units = shownCodeUnits(parent, from, to);
+  for (let at = from; at < to; at += 1) if (!units[at]) return false;
+  return true;
+}
+
+/** `isInCode` reads only the start of a selection, which at a styled span's edge is outside it. */
+function pastesIntoCode(view: EditorView): boolean {
+  return isInCode(view) || isSelectionInInlineCode(view);
+}
+
+/**
+ * Which characters are code in the shown source that touches `start` to `end`. Shown source keeps
+ * its delimiters as text, so it has to be parsed.
+ */
+function shownCodeUnits(parent: ProseMirrorNode, start: number, end: number): boolean[] {
   const regions: { from: number; to: number }[] = [];
-  $from.parent.forEach((child, offset) => {
-    if (!sourceType.isInSet(child.marks)) return;
+  parent.forEach((child, offset) => {
+    if (!child.marks.some((mark) => mark.type.name === MARKDOWN_SOURCE_MARK)) return;
     const last = regions.at(-1);
     if (last?.to === offset) last.to += child.nodeSize;
     else regions.push({ from: offset, to: offset + child.nodeSize });
   });
-  const caret = $from.parentOffset;
-  const region = regions.find(({ from, to }) => from <= caret && caret <= to);
-  if (!region) return false;
-  // Shown source keeps its delimiters as text, so parse it to see whether the caret sits in a code span.
-  const units = inlineMarkdownUnitMarks(
-    $from.parent.textBetween(region.from, region.to, undefined, "￼"),
-  );
-  const at = caret - region.from;
-  return Boolean(units[at - 1]?.includes("code") || units[at]?.includes("code"));
+  const units: boolean[] = [];
+  for (const { from, to } of regions) {
+    if (to < start || from > end) continue;
+    inlineMarkdownUnitMarks(parent.textBetween(from, to, undefined, "\uFFFC")).forEach(
+      (marks, index) => (units[from + index] = marks?.includes("code") ?? false),
+    );
+  }
+  return units;
 }
 
 function isComposingSelectAll(view: EditorView, event: KeyboardEvent) {
@@ -1482,7 +1519,7 @@ function ComposerPromptEditorTiptapInner(
   const isApplyingControlledUpdateRef = useRef(false);
   const hydratedEditorRef = useRef<TiptapEditor | null>(null);
   const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
-  const finishCompositionWait = useRef<(() => void) | null>(null);
+  const compositionWaits = useRef(new Set<() => void>());
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
@@ -1584,7 +1621,7 @@ function ComposerPromptEditorTiptapInner(
     const view = mountedEditorView(updated);
     const suppressTrigger =
       literalText ||
-      (view !== null && isInCode(view)) ||
+      (view !== null && pastesIntoCode(view)) ||
       [updated.state.selection.$from.nodeBefore, updated.state.selection.$from.nodeAfter].some(
         (node) => node?.isInline && node.isAtom && !node.isText && node.type.name !== "hardBreak",
       );
@@ -1640,7 +1677,7 @@ function ComposerPromptEditorTiptapInner(
     const { text: pastedText } = paste;
     if (!pastedText) return false;
     const onNewLine = newLineAt !== undefined;
-    // Paste verbatim inside fences; markdown parsing would split blocks and create unsupported chips.
+    // Paste verbatim inside code; markdown parsing would split code spans or blocks and create chips.
     if (!onNewLine && isInCodeBlock(view)) {
       const { from, to } = view.state.selection;
       view.dispatch(
@@ -1648,6 +1685,14 @@ function ComposerPromptEditorTiptapInner(
           view.state.tr.insertText(pastedText, from, to),
           "paste",
         ).scrollIntoView(),
+      );
+      return true;
+    }
+    if (!onNewLine && !pastedText.includes("`") && isSelectionInInlineCode(view)) {
+      const text = pastedText.replace(/\r\n?|\n/g, " ");
+      const { from, to } = view.state.selection;
+      view.dispatch(
+        markAsClipboardEdit(view.state.tr.insertText(text, from, to), "paste").scrollIntoView(),
       );
       return true;
     }
@@ -2100,20 +2145,27 @@ function ComposerPromptEditorTiptapInner(
           }
           return handled;
         },
-        handleTextInput: (view, from, to, text) => {
+        handleTextInput: (view, inputFrom, inputTo, text) => {
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
+          const textSelection =
+            selection instanceof AllSelection
+              ? TextSelection.between(selection.$from, selection.$to)
+              : selection;
           // Compose preedit updates replace a range even without a user selection.
+          // After Select All, a key press reports the document's range and a DOM edit the text's.
           if (
             !closer ||
-            !(selection instanceof TextSelection) ||
-            selection.empty ||
-            selection.from !== from ||
-            selection.to !== to
+            !(textSelection instanceof TextSelection) ||
+            textSelection.empty ||
+            ![selection, textSelection].some(
+              (range) => range.from === inputFrom && range.to === inputTo,
+            )
           ) {
             return false;
           }
+          const { from, to } = textSelection;
           // Do not wrap chips, atoms, or styled text; default replacement preserves marks.
           // Shown Markdown source is plain text, so typed delimiters wrap it.
           let touchesSpecial = false;
@@ -2128,7 +2180,7 @@ function ComposerPromptEditorTiptapInner(
             return true;
           });
           if (touchesSpecial) return false;
-          if (!selectionInOneCodeBlock(view.state)) {
+          if (!selectionInOneCodeBlock({ selection: textSelection })) {
             const map = serializeEditorDoc(view.state.doc);
             const startMd = flatToMarkdown(map, pmToFlat(map, from));
             const endMd = flatToMarkdown(map, pmToFlat(map, to));
@@ -2150,7 +2202,8 @@ function ComposerPromptEditorTiptapInner(
           const captured = capturedPastes.current.get(event);
           capturedPastes.current.delete(event);
           const paste =
-            captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
+            captured ??
+            readPastedComposerClipboard(clipboardData, literalText || pastesIntoCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
           if (!insertClipboardText(view, paste)) return false;
@@ -2217,7 +2270,7 @@ function ComposerPromptEditorTiptapInner(
       const view = mountedEditorView(editor);
       const paste = readPastedComposerClipboard(
         event.clipboardData,
-        plainTextOnly || literalText || (view !== null && isInCode(view)),
+        plainTextOnly || literalText || (view !== null && pastesIntoCode(view)),
       );
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;
@@ -2342,7 +2395,7 @@ function ComposerPromptEditorTiptapInner(
     if (!editor) return;
     const previousDraftKey = appliedDraftKeyRef.current;
     const draftChanged = previousDraftKey !== draftKey;
-    if (draftChanged) finishCompositionWait.current?.();
+    if (draftChanged) for (const finish of compositionWaits.current) finish();
     const previousIsPersistent = isPersistentDraftKey(previousDraftKey);
     // An open comment closes with the draft it belongs to, so it is saved into that draft and the
     // state cached for it now; this save dispatches nothing. A question answer's set-aside save
@@ -2494,6 +2547,8 @@ function ComposerPromptEditorTiptapInner(
           },
         );
       }
+      // Mounting node views flushes React, so a newer update may have already placed the caret.
+      if (!active) return;
       selectMarkdownOffset(editor, value, start, end);
       const map = serializeEditorDoc(editor.state.doc);
       if (isFocused) scrollTiptapCaretIntoView(editor);
@@ -2651,7 +2706,7 @@ function ComposerPromptEditorTiptapInner(
       // Capture focus before the keyed editor's DOM is removed. A pane move can unmount
       // the view first; reading it then throws.
       restoreFocusRef.current = Boolean(mountedEditorView(editor)?.hasFocus());
-      finishCompositionWait.current?.();
+      for (const finish of compositionWaits.current) finish();
     };
   }, [editor, restoreFocusRef]);
 
@@ -2733,17 +2788,18 @@ function ComposerPromptEditorTiptapInner(
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
-      waitForComposition: (signal) => {
+      waitForComposition: (signal, forDraftKey) => {
+        if (forDraftKey !== undefined && forDraftKey !== props.draftKey) return;
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
         const { dom } = editor.view;
         return new Promise<void>((resolve) => {
           const finish = () => {
             dom.removeEventListener("compositionend", finish);
             signal.removeEventListener("abort", finish);
-            finishCompositionWait.current = null;
+            compositionWaits.current.delete(finish);
             resolve();
           };
-          finishCompositionWait.current = finish;
+          compositionWaits.current.add(finish);
           // ProseMirror queues its final DOM flush before this listener resumes the draft read.
           dom.addEventListener("compositionend", finish);
           signal.addEventListener("abort", finish);
@@ -2809,7 +2865,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, readSnapshot],
+    [editor, focusAt, literalText, props.draftKey, readSnapshot],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {

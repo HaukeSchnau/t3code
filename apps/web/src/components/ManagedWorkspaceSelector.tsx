@@ -1,11 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectWorkspaceGroups, workspaceLabel } from "@t3tools/client-runtime/state/workspaces";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ChevronDownIcon, FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { memo, useState } from "react";
-
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { environmentThreadShells } from "../state/threads";
 import type { EnvMode } from "./BranchToolbar.logic";

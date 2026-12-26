@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
@@ -14,7 +13,6 @@ import {
   useState,
 } from "react";
 import { useMessages, T, useGT } from "gt-react";
-
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot, browserSurfaceFocusReplayTarget } from "~/browser/BrowserSurfaceSlot";
 import {
@@ -36,15 +34,14 @@ import {
   useServerPictureInPictureKey,
 } from "~/browser/serverPictureInPicture";
 import { Button } from "~/components/ui/button";
-import { StatusDot } from "~/components/ui/status-dot";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
-  browserMiniPlayerSource,
   type PreviewMiniPlayerSize,
   type PreviewMiniPlayerSource,
   type PreviewMiniPlayerState,
+  browserMiniPlayerSource,
   previewMiniPlayerSourceKey,
   previewMiniPlayerSourceThreadRef,
   usePreviewMiniPlayerStore,
@@ -52,7 +49,6 @@ import {
 import { whenPreviewTabKnown } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
-
 import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
 import { DeviceStreamView } from "../device/DeviceStreamView";
 import { previewBridge } from "./previewBridge";
@@ -67,6 +63,7 @@ import {
   PREVIEW_MINI_PLAYER_CORNER_RADIUS,
   PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX,
   type PreviewMiniPlayerFrame,
+  type PreviewMiniPlayerSourceSize,
   resolveDeviceMiniPlayerCornerRadius,
   resolveDeviceMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
@@ -74,9 +71,11 @@ import {
   miniPlayerDeviceViewId,
   streamedSourceKey,
   useBrowserMiniPlayerSource,
+  useControlBarHeight,
   useHeldSourceSize,
 } from "./threadPreviewMiniPlayerState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { StatusDot } from "~/components/ui/status-dot";
 
 interface Props {
   readonly threadRef: ScopedThreadRef;
@@ -232,6 +231,7 @@ function BrowserMiniPlayer({
                 visible
                 followSize={false}
                 controlPosition="bottom"
+                onControlBarHeight={(height) => useControlBarHeight.setState(height, true)}
                 onPopup={(popupTabId) =>
                   foreign
                     ? whenPreviewTabKnown(threadRef, popupTabId, () =>
@@ -361,7 +361,7 @@ function MiniPlayerShell({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly miniPlayer: PreviewMiniPlayerState;
-  readonly sourceSize: PreviewMiniPlayerSize;
+  readonly sourceSize: PreviewMiniPlayerSourceSize;
   readonly label: string;
   /** Absent for another thread's browser, which the host's panel cannot hold. */
   readonly onOpenInPanel: (() => void) | undefined;

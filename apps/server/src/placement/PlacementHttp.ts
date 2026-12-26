@@ -2,17 +2,16 @@
  * The routes a linked peer's placement calls here (patches/fleet-placement.md). They admit a
  * request exactly as `/mcp` does, so a link reaches them with its own credential and limits.
  */
+import { ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
-  ChatFileAttachment,
-  ChatImageAttachment,
-  OrchestrationMessageContext,
   type PlacementError,
   PlacementHydrateRequest,
   type PlacementHydrateResult,
   PlacementReport,
   PlacementReportRequest,
   ThreadPlacement,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,9 +20,10 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { McpSchema } from "effect/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-
+import * as McpSchema from "effect/ai/McpSchema";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { storeForwardedAttachment } from "../assets/AttachmentUpload.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";

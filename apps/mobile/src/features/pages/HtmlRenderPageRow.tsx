@@ -1,8 +1,7 @@
-import type { HtmlRenderPage } from "@t3tools/contracts";
+import type { HtmlRenderPage } from "@t3tools/contracts/htmlRenderPages";
 import { useGT, useMessages, plural, part } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
-
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { IconButton } from "../../components/ui/IconButton";

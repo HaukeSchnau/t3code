@@ -1,16 +1,13 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  type OrchestrationV2ThreadProjection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  resolveSwitchNote,
-  type HandoffSwitchItem,
   resolvePendingHandoff,
   type HandoffTimelineRun,
+  resolveSwitchNote,
+  type HandoffSwitchItem,
 } from "./handoff.ts";
 
 const from = ProviderInstanceId.make("codex_personal");

@@ -1,6 +1,5 @@
-import type { ThreadAskOption } from "@t3tools/contracts";
+import type { ThreadAskOption } from "@t3tools/contracts/threadAsks";
 import { useGT } from "gt-react";
-
 import { Badge } from "../ui/badge";
 
 /** An ask's option inside its button: the label, whether the agent recommends it, what it means. */

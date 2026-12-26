@@ -1,7 +1,6 @@
 import type { FollowUpAgeBucket } from "@t3tools/client-runtime/state/follow-up-board";
-import type { FollowUpFlowWeek } from "@t3tools/contracts";
+import type { FollowUpFlowWeek } from "@t3tools/contracts/followUps";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
-
 import { Text } from "../ui/text";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 

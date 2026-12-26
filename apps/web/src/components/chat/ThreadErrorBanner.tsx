@@ -1,18 +1,18 @@
-import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts";
-import { parseReadableError } from "@t3tools/client-runtime/work-log/presentation";
+import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts/orchestrationV2";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { getMessages, mSource, msg } from "gt-react";
-import { CircleAlertIcon } from "lucide-react";
-import type { MessageResolver } from "../../i18n/messages";
+import { parseReadableError } from "@t3tools/client-runtime/work-log/presentation";
+import { getMessages, msg, mSource } from "gt-react";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
-import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import { CircleAlertIcon } from "lucide-react";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ThreadErrorDetail } from "./ThreadErrorDetail";
 

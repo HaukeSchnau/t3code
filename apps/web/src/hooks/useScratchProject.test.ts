@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ScratchProjectNotLoadedError } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-
+import { createScratchProjectActions } from "./useScratchProject";
 import { useDraftSendOnOpenStore } from "~/draftSendOnOpenStore";
 import { projectEnvironment } from "~/state/projects";
-import { createScratchProjectActions } from "./useScratchProject";
 
 const local = "local" as EnvironmentId;
 const remote = "remote" as EnvironmentId;

@@ -7,14 +7,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-
 import {
   JJ_THREAD_TRAILER,
   JJ_TURN_TRAILER,
   type JjStackEntry,
   type JjStatus,
-  type VcsStatusLocalResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/jj";
+import { type VcsStatusLocalResult } from "@t3tools/contracts/git";
 import { parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import * as JjCli from "../vcs/JjCli.ts";
 import { splitNul } from "../vcs/JjVcsDriver.ts";

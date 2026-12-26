@@ -1,31 +1,30 @@
 import {
-  NavigationContext,
   StackActions,
   useFocusEffect,
   useRoute,
+  NavigationContext,
 } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
-import { use, useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, use } from "react";
 import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerEditorSelection } from "../../native/T3ComposerEditor.types";
-import * as Dialog from "../../components/ui/Dialog";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
 import {
-  chooseVoiceDestination,
   prewarmVoiceDestination,
   voicePrewarmConnectionAtom,
+  chooseVoiceDestination,
 } from "./voiceDestination";
 import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
+import * as Dialog from "../../components/ui/Dialog";
+import { useGT } from "gt-react-native";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 

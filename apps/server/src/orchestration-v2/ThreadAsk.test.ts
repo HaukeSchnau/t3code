@@ -2,25 +2,28 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   AskReplyContextRecord,
-  ChatAttachmentId,
-  CommandId,
   ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import {
+  CommandId,
   EventId,
-  IDLE_COMPACTION_TEXT,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderTurnId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadAskId,
   ThreadId,
-  type OrchestrationMessageContext,
+  ProviderSessionId,
+  ProviderTurnId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Notification,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -30,21 +33,20 @@ import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
-  askRepliesMessage,
   askReplyMessage,
   formatComposerContextReference,
   withAskReply,
+  askRepliesMessage,
 } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
-
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {

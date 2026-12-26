@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -6,17 +7,14 @@ import {
   type HandoffSwitchItem,
   type SwitchNote,
 } from "@t3tools/client-runtime/handoff";
-import {
-  type EnvironmentId,
-  type OrchestrationV2ModelSwitch,
-  resolveEnvironmentMachineKind,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ModelSwitch } from "@t3tools/contracts/orchestrationV2";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import type { ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
-
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -27,7 +25,6 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
-import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 
 const DIVIDER_LABEL = { flexShrink: 1 } as const;
 
@@ -201,6 +198,17 @@ export function ThreadMovedDivider(props: {
 }
 
 const noHandoffThread = Atom.make(null);
+
+/** Ends a thread that a fork was merged into, until the next message takes the context along. */
+export function PendingMergeBackRow() {
+  const m = useMessages();
+  return (
+    <ThreadContextDivider
+      icon="arrow.triangle.merge"
+      label={m(msg("Context merged back. Your next message will include it."))}
+    />
+  );
+}
 
 export function UserMessageSwitchNote(props: {
   readonly environmentId: EnvironmentId;

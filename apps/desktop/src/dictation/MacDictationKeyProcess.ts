@@ -1,9 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the native key watcher with Node.
 
 import * as NodeChildProcess from "node:child_process";
-
-import type { DictationKey } from "@t3tools/contracts";
-
+import type { DictationKey } from "@t3tools/contracts/settings";
 import type { DictationModifiers } from "./dictationPress.ts";
 
 export type DictationKeyLine =

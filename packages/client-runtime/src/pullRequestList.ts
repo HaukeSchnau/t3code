@@ -1,20 +1,19 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
   resolvePullRequestAuthorFilter,
-  type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
-
-import { pullRequestFilterProjectsByEnvironmentLabels } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
+import { pullRequestFilterProjectsByEnvironmentLabels } from "./pullRequestProjectFilter.ts";
 
 /** Newest update first, parsing each row's time once; an unreadable time sorts as 0. */
 export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(

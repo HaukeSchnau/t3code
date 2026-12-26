@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages, mSource } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -8,25 +9,24 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import {
+  composerSearchQuery,
+  settleComposerSearch,
+} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  PullRequestListInput,
-  ServerProvider,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
@@ -46,11 +46,7 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
-import type { MessageResolver } from "~/i18n/messages";
-import {
-  matchesPullRequestQuery,
-  rankPullRequestMatches,
-} from "../pullRequest/pullRequestList.logic";
+import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -59,9 +55,9 @@ import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
-import { threadOpens } from "~/state/threadOpens";
-
 import { retainPendingComposerMenuItems } from "./composerMenuResults";
+import { threadOpens } from "~/state/threadOpens";
+import type { MessageResolver } from "~/i18n/messages";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
@@ -72,6 +68,7 @@ const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
+const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
@@ -145,7 +142,8 @@ export function useComposerMenuItems({
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
-  const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
+  const pathTriggerQuery =
+    composerTrigger?.kind === "path" ? composerSearchQuery(composerTrigger) : "";
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =
@@ -163,7 +161,7 @@ export function useComposerMenuItems({
   const environmentThreadShells = useVisibleThreadShells(isThreadTrigger);
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
-  useThreadSearch(
+  const { isPending: isThreadSearchPending } = useThreadSearch(
     isThreadTrigger ? [environmentId, ...linkedEnvironments.keys()] : [],
     isPathTrigger ? pathTriggerQuery : pullRequestTriggerQuery,
     { titlesOnly: true },
@@ -262,7 +260,7 @@ export function useComposerMenuItems({
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
 
-  const items = ((): ComposerCommandItem[] => {
+  const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
@@ -272,7 +270,7 @@ export function useComposerMenuItems({
             environmentId,
             linkedEnvironments,
             excludeThreadId: activeThreadId,
-            query: composerTrigger.query,
+            query: pathTriggerQuery,
             now,
             threadOpens,
             describe: describeComposerThread,
@@ -286,7 +284,7 @@ export function useComposerMenuItems({
                 environments: mentionableEnvironments,
                 linkedEnvironments,
                 environmentId,
-                query: composerTrigger.query,
+                query: pathTriggerQuery,
               },
               messages,
             )
@@ -294,21 +292,21 @@ export function useComposerMenuItems({
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
-          query: composerTrigger.query,
+          query: pathTriggerQuery,
         }),
         ...matchComposerProjectItems({
           projects: environmentProjects,
           environmentId,
-          query: composerTrigger.query,
+          query: pathTriggerQuery,
         }).map((item) => ({
           ...item,
           pathKind: "directory" as const,
-          searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
+          searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
         })),
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,
           type: "path" as const,
-          path: entry.path,
+          path: projectPanelPath(entry.path),
           pathKind: entry.kind,
           searchTarget: workspaceEntries.searchedTarget,
           label: basenameOfPath(entry.path).normalize("NFC"),
@@ -326,6 +324,13 @@ export function useComposerMenuItems({
           command: "model",
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
+        },
+        {
+          id: "slash:wrapped",
+          type: "slash-command",
+          command: "wrapped",
+          label: "/wrapped",
+          description: messages(WRAPPED_COMMAND_DESCRIPTION),
         },
         ...(secretAvailable
           ? ([
@@ -572,7 +577,7 @@ export function useComposerMenuItems({
     query: pathTriggerQuery,
     isPending: isLoading,
     entries: workspaceEntries.entries,
-    items,
+    items: results,
   });
   if (
     settled.scope !== scope ||
@@ -580,17 +585,21 @@ export function useComposerMenuItems({
       (settled.isPending ||
         settled.query !== pathTriggerQuery ||
         settled.entries !== workspaceEntries.entries ||
-        settled.items.length !== items.length ||
-        settled.items.some((item, index) => item.id !== items[index]?.id)))
+        settled.items.length !== results.length ||
+        settled.items.some((item, index) => item.id !== results[index]?.id)))
   ) {
     setSettled({
       scope,
       query: pathTriggerQuery,
       isPending: isLoading,
       entries: workspaceEntries.entries,
-      items: isLoading ? [] : items,
+      items: isLoading ? [] : results,
     });
   }
-  const visibleItems = retainPendingComposerMenuItems(settled, scope, items, isLoading);
-  return { items: visibleItems, isLoading, emptyState };
+  const { items, trigger: settledTrigger } = settleComposerSearch({
+    trigger: composerTrigger,
+    results: retainPendingComposerMenuItems(settled, scope, results, isLoading),
+    isPending: workspaceEntries.isPending || isThreadSearchPending,
+  });
+  return { items, settledTrigger, isLoading, emptyState };
 }

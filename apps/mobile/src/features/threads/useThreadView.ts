@@ -8,7 +8,10 @@ import { useState, useSyncExternalStore } from "react";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useEnvironmentShellReadiness } from "../../state/shell";
-import { pendingThreadMessageJump, subscribeThreadMessageJump } from "./threadMessageJump";
+import {
+  pendingThreadMessageJump,
+  subscribeThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
 
 /** Whether an open thread shows its front page or the chat. */
 export function useThreadView(thread: EnvironmentThreadShell | null, findOpen: boolean) {

@@ -1,4 +1,4 @@
-import type { OrchestrationV2PlanStep } from "@t3tools/contracts";
+import type { OrchestrationV2PlanStep } from "@t3tools/contracts/orchestrationV2";
 import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleIcon, ListTodoIcon } from "lucide-react";
 import { useState } from "react";

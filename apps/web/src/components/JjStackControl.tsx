@@ -9,11 +9,12 @@ import {
   type JjStackRow,
   type JjStackView,
 } from "@t3tools/client-runtime/state/vcs";
-import type { EnvironmentId, JjAction, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { JjAction } from "@t3tools/contracts/jj";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { AlertTriangleIcon, ChevronDownIcon, EllipsisIcon, LayersIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
-
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";

@@ -60,6 +60,7 @@ export type LauncherSurfaceKind =
 
 const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   '[data-slot="dialog-popup"]',
+  '[data-slot="media-dialog-popup"]',
   '[data-slot="alert-dialog-popup"]',
   '[data-slot="command-dialog-popup"]',
   '[data-slot="menu-popup"]',

@@ -1,11 +1,7 @@
-import type {
-  ContextBreakdownKind,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ContextBreakdownKind } from "@t3tools/contracts/providerRuntime";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { mSource, msg, type Msg } from "gt-react";
-
 import type { MessageResolver } from "../../i18n/messages";
 import {
   resolveSelectableProviderInstanceEntry,

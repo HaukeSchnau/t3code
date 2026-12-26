@@ -1,4 +1,4 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
@@ -20,18 +20,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import { textDirection } from "~/textDirection";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, LinkIcon, MinusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
-
 import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
@@ -126,7 +123,7 @@ function PendingLinkRequest(props: {
       setDeclining(false),
     );
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      pipe(
+      Function.pipe(
         squashAtomCommandFailure(result),
         (failure) => linkRequestFailureMessage(failure, messages),
         setError,
@@ -147,7 +144,9 @@ function PendingLinkRequest(props: {
             : gt`Link ${{ target }} to this environment`}
         </p>
         {item.reason.trim() ? (
-          <p className="text-body text-muted-foreground">{item.reason}</p>
+          <p dir={textDirection(item.reason)} className="text-body text-muted-foreground">
+            {item.reason}
+          </p>
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg bg-card p-2.5">
@@ -334,7 +333,7 @@ function LinkRequestDialog(props: {
       // The card switches to its answered row once the item updates.
       close();
     } else if (!isAtomCommandInterrupted(result)) {
-      pipe(
+      Function.pipe(
         squashAtomCommandFailure(result),
         (failure) => linkRequestFailureMessage(failure, messages),
         setError,

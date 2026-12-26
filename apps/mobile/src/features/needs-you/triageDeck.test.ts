@@ -1,8 +1,13 @@
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, RunId, ThreadAskId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadAskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { triageDeckThreads, triagePageView } from "./triageDeck";
 

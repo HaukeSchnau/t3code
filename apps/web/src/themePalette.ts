@@ -1,10 +1,9 @@
-import type { EnvironmentTheme } from "@t3tools/contracts";
+import type { EnvironmentTheme } from "@t3tools/contracts/server";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
-
 import type { MessageResolver } from "./i18n/messages";
 import {
   canonicalizeThemeDefinition as canonicalizeSharedThemeDefinition,
@@ -43,7 +42,6 @@ import {
 } from "@t3tools/shared/themeFile";
 import {
   BUILT_IN_THEMES,
-  T3_CODE_CLASSIC_THEME,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
@@ -58,13 +56,13 @@ import {
   type ThemeDefinition,
   type ThemeSyntax,
   type ThemeVariants,
+  T3_CODE_CLASSIC_THEME,
 } from "@t3tools/shared/themePalettes";
 import {
   CONTEXT_CHIP_ACCENTS,
   contextChipColorVariable,
   type ContextChipAccentKind,
 } from "./lib/contextChipAccents";
-
 import {
   markedTextEnglish,
   translatableError,
@@ -323,7 +321,7 @@ function publishedThemeColors(
   const base =
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
-      : getDefaultThemeColors(appearance);
+      : getStandardPaintedThemeColors(appearance);
   return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
 }
 
@@ -504,6 +502,7 @@ export function getStockThemeColors(appearance: ThemeAppearance): ThemeColors {
 function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
   return {
     ...getStockThemeColors(appearance),
+    terminalBackground: STOCK_SHELL_COLORS[appearance].canvas,
     ...(appearance === "light"
       ? { surface: "#f9f9f9", surfaceRaised: "#f6f6f6", messageSurface: "#fdfdfd" }
       : { surface: "#1a1a1a", surfaceRaised: "#161616", messageSurface: "#252525" }),

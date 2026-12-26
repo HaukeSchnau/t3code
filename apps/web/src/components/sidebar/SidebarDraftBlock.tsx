@@ -1,5 +1,6 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -14,7 +15,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, EnvironmentMachineKind, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
@@ -24,7 +25,6 @@ import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.lo
 import { usePendingKeyOwners } from "../chat/pendingKeys";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import { Button } from "../ui/button";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -46,15 +46,16 @@ import {
   sidebarEnvironmentNodes,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useClientSettings } from "../../hooks/useSettings";
 import {
-  resolveSidebarRowLayout,
   resolveSidebarRowLines,
-  sidebarRowItemFlexClassName,
   type SidebarRowLayout,
+  resolveSidebarRowLayout,
+  sidebarRowItemFlexClassName,
   type SidebarRowToken,
   type SidebarRowVisibleLine,
 } from "./sidebarRowLayout";
+import { Button } from "../ui/button";
+import { useClientSettings } from "../../hooks/useSettings";
 
 const EMPTY_COMPOSER_PARTS = {
   prompt: "",

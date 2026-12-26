@@ -1,14 +1,12 @@
+import { MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import {
-  MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-  type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-
 import { latestExecutedRun, latestRootProviderFailure } from "./orchestrationV2ThreadError.ts";
 
 /** Automatic retries after Codex reports the selected model at capacity. */

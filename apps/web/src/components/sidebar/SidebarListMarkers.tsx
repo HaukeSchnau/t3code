@@ -133,7 +133,7 @@ export function SidebarSectionHeader(props: {
   const shelf = props.marker.slice(0, -"-header".length);
   const header = (
     <CollapsibleSectionHeader
-      data-sidebar-row={`shelf:${shelf}`}
+      data-sidebar-row={props.count > 0 ? `shelf:${shelf}` : undefined}
       aria-hidden={props.concealed ? true : undefined}
       tabIndex={props.concealed ? -1 : undefined}
       // A click must not focus the toggle: Chromium shows the focus ring on

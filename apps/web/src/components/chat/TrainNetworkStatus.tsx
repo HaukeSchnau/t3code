@@ -2,11 +2,10 @@ import {
   projectEnvironmentConnectionFreshness,
   type EnvironmentConnectionFreshnessProjection,
 } from "@t3tools/client-runtime/state/connection-freshness";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { CheckCircle2Icon, LoaderCircleIcon, WifiOffIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { T, useMessages, Var } from "gt-react";
-
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";

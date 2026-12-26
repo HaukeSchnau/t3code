@@ -1,9 +1,10 @@
-import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { page, userEvent } from "vite-plus/test/browser";
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { userEvent, page } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
-
-import "~/index.css";
 import { act, render } from "../../../test/render";
+import "~/index.css";
 
 const actions = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -86,21 +87,6 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
     </section>
   ),
 }));
-vi.mock(import("./ProviderSetupSection"), async (original) => ({
-  ...(await original()),
-  ProviderWizardAntigravitySetupStep: (props: {
-    environmentId: string;
-    instanceId: string;
-    onFinish: () => void;
-  }) => (
-    <section aria-label="Antigravity setup step">
-      {props.environmentId}/{props.instanceId}
-      <button type="button" onClick={props.onFinish}>
-        Finish Antigravity setup
-      </button>
-    </section>
-  ),
-}));
 
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 
@@ -139,6 +125,12 @@ async function type(selector: string, value: string) {
   await userEvent.fill(input(selector), value);
   await act(async () => input(selector).blur());
 }
+const choose = (provider: string) =>
+  act(async () =>
+    [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
+      .find((tile) => tile.textContent?.startsWith(provider))!
+      .click(),
+  );
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 
 function setup() {
@@ -157,19 +149,58 @@ describe("AddProviderInstanceDialog environment routing", () => {
       providerInstances: { codex_2: { driver: "codex", enabled: false } },
     });
     await using _screen = await render(dialog());
-    await click("Configure manually");
+    await choose("Codex");
     await click("Next");
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "codex_3",
       instance: {
         driver: "codex",
         enabled: true,
-        displayName: "Codex",
+        displayName: "Codex 3",
         config: { setupMode: "existing" },
       },
     });
+  });
+
+  // regression: #2813 the wizard advanced past an invalid instance id
+  it("opens Advanced on an invalid ID, then keeps a failed save open with its reason", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Advanced");
+    await type("#add-provider-instance-id", "1 bad id");
+    await click("Advanced");
+    await click("Add provider");
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+    expect(button("Advanced").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(input("#add-provider-instance-id"));
+
+    await type("#add-provider-instance-id", "claude_work");
+    await userEvent.fill(input("#add-provider-claudeAgent-binaryPath"), "/opt/claude");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("The settings update failed."),
+    );
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "claude_work",
+      instance: {
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude 2",
+        config: { binaryPath: "/opt/claude" },
+      },
+    });
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+    expect(actions.toast).not.toHaveBeenCalled();
+
+    await click("Back");
+    await click("Next");
+    expect(input("#add-provider-instance-id").value).toBe("claude_work");
   });
 
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
@@ -177,17 +208,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use Kilo Code");
 
-    expect(document.body.textContent).toContain("v4.2.0");
-    const version = [...document.querySelectorAll("[tabindex]")].find(
-      (element) => element.textContent === "v4.2.0",
-    );
-    if (!version) throw new Error("Prepared ACP version is missing");
-    await userEvent.hover(version);
-    await expect.element(page.getByText("binary", { exact: true })).toBeVisible();
-    await click("Continue to sign-in");
+    expect(document.body.textContent).toContain("Version 4.2.0");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "acpRegistry_kilo_code",
@@ -215,18 +239,19 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use local command");
-    await click("Next");
-    expect(document.body.textContent).toContain("Executable is required.");
+    await type("#add-provider-label", "Deepseek Harness");
+    await click("Add provider");
+    expect(document.body.textContent).toContain("Enter the command that starts the agent.");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
 
-    await type('input[id^="add-provider-acpRegistry-manual-"][id$="-commandPath"]', "dsh");
+    await type("#add-provider-command-commandPath", "dsh");
     const commandArgs = ["--profile", "acp", " literal $(value) ; ", ""];
     for (const [index, argument] of commandArgs.entries()) {
       await click("Add argument");
       if (argument) await type(`input[aria-label="Argument ${index + 1}"]`, argument);
     }
+    await click("Advanced");
     await click("Add variable");
     await type('input[aria-label="Environment variable name 1"]', "DSH_PROFILE");
     await act(async () =>
@@ -237,9 +262,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         .click(),
     );
     await type('input[aria-label="Environment variable value 1"]', "work");
-    await click("Next");
-    await type("#add-provider-label", "Deepseek Harness");
-    await click("Add instance");
+    await click("Add provider");
 
     expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
@@ -256,10 +279,14 @@ describe("AddProviderInstanceDialog environment routing", () => {
       },
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+    expect(actions.toast).toHaveBeenCalledWith({
+      type: "success",
+      title: "Deepseek Harness added",
+    });
     expect(signInStep()).toBeNull();
   });
 
-  it("advances Antigravity into the in-dialog setup step and keeps the footer visible at 600px and 900px heights", async () => {
+  it("continues Antigravity to its setup in the dialog and keeps the footer visible at 600px and 900px heights", async () => {
     setup();
     await page.viewport(1024, 600);
     await using _screen = await render(dialog());
@@ -272,24 +299,19 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(cancelAt600.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(900);
 
     await page.viewport(1024, 600);
-    await userEvent.click(page.getByRole("radio", { name: "Antigravity" }));
+    await choose("Antigravity");
     await click("Next");
-    await click("Next");
-    await click("Continue to setup");
+    await click("Add provider");
 
-    expect(settingsHooks.mutate).toHaveBeenCalledWith({
-      operation: "create",
-      instanceId: "antigravity",
-      instance: {
-        driver: ProviderDriverKind.make("antigravity"),
-        enabled: true,
-        displayName: "Antigravity",
-      },
-    });
+    expect(settingsHooks.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "create",
+        instance: expect.objectContaining({ driver: ProviderDriverKind.make("antigravity") }),
+      }),
+    );
     expect(actions.onOpenChange).not.toHaveBeenCalled();
-    const setupStep = document.querySelector('[aria-label="Antigravity setup step"]');
-    expect(setupStep?.textContent).toContain("remote-device/antigravity");
-    await click("Finish Antigravity setup");
+    expect(signInStep()?.textContent).toContain("remote-device/antigravity");
+    await click("Finish sign-in");
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 
@@ -297,19 +319,16 @@ describe("AddProviderInstanceDialog environment routing", () => {
     setup();
     await page.viewport(1024, 600);
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use local command");
+    await click("Advanced");
 
     const header = document.querySelector<HTMLElement>('[data-slot="dialog-header"]')!;
     const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!;
     const viewport = document.querySelector<HTMLElement>(
       '[data-slot="dialog-popup"] [data-slot="scroll-area-viewport"]',
     )!;
-    const cancel = page.getByRole("button", { name: "Cancel" });
-    const next = page.getByRole("button", { name: "Next" });
-
-    await expect.element(cancel).toBeVisible();
-    await expect.element(next).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Back" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Add provider" })).toBeVisible();
     expect(header.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
     expect(footer.getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
     expect(viewport.contains(header)).toBe(false);

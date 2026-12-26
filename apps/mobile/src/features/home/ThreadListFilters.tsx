@@ -5,12 +5,12 @@ import { Chip } from "../../components/ui/Chip";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { THREAD_LIST_SIDEBAR_ROW_STYLE } from "../threads/thread-list-row-appearance";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { useEnvironmentModeMenu } from "../connection/environmentModes";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
+import { useEnvironmentModeMenu } from "../connection/environmentModes";
 
 export function ThreadListFilters(props: {
   /** One pill per world, and one for threads outside them (patches/worlds.md). */

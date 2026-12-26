@@ -1,18 +1,20 @@
 /** Surface tabs work without an open chat. Workspace refreshes and composer actions become available
  * through this bridge only while that chat is mounted. */
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { PreviewAnnotationPayload, ScopedThreadRef } from "@t3tools/contracts";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-
 import type { PersistentTerminalLaunchContext } from "../components/ThreadTerminalSurfaces";
 import type { AttachPreviewFile } from "../components/media/mediaContent";
 import type { ComposerImageAttachment } from "../composerDraftStore";
+import type { ThreadWorkspace } from "../hooks/useWorkspaceRevision";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 
 export interface ThreadChatBridge {
-  readonly workspaceMutationId: string | null;
-  /** What the diff is read under, as the Changes totals are; see `useWorkspaceRevision`. */
-  readonly workspaceRevision: string | null;
+  /** The tabs read the mutation id under it themselves, as each finished tool changes the id. */
+  readonly workspace: ThreadWorkspace;
+  /** Git's head, which Files also reads under. */
+  readonly filesHead: string | null;
   /** The chat can send now (not loading, connecting or mid-send). */
   readonly sendReady: boolean;
   readonly sendAnnotation: (

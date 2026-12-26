@@ -4,7 +4,8 @@ import {
   type ThreadView,
 } from "@t3tools/client-runtime/state/front-page";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef, ThreadFrontPage as FrontPage } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadFrontPage as FrontPage } from "@t3tools/contracts/threadFrontPage";
 import { HTML_RENDER_MIN_HEIGHT } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -22,10 +23,10 @@ import {
   useKeyboardState,
 } from "react-native-keyboard-controller";
 import Animated, { type SharedValue, useAnimatedStyle } from "react-native-reanimated";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useQuietVisibleTurnItemsValue } from "../../state/use-thread-detail";
 import { HtmlRenderInViewContext } from "../pages/pagePresentation";
 import { ThreadHtmlRender } from "./HtmlRenderWebView";
 import { LinkRequestCard } from "./LinkRequestCard";
@@ -80,6 +81,15 @@ export function ThreadViewSwitch(props: {
 
 const readerPlaces = new Map<string, number>();
 
+/** The secrets and links the agent waits for. Tool calls leave them equal, so the page stays put. */
+const selectPendingCards = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
+  rows.filter(
+    ({ item, visibility }) =>
+      visibility === "local" &&
+      ((item.type === "secret_request" && item.secretStatus === "pending") ||
+        (item.type === "link_request" && item.linkStatus === "pending")),
+  );
+
 /**
  * The page a thread's agent keeps current, in place of the conversation. A new version loads behind
  * the one on screen and takes its place once drawn. What the agent stopped for stands above it:
@@ -88,7 +98,6 @@ const readerPlaces = new Map<string, number>();
 export function ThreadFrontPage(props: {
   readonly threadRef: ScopedThreadRef;
   readonly frontPage: FrontPage;
-  readonly items: ReadonlyArray<ThreadStructureVisibleTurnItem>;
   readonly usesAutomaticContentInsets: boolean;
   /** How far the bar lies over the top of the page. */
   readonly topInset: number;
@@ -100,6 +109,7 @@ export function ThreadFrontPage(props: {
 }) {
   const { environmentId, threadId } = props.threadRef;
   const { frontPage } = props;
+  const pendingCards = useQuietVisibleTurnItemsValue(props.threadRef, selectPendingCards);
   const [shown, setShown] = useState(frontPage);
   const [heights, setHeights] = useState<Readonly<Record<string, number>>>({});
   const [width, setWidth] = useState<number | null>(null);
@@ -193,9 +203,8 @@ export function ThreadFrontPage(props: {
         style={{ maxWidth: props.maxWidth }}
         onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
       >
-        {props.items.map((projectedItem) => {
-          const { item, visibility } = projectedItem;
-          if (visibility !== "local") return null;
+        {pendingCards.map((projectedItem) => {
+          const { item } = projectedItem;
           const card = { environmentId, iconColor: props.iconColor };
           if (item.type === "secret_request" && item.secretStatus === "pending") {
             return (

@@ -1,4 +1,4 @@
-import type { ThreadFrontPage } from "@t3tools/contracts";
+import type { ThreadFrontPage } from "@t3tools/contracts/threadFrontPage";
 
 /** What an open thread shows: the page its agent keeps current, or the conversation. */
 export type ThreadView = "page" | "chat";

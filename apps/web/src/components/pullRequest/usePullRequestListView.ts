@@ -12,23 +12,19 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestInvolvement,
-  type PullRequestListFilters,
-  type PullRequestListResult,
-  type PullRequestListState,
-} from "@t3tools/contracts";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestInvolvement,
+  PullRequestListFilters,
+  PullRequestListResult,
+  PullRequestListState,
+} from "@t3tools/contracts/pullRequest";
 import { useEffect, useState } from "react";
-
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
+import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   applyPullRequestOverrides,
-  displayPullRequestGroups,
   findProjectForRepository,
   findScopedProject,
   matchesPullRequestFilters,
@@ -41,20 +37,19 @@ import {
   type PullRequestDiffStats,
   type PullRequestGroup,
   type PullRequestListOverride,
+  displayPullRequestGroups,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
-import {
-  boundPullRequestFilterText,
-  type PullRequestListPreferences,
-  type PullRequestListSort,
-} from "./pullRequestListPreferences";
-import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
+import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
 import {
   pullRequestFilterProjects,
   pullRequestProjectFilterQueries,
 } from "@t3tools/client-runtime/pull-request-project-filter";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
+import { boundPullRequestFilterText } from "./pullRequestListPreferences";
 import { SORT_OPTIONS } from "./pullRequestListOptions";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
   readonly selectedUrl?: string | undefined;

@@ -1,26 +1,22 @@
 import {
-  type HtmlRenderHost,
   HtmlRenderHostRefusal,
-  type HtmlRenderPick,
   makeHtmlRenderHost,
+  type HtmlRenderHost,
+  type HtmlRenderPick,
 } from "@t3tools/client-runtime/html-render";
 import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  HtmlRenderState,
-  OrchestrationMessageContext,
-  ThreadId,
-} from "@t3tools/contracts";
-import { getMessages, msg } from "gt-react";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderState } from "@t3tools/contracts/htmlRender";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
+import { getMessages, msg } from "gt-react";
 import { type RefObject, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-
 import { requestConfirmAnswer } from "~/confirmDialog";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useStableCallback } from "~/hooks/useStableCallback";
 
 /** What a page shown in a thread may reach through `window.t3`. */
 export interface HtmlRenderPageBridge {

@@ -1,6 +1,8 @@
-import { type OrchestrationV2Run, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-
 import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
 
 const MAX_ENTRIES = 10;

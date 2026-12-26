@@ -1,9 +1,9 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import type { EnvironmentId, VcsStatusResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { T, useGT, plural, part } from "gt-react";
 import { FileDiffIcon, GitBranchIcon, GitBranchPlusIcon } from "lucide-react";
 import { type SetStateAction, useId, useRef, useState } from "react";
-
 import { cn } from "~/lib/utils";
 import { DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { DialogSubmitKbd, isDialogSubmitShortcut } from "./DialogSubmitShortcut";
@@ -166,7 +166,7 @@ export function GitCommitDialog({
   const gt = useGT();
   const branchFieldId = useId();
   const messageFieldId = useId();
-  const [commitMessage, setCommitMessage] = useState("");
+  const [commitMessage, setCommitMessage] = useState(retainedMessage);
   const [uncontrolledExcludedFiles, setUncontrolledExcludedFiles] = useState<ReadonlySet<string>>(
     () => new Set(),
   );

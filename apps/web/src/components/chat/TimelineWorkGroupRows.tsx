@@ -1,74 +1,37 @@
-import { T, useGT, useMessages, plural, part, select } from "gt-react";
 import {
   type WorkEntryIconName,
   toolGroupSummaryIconName,
   workEntryIconName,
 } from "@t3tools/client-runtime/work-log/entry-icon";
-import {
-  sliceThoughtPreviewSource,
-  thoughtPreviewDirection,
-  thoughtPreviewMarkdown,
-} from "./TimelineWorkEntryRow.logic";
-import {
-  TimelineApprovalCtx,
-  type TimelinePendingRequest,
-  type TimelineRow,
-  TimelineRowActivityCtx,
-  TimelineRowCtx,
-  type TimelineWorkEntry,
-  WorkGroupViewCtx,
-  type WorkGroupViewedImage,
-} from "./timelineRowContext";
-import { V2SubagentGroup } from "./TimelineV2EventRow";
-import {
-  ApprovalWorkEntryRow,
-  ReasoningTraceContent,
-  SimpleWorkEntryRow,
-  ThreadReadLabel,
-  threadReadLabel,
-  useThreadReadTarget,
-  ViewedImagesStrip,
-} from "./TimelineWorkEntryRow";
-import {
-  ActivityShimmerOverlay,
-  MESSAGE_HEADING_LEVEL,
-  SlashCommandChip,
-  WORKING_BAR_CLASS_NAME,
-  WorkFoldCaret,
-  WorkFoldToggle,
-  WorkingBarChip,
-  WorkingBarControl,
-  useCarriedTextFade,
-} from "./TimelineRowParts";
-import {
-  ToolActivityIconView,
-  failedToolIconClassName,
-  toolIconAcceptsTint,
-} from "./TimelineToolActivityIcon";
-import { formatWorkingTimer, formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { WorkLogButton, WorkLogList, WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
-import { type ToolActivityIcon, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImages,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
+import { type OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
+import { commandRunsTests } from "@t3tools/shared/toolOutput";
+import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import { T, useGT, useMessages, plural, part, select } from "gt-react";
 import {
   memo,
   use,
-  useEffect,
   useLayoutEffect,
-  useReducer,
   useRef,
   useState,
-  type ComponentProps,
   type ReactNode,
+  useEffect,
+  useReducer,
+  type ComponentProps,
 } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
@@ -92,9 +55,6 @@ import {
   CalendarClockIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
 import { getVirtualizedScrollFadeClassName, ScrollArea } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -106,11 +66,57 @@ import {
   type WorkingWindow,
   type WorkingWindowItem,
 } from "./MessagesTimeline.logic";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { WorktreeSetupRows } from "./WorktreeSetupCard";
-import { RunningFor } from "./RunningFor";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { cn } from "~/lib/utils";
 import { textDirection, type TextDirection } from "~/textDirection";
+import {
+  TimelineRowCtx,
+  TimelineRowActivityCtx,
+  WorkGroupViewCtx,
+  type WorkGroupViewedImage,
+  type TimelineWorkEntry,
+  type TimelineRow,
+  TimelineApprovalCtx,
+  type TimelinePendingRequest,
+} from "./timelineRowContext";
+import { ProviderStartingIcon } from "./ProviderStartingIcon";
+import {
+  ActivityShimmerOverlay,
+  MESSAGE_HEADING_LEVEL,
+  SlashCommandChip,
+  WORKING_BAR_CLASS_NAME,
+  WorkFoldCaret,
+  WorkFoldToggle,
+  WorkingBarChip,
+  WorkingBarControl,
+  useCarriedTextFade,
+} from "./TimelineRowParts";
+import {
+  failedToolIconClassName,
+  toolIconAcceptsTint,
+  ToolActivityIconView,
+} from "./TimelineToolActivityIcon";
+import {
+  useThreadReadTarget,
+  threadReadLabel,
+  ThreadReadLabel,
+  ReasoningTraceContent,
+  SimpleWorkEntryRow,
+  ApprovalWorkEntryRow,
+  ViewedImagesStrip,
+} from "./TimelineWorkEntryRow";
+import {
+  sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
+  thoughtPreviewMarkdown,
+} from "./TimelineWorkEntryRow.logic";
+import { formatWorkingTimerNow, formatWorkingTimer } from "./TimelineWorkGroupRows.logic";
+import { useMcpServerIcon } from "./McpServerIconsContext";
+import { V2SubagentGroup } from "./TimelineV2EventRow";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { RunningFor } from "./RunningFor";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { markdownPlainText } from "./timelineMinimapItems";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
@@ -119,15 +125,10 @@ import {
   skillInstructionsOpener,
   skillPopoverDescription,
 } from "./SkillInlineText";
-import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { useAssistantMessageText } from "../../state/entities";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { presentSlashCommand } from "./timelineSlashCommands";
-import { commandRunsTests } from "@t3tools/shared/toolOutput";
 import { DiffStatBlocks } from "./DiffStatLabel";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { ProviderStartingIcon } from "./ProviderStartingIcon";
-import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,

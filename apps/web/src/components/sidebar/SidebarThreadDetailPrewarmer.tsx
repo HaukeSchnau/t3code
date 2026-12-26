@@ -1,5 +1,5 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEnvironmentThreadMount } from "../../state/threads";
 import { getSidebarThreadIdsToPrewarm } from "../Sidebar.logic";
 

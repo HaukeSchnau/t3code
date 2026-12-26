@@ -1,16 +1,14 @@
 import { T, useGT } from "gt-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { parseUrl } from "@t3tools/shared/url";
 import { Globe, Link } from "lucide-react";
-
 import type { BrowserHistoryEntry } from "~/browserHistoryStore";
 import { Button } from "~/components/ui/button";
 import { LabeledSection } from "~/components/ui/labeled-section";
-
-import { PreviewEmptyHero } from "./PreviewEmptyHero";
 import { PreviewLocalServerCard } from "./PreviewLocalServerCard";
 import { PreviewRecentUrlCard } from "./PreviewRecentUrlCard";
 import { useDiscoveredLocalServers } from "./useDiscoveredLocalServers";
+import { PreviewEmptyHero } from "./PreviewEmptyHero";
 
 interface Props {
   environmentId: EnvironmentId;

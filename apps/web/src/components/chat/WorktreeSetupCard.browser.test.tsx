@@ -1,7 +1,7 @@
-import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-
 import { render } from "../../../test/render";
 import { WorktreeSetupRows } from "./WorktreeSetupCard";
 

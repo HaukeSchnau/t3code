@@ -12,18 +12,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  TaskFolder,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { FolderGitIcon, PinOffIcon, PlusIcon } from "lucide-react";
 import { useMessages, msg, T, useGT } from "gt-react";
-import { memo, useRef, useState } from "react";
-
+import { memo, useState, useRef } from "react";
 import { textDirection } from "~/textDirection";
 import { useQuietThreadProjection } from "~/state/entities";
 import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
@@ -31,18 +27,16 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsEnvironment } from "~/state/vcs";
 import { useThreadRepositoryPins, useThreadRepositoryPinsStore } from "~/threadRepositoryPinsStore";
-
 import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useDiffTotalFormat } from "./DiffStatLabel";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 interface ThreadRepositorySectionsProps {
   environmentId: EnvironmentId;
@@ -92,19 +86,20 @@ const RepositorySection = memo(function RepositorySection(props: {
   const [menuOpen, setMenuOpen] = useState(false);
   const gt = useGT();
   const formatDiffTotal = useDiffTotalFormat();
-
-  const subtitle =
+  const detail =
     summary === null
       ? (status.error ?? "")
       : !summary.isRepository
         ? gt`Not a Git repository`
         : (summary.branch ?? gt`Detached HEAD`);
+  const detailDir = summary?.isRepository && summary.branch !== null ? "ltr" : "auto";
+
   const hasDiff = summary?.isRepository === true && summary.changedFiles > 0;
   const hasPr = summary?.isRepository === true && summary.pullRequest !== null;
   const hasMenu = props.showActions || props.removable;
   const rowAriaLabel = [
     props.name,
-    subtitle,
+    detail,
     hasPr && summary?.pullRequest ? `#${summary.pullRequest.number}` : null,
     hasDiff && summary
       ? gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`
@@ -182,10 +177,10 @@ const RepositorySection = memo(function RepositorySection(props: {
                 </span>
               ) : null}
             </span>
-            {subtitle || hasPr ? (
+            {detail || hasPr ? (
               <span className="flex min-w-0 items-baseline gap-1.5 leading-4 text-muted-foreground">
-                <span dir="ltr" className="min-w-0 truncate">
-                  {subtitle}
+                <span dir={detailDir} className="min-w-0 truncate">
+                  {detail}
                 </span>
                 {hasPr && summary?.pullRequest ? (
                   <span className="ms-auto shrink-0 tabular-nums">
@@ -198,7 +193,11 @@ const RepositorySection = memo(function RepositorySection(props: {
         </TooltipTrigger>
         <TooltipPopup side="left">
           <span className="block">{props.name}</span>
-          {subtitle ? <span className="block text-muted-foreground">{subtitle}</span> : null}
+          {detail ? (
+            <span dir={detailDir} className="block text-muted-foreground">
+              {detail}
+            </span>
+          ) : null}
         </TooltipPopup>
       </Tooltip>
       {hasMenu ? (

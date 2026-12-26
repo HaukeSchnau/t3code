@@ -3,17 +3,14 @@ import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
-  type RuntimeRequestId,
-  type ThreadAsk,
-  type ThreadId,
-  type ThreadOpenAsk,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type RuntimeRequestId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadAsk, type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import type { NewSubject } from "./NeedsYouLedger.ts";
 
@@ -50,6 +47,10 @@ export const arrivedWith = (subject: Pick<NewSubject, "at">, shell: Pick<Shell, 
 /** Threads the user's lists show: not subagents, side chats or tasks delegated from elsewhere. */
 export const isTopLevel = (shell: Pick<Shell, "lineage" | "delegatedFrom">) =>
   isListedThreadLineage(shell.lineage) && !isDelegatedAppThread(shell);
+
+/** A finished side chat alerts like a listed thread; its requests reach the user on its parent. */
+export const announcesRunEnds = (shell: Pick<Shell, "lineage" | "delegatedFrom">) =>
+  isTopLevel(shell) || shell.lineage.sideChat === true;
 
 /** A request the thread waits on: its own, or one of its child threads' attributed to it. */
 export interface NeedsYouRequest {

@@ -6,24 +6,31 @@ import { Pressable } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
-import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
-import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useLinkedThreadReach } from "../../state/linkedThread";
+import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
-import { SubagentTimelineRow } from "./SubagentRow";
-import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
-import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import { useLinkedThreadReach } from "../../state/linkedThread";
 import { WorkLogBlock, WorkLogPressable, WorkLogRows } from "./work-log-layout";
+import { useOpenThreadInspector } from "./thread-inspector-navigation";
+import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { SubagentTimelineRow } from "./SubagentRow";
 
 type AgentTiming = Pick<OrchestrationV2Subagent, "status" | "startedAt" | "completedAt">;
 
-function SubagentElapsed({ agent }: { readonly agent: AgentTiming }) {
+function SubagentElapsed({
+  environmentId,
+  agent,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly agent: AgentTiming;
+}) {
   const nowMs = useVisibleElapsedClock(
+    environmentId,
     isActiveSubagentStatus(agent.status) && agent.startedAt
       ? DateTime.toEpochMillis(agent.startedAt)
       : null,
@@ -124,7 +131,7 @@ export function ThreadSubagentGroup(props: {
                 environmentId={props.environmentId}
                 subagent={agent}
                 canOpenRemote={target !== null}
-                elapsed={<SubagentElapsed agent={agent} />}
+                elapsed={<SubagentElapsed environmentId={props.environmentId} agent={agent} />}
               />
             </WorkLogPressable>
           );

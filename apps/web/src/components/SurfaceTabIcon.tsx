@@ -4,17 +4,13 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewSessionSnapshot,
-  ProjectId,
-  PullRequestState,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, useMessages } from "gt-react";
 import { surfaceTabTitle } from "../layout/surfaceTabLabels";
 import {
@@ -28,7 +24,6 @@ import {
   TerminalSquare,
   WorkflowIcon,
 } from "lucide-react";
-
 import { AndroidIcon, AppleIcon } from "~/components/Icons";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { useTheme } from "~/hooks/useTheme";
@@ -46,7 +41,6 @@ import {
 import type { MessageResolver } from "~/i18n/messages";
 import { issueEnvironment } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
-
 import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";

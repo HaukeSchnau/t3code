@@ -1,13 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { create } from "zustand";
-
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import {
-  type PreviewMiniPlayerSize,
   type PreviewMiniPlayerSource,
   type PreviewMiniPlayerState,
   previewMiniPlayerSourceKey,
@@ -17,16 +15,23 @@ import { useThreadPreviewState } from "~/previewStateStore";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
 import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamScreen";
-import { resolveDeviceMiniPlayerSourceSize } from "./previewMiniPlayerLayout";
+import {
+  type PreviewMiniPlayerSourceSize,
+  resolveDeviceMiniPlayerSourceSize,
+} from "./previewMiniPlayerLayout";
 
-// Browser streams fit inside the design's 320 x 200 frame; device frames keep their screen ratio.
+// A browser page fits inside the design's 320 x 200 frame, its control bar below; device frames keep their screen ratio.
 const BROWSER_MINI_PLAYER_FRAME_SIZE = { width: 320, height: 200 } as const;
 
+// The control bar's last measured height. Kept across players and threads, since it rarely differs:
+// a player that opens again starts at the right size, and an unchanged report renders nothing.
+export const useControlBarHeight = create<number>(() => 0);
+
 // The source size a resize in progress lays the frame out from, so a source that changes shape
-// under a held handle cannot resize the player by itself. Same single slot as above.
+// under a held handle cannot resize the player by itself. Same single slot as the streamed size.
 export const useHeldSourceSize = create<{
   readonly key: string;
-  readonly source: PreviewMiniPlayerSize;
+  readonly source: PreviewMiniPlayerSourceSize;
 } | null>(() => null);
 
 const NO_DEVICE_SCREEN_ATOM = Atom.make<DeviceScreenSize | null>(null).pipe(
@@ -57,7 +62,8 @@ export function useBrowserMiniPlayerSource(
     threadRef !== null &&
     snapshot?.runtime === "server" &&
     !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot);
-  const sourceSize = BROWSER_MINI_PLAYER_FRAME_SIZE;
+  const barHeight = useControlBarHeight((height) => (serverTab ? height : 0));
+  const sourceSize: PreviewMiniPlayerSourceSize = { ...BROWSER_MINI_PLAYER_FRAME_SIZE, barHeight };
   return { serverEpoch: previewState.serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize };
 }
 

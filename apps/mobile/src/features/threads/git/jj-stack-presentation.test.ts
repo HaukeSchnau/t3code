@@ -1,6 +1,5 @@
-import type { JjStackEntry, JjStatus } from "@t3tools/contracts";
+import type { JjStackEntry, JjStatus } from "@t3tools/contracts/jj";
 import { describe, expect, it } from "vite-plus/test";
-
 import { jjPushState, jjStackViewFromStatus } from "./jj-stack-presentation";
 
 const entry = (overrides: Partial<JjStackEntry>): JjStackEntry => ({

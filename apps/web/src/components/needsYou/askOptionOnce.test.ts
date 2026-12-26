@@ -1,6 +1,5 @@
-import { ThreadAskId } from "@t3tools/contracts";
+import { ThreadAskId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-
 import { failAskOption, startAskOption } from "./askOptionOnce";
 
 describe("startAskOption", () => {

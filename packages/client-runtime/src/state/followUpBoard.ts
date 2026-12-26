@@ -4,8 +4,7 @@ import type {
   FollowUpMap,
   FollowUpMapNode,
   FollowUpPriority,
-} from "@t3tools/contracts";
-
+} from "@t3tools/contracts/followUps";
 import { isClaimablePart, isFollowUpClosed } from "./followUps.ts";
 
 /**

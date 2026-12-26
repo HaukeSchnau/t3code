@@ -1,8 +1,7 @@
 import type { PeerFanOut } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildOidcSignInUrl } from "@t3tools/shared/remote";
 import { useEffect, useEffectEvent } from "react";
-
 import { findPeerSignIns } from "./connection/onboarding";
 import { canSignInWithOidc } from "./oidcSignIn";
 import { useConnectedEnvironmentIds } from "./state/environments";

@@ -1,11 +1,11 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { groupHtmlRenderPages } from "@t3tools/client-runtime/state/html-render";
-import type { EnvironmentId, HtmlRenderPage, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderPage } from "@t3tools/contracts/htmlRenderPages";
 import * as Haptics from "expo-haptics";
 import { T, useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";

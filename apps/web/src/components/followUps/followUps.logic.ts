@@ -1,14 +1,13 @@
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FollowUp,
-  FollowUpPriority,
   FollowUpStatus,
   FollowUpThreadRef,
-} from "@t3tools/contracts";
+  FollowUpPriority,
+} from "@t3tools/contracts/followUps";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg, type Msg } from "gt-react";
-
 import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { formatUpcomingTimestamp } from "../../timestampFormat";

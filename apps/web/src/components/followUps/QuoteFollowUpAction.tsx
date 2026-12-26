@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssistantCitation, MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { ListTodoIcon } from "lucide-react";
 import { useState } from "react";
-
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
 import { Button } from "../ui/button";

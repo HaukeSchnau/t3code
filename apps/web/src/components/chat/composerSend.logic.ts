@@ -1,10 +1,10 @@
-import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
-import type { RuntimeRequestId } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
+import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
 export function composerDraftContentChanged(

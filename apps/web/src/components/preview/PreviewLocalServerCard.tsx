@@ -1,10 +1,8 @@
-import { msg, useGT, useMessages } from "gt-react";
-import { ArrowUpRight } from "lucide-react";
-
+import { msg, useMessages, useGT } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-import { Button } from "~/components/ui/button";
-
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
+import { ArrowUpRight } from "lucide-react";
+import { Button } from "~/components/ui/button";
 
 interface Props {
   server: PreviewableServer;

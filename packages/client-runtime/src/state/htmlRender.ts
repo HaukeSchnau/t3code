@@ -1,12 +1,10 @@
-import {
-  type EnvironmentId,
-  type HtmlRenderPage,
-  type HtmlRenderSubscriptionEvent,
-  type ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type HtmlRenderPage } from "@t3tools/contracts/htmlRenderPages";
+import { type HtmlRenderSubscriptionEvent } from "@t3tools/contracts/htmlRender";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,

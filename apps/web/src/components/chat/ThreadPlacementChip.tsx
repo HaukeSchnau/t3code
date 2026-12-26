@@ -1,6 +1,5 @@
-import type { ThreadPlacement } from "@t3tools/contracts";
+import type { ThreadPlacement } from "@t3tools/contracts/placement";
 import { useGT } from "gt-react";
-
 import { MachineRoom } from "../MachineRoom";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";

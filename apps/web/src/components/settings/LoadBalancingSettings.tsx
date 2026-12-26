@@ -1,17 +1,17 @@
-import { AuthSettingsWriteScope, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
-
+import type { EnvironmentPresentation } from "~/state/environments";
 import { usePlacementAgentLimits, usePlacementWeights } from "~/hooks/useLoadBalancedEnvironment";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
-import type { EnvironmentPresentation } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
-import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { SettingsNote } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { Input } from "../ui/input";
+import { SettingsNote } from "./settingsLayout";
+import { useState } from "react";
 
 const preferences = [
   { value: 100, label: msg("Prefer") },

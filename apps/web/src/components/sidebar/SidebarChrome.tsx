@@ -1,26 +1,24 @@
-import { AppWindowIcon, ArrowLeftIcon, ListTodoIcon } from "lucide-react";
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { ArrowLeftIcon, GiftIcon, AppWindowIcon, ListTodoIcon } from "lucide-react";
+import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
-
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { hasMcpFailuresAtom } from "../../state/presentation";
+import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
-import { observeResize } from "../../lib/observeResize";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
-  useSidebarStageBackdropVariant,
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
+  useSidebarStageBackdropVariant,
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
-import { StatusDot } from "../ui/status-dot";
-import { T3Wordmark } from "../T3Wordmark";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -29,19 +27,21 @@ import {
   SidebarTrigger,
   useSidebarMobile,
 } from "../ui/sidebar";
+import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
+import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+import { SidebarEnvironmentModeMenu } from "./SidebarEnvironmentModeMenu";
+import { SidebarNeedsYouStalledWarning } from "./SidebarNeedsYouStalledWarning";
+import { observeResize } from "../../lib/observeResize";
+import { StatusDot } from "../ui/status-dot";
 import { beginLayoutContentDrag } from "../../layout/layoutDrag";
 import { useOpenLayoutPage } from "../../layout/pageNavigation";
 import { WORKSPACE_PAGE_REGISTRY } from "../../layout/pageRegistry";
 import { WORKSPACE_TAB_PAGE_KINDS, type WorkspaceTabPageKind } from "../../layout/pageRoutes";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
-import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
-import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-import { SidebarEnvironmentModeMenu } from "./SidebarEnvironmentModeMenu";
-import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
-import { SidebarNeedsYouStalledWarning } from "./SidebarNeedsYouStalledWarning";
-import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
-import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 
 const SIDEBAR_BRAND_OFFSET = "ml-[var(--workspace-titlebar-content-left)]";
 
@@ -183,9 +183,11 @@ function SidebarUtilityItem({
   onPointerDown?: ((event: ReactPointerEvent) => void) | undefined;
 }) {
   return (
+    // Shrinks only when the footer row runs out of room.
     <SidebarHeaderIconButton
       label={label}
       size="footer"
+      className="min-w-0 shrink"
       onClick={onClick}
       onPointerDown={onPointerDown}
     >
@@ -205,6 +207,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const isWrappedUnopened = useWrappedUnopened();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const pageAvailable: Record<WorkspaceTabPageKind, boolean> = {
     "pull-requests": usePullRequestsSupported() && !hiddenEntries.includes("pullRequests"),
@@ -240,6 +243,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handleWrappedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -259,8 +267,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         // Keep the utilities in the design's compact, icon-only row.
-        <SidebarMenuItem className="shrink-0">
-          <div className="flex gap-1">
+        <SidebarMenuItem className="min-w-0">
+          <div className="flex min-w-0 gap-1">
             <SidebarUtilityItem
               icon={
                 <>
@@ -304,6 +312,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 onClick={handleUsageClick}
               />
             ) : null}
+            <SidebarUtilityItem
+              icon={
+                <>
+                  <GiftIcon className="size-4" />
+                  {isWrappedUnopened ? (
+                    <span className="absolute right-1 top-1 flex">
+                      <StatusDot tone="info" size="md" />
+                    </span>
+                  ) : null}
+                </>
+              }
+              label={gt`Wrapped 2026`}
+              onClick={handleWrappedClick}
+            />
           </div>
         </SidebarMenuItem>
       )}

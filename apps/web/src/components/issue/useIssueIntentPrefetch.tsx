@@ -1,12 +1,10 @@
 import { useAtomMount } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import type { IssueRef } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import type { IssueRef } from "@t3tools/contracts/issue";
 import { useImperativeHandle, useRef, type Ref } from "react";
-
 import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { issueEnvironment } from "~/state/issues";
-
 import type { IssueRowTarget } from "./IssueRow";
 
 export function issuePanelReference(

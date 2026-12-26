@@ -1,18 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { FileCode2Icon, WorkflowIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
-
-import { contextMenuSourceOf } from "../../contextMenuSource";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
-import { useLayoutPane } from "../../layout/layoutPaneContext";
-import { useLayoutPageLocation } from "../../layout/pageNavigation";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
+import { useFileCopy } from "../files/useFileCopy";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -27,8 +25,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { PANE_BODY_UNDER_HEADER_CLASS, PaneNotch } from "../PaneNotch";
-import { SettingsPaneHeader, SettingsTabNotch } from "../settings/SettingsTabNotch";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -42,9 +38,15 @@ import {
   toggleWorkflowPaneTab,
   type WorkflowPaneState,
 } from "./workflowPane.logic";
+import { contextMenuSourceOf } from "../../contextMenuSource";
+import { useLayoutPane } from "../../layout/layoutPaneContext";
+import { useLayoutPageLocation } from "../../layout/pageNavigation";
+import { PANE_BODY_UNDER_HEADER_CLASS, PaneNotch } from "../PaneNotch";
+import { SettingsPaneHeader, SettingsTabNotch } from "../settings/SettingsTabNotch";
 import { workflowsSearchFromUrl, type WorkflowsSearch } from "./workflowsSearch.logic";
 
 const COPY_PATH = "copy-path";
+const COPY_FILE = "copy-file";
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
@@ -151,6 +153,7 @@ export function WorkflowsPage() {
       : serverEnvironment.workflowDefinition({ environmentId: fileEnvironmentId, input: {} }),
   );
   const fileMenu = useFileContextMenu(fileEnvironmentId);
+  const copyFile = useFileCopy(fileEnvironmentId);
   /** What a right click on the open file's name offers: its path, and the editors on that machine. */
   const showFileMenu = (event: MouseEvent) => {
     const api = readLocalApi();
@@ -165,15 +168,17 @@ export function WorkflowsPage() {
     };
     void api.contextMenu
       .show(
-        [{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)],
-        {
-          x: event.clientX,
-          y: event.clientY,
-        },
+        [
+          { id: COPY_PATH, label: gt`Copy path` },
+          ...(copyFile ? [{ id: COPY_FILE, label: gt`Copy file` }] : []),
+          ...fileMenu.buildItems(target),
+        ],
+        { x: event.clientX, y: event.clientY },
         contextMenuSourceOf(event),
       )
       .then((picked) => {
         if (picked === null) return;
+        if (picked === COPY_FILE) return copyFile?.(directory, path);
         if (picked === COPY_PATH) {
           return void writeTextToClipboard(path).catch((error: unknown) => {
             toastManager.add(

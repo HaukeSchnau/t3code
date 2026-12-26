@@ -3,18 +3,16 @@
  * namespaces and its registration with the worldfs daemon; T3 picks the host directory and the
  * daemon's thread key, and reads back the registration that routes the thread's processes.
  */
+import { type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type ProjectId,
-  type ThreadId,
   WorldHomeChange,
   type WorldId,
   type WorldSettings,
   type WorldThreadUsage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/world";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
 import { readSeparateProject } from "../project/SeparateProjectRegistry.ts";
 import { isolatedWorkspacesAvailable } from "../workspace/IsolatedWorkspaces.ts";
 import {

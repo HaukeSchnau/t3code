@@ -1,16 +1,11 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { page, userEvent } from "vite-plus/test/browser";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { userEvent, page } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
-
-import "~/index.css";
 import { act, render } from "../../../test/render";
+import "~/index.css";
 
 const setup = vi.hoisted(() => ({
   auth: null as ProviderAuthState | null,
@@ -132,7 +127,6 @@ function section(options: SectionOptions = {}) {
       binaryPath={options.binaryPath}
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
-      onEnable={vi.fn()}
       displayName="Antigravity"
       managedRuntime
     />
@@ -224,7 +218,7 @@ describe("Antigravity setup", () => {
     await expect.element(page.getByRole("button", { name: "Done" })).toBeVisible();
   });
 
-  it("shows Open browser and Copy link alongside the code field for Antigravity code sign-in", async () => {
+  it("shows the sign-in page and its link alongside the code field for Antigravity code sign-in", async () => {
     resetSetup();
     const authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=code-login";
     setup.auth = authState({
@@ -241,10 +235,10 @@ describe("Antigravity setup", () => {
     await screen.click("Continue sign-in");
     await expect.element(page.getByRole("dialog")).toBeVisible();
     await expect.element(page.getByText(setup.auth.message!)).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Open browser" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Open sign-in page" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Copy sign-in link" })).toBeVisible();
 
-    await screen.click("Open browser");
+    await screen.click("Open sign-in page");
     expect(setup.openExternal).toHaveBeenCalledWith(authorizationUrl);
 
     const codeInput = page.getByLabelText("Code from the Antigravity page");

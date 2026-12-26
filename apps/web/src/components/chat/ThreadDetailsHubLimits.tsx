@@ -1,9 +1,9 @@
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
-  ProviderDriverKind,
-  ServerProvider,
   ServerProviderUsageWindow,
   UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import {
   displayLimitWindows,
   type LimitAccount,
@@ -19,7 +19,6 @@ import {
 import { cursorUsageWindowDetails, formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { Fragment } from "react";
-
 import type { MessageResolver } from "~/i18n/messages";
 import { providerClients } from "../settings/providerDriverMeta";
 import { nextPoolReset, otherDriverPools, poolSources } from "./ThreadDetailsUsage.logic";

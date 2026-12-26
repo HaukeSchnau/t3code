@@ -1,29 +1,26 @@
-import {
-  isCompactionCommandMessage,
-  type ModelSelection,
-  type OrchestrationV2ModelSwitch,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-  type ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  type RunId,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ModelSwitch,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
-  formatModelSlugName,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
+  formatModelSlugName,
 } from "@t3tools/shared/model";
-
-import { msg, type M } from "gt-i18n";
-
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
+import { type ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { type RunId } from "@t3tools/contracts/baseSchemas";
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";
-import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./state/models.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
+import { msg, type M } from "gt-i18n";
 
 export type HandoffTimelineRun = Pick<
   OrchestrationV2Run,

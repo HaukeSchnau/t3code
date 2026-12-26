@@ -1,40 +1,20 @@
 import {
-  sliceThoughtPreviewSource,
-  thoughtPreviewDirection,
-  thoughtPreviewMarkdown,
-  buildToolCallExpandedBody,
-} from "./TimelineWorkEntryRow.logic";
-import {
-  TimelineAnsweredApprovalRow,
   TimelinePendingApprovalRow,
+  TimelineAnsweredApprovalRow,
 } from "./TimelinePendingApprovalRow";
-import { MESSAGE_HEADING_LEVEL } from "./TimelineRowParts";
-import {
-  TimelineApprovalCtx,
-  TimelineRowActivityCtx,
-  TimelineRowCtx,
-  type TimelineRow,
-  type TimelineWorkEntry,
-  WorkGroupViewCtx,
-} from "./timelineRowContext";
-import {
-  ToolActivityIconView,
-  failedToolIconClassName,
-  toolIconAcceptsTint,
-} from "./TimelineToolActivityIcon";
 import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
-import { WORK_LOG_OUTPUT_CLASS_NAME, WorkLogDetails, WorkLogRow } from "./WorkLog";
+import { WorkLogDetails, WorkLogRow, WORK_LOG_OUTPUT_CLASS_NAME } from "./WorkLog";
 import {
   getQuestionAnswerHistory,
   getQuestionTextPreview,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type EnvironmentId,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
@@ -44,9 +24,9 @@ import {
   workEntryObservedImage,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryViewedImagePath,
   type ViewedImage,
   workEntriesViewedImages,
-  workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
@@ -71,7 +51,6 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
-import { ReadableErrorBody } from "./ReadableErrorBody";
 import * as DateTime from "effect/DateTime";
 import { CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -79,9 +58,8 @@ import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
-import { RunningFor } from "./RunningFor";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "../../state/presentation";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useTurnItemDetail } from "../../state/queries";
@@ -98,8 +76,30 @@ import {
 } from "./V2ItemInspector";
 import { ThreadNameLink } from "./ThreadNameLink";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
-import { TimelineWakeRow } from "./TimelineWakeRow";
+import {
+  TimelineRowCtx,
+  TimelineRowActivityCtx,
+  WorkGroupViewCtx,
+  type TimelineRow,
+  type TimelineWorkEntry,
+  TimelineApprovalCtx,
+} from "./timelineRowContext";
+import { MESSAGE_HEADING_LEVEL } from "./TimelineRowParts";
+import {
+  failedToolIconClassName,
+  toolIconAcceptsTint,
+  ToolActivityIconView,
+} from "./TimelineToolActivityIcon";
+import {
+  buildToolCallExpandedBody,
+  sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
+  thoughtPreviewMarkdown,
+} from "./TimelineWorkEntryRow.logic";
 import { inspectorRepeatsLabel } from "./V2ItemInspector.logic";
+import { ReadableErrorBody } from "./ReadableErrorBody";
+import { RunningFor } from "./RunningFor";
+import { TimelineWakeRow } from "./TimelineWakeRow";
 
 const NO_TARGET = Atom.make(null);
 
@@ -206,9 +206,7 @@ export function ThreadReadLabel({
     children: label.title,
   };
   const title = !linked ? (
-    // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
-    // scroll container's text at the wrong offset, so this clips without scrolling.
-    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+    <span className="min-w-0 truncate" dir={dir}>
       {label.title}
     </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
@@ -1001,7 +999,7 @@ function QuestionAnswerHistory({
   hidden,
   revealRef,
 }: {
-  answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  answer: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
   hidden: boolean;
   revealRef: ReturnType<typeof findRevealRef>;

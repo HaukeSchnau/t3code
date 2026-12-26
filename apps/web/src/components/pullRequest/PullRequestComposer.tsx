@@ -1,21 +1,14 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-/** Comment and review drafts stay separate across verdict switches and dock dismissal. */
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestDetailView,
   PullRequestRef,
   PullRequestReviewVerdict,
-} from "@t3tools/contracts";
-import { MessageSquareTextIcon } from "lucide-react";
+} from "@t3tools/contracts/pullRequest";
 import { T, useGT, plural, part, select } from "gt-react";
 import { useRef, useState } from "react";
-
 import { PopoverTitle } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import {
-  WorkItemComposerClose,
-  WorkItemComposerPopover,
-} from "../workItem/WorkItemComposerPopover";
 import { PullRequestCommentForm } from "./PullRequestCommentForm";
 import { PullRequestReviewForm } from "./PullRequestReviewForm";
 import {
@@ -24,8 +17,12 @@ import {
   usePullRequestReviewStore,
 } from "./pullRequestReviewStore";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
-
 import { changeRequestTermKind } from "./changeRequestTerm";
+import {
+  WorkItemComposerClose,
+  WorkItemComposerPopover,
+} from "../workItem/WorkItemComposerPopover";
+import { MessageSquareTextIcon } from "lucide-react";
 
 export function PullRequestComposer({
   environmentId,

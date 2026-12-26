@@ -1,40 +1,25 @@
-import type {
-  EditorId,
-  EnvironmentId,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ThreadId,
-  VcsDriverKind,
-} from "@t3tools/contracts";
-
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-
-import { type ComposerThreadTarget, type DraftId } from "../../composerDraftStore";
+import type { VcsDriverKind } from "@t3tools/contracts/vcs";
+import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar, type BranchToolbarHandle } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
-import { JjStackControl } from "../JjStackControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import { T } from "gt-react";
 import {
-  useImperativeHandle,
-  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
+  useImperativeHandle,
+  useRef,
   type Ref,
 } from "react";
-import { flushSync } from "react-dom";
-import {
-  selectActiveRightPanelSurface,
-  selectThreadPanelOpen,
-  useRightPanelStore,
-} from "../../rightPanelStore";
-import { joinTaskWorld } from "../../lib/joinTaskWorld";
-import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
@@ -42,8 +27,6 @@ import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
-import { TaskWorldPicker } from "./TaskWorldPicker";
-import { ThreadWorldPanel } from "./ThreadWorldPanel";
 import {
   ThreadDetailsContext,
   ThreadDetailsUsage,
@@ -59,7 +42,7 @@ import {
 } from "./threadDetailsItems";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProject } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -70,8 +53,19 @@ import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { Menu, MenuItemLabel, MenuPopup } from "../ui/menu";
+import { Menu, MenuPopup, MenuItemLabel } from "../ui/menu";
+import { JjStackControl } from "../JjStackControl";
+import { TaskWorldPicker } from "./TaskWorldPicker";
+import { ThreadWorldPanel } from "./ThreadWorldPanel";
 import { vcsEnvironment } from "../../state/vcs";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadPanelOpen,
+  useRightPanelStore,
+} from "../../rightPanelStore";
+import { joinTaskWorld } from "../../lib/joinTaskWorld";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { flushSync } from "react-dom";
 
 export interface ThreadDetailsPanelHandle {
   openBranch: (presentation: "inline" | "popover") => void;
@@ -227,6 +221,11 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
     !isScratchProject(project, scratchWorkspaceRoot);
   // The branch picker owns PR state and portals its rows into the git group.
   const [prRowsContainer, setPrRowsContainer] = useState<HTMLDivElement | null>(null);
+  // Until its new worktree exists, `gitCwd` is the project's checkout, whose changes it won't get.
+  const awaitsNewWorktree =
+    props.offersWorkspaceModes &&
+    (props.forceNewWorktree || (props.envMode === "worktree" && props.worktreePath === null));
+  const showChanges = visible.changes && !awaitsNewWorktree;
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -269,11 +268,11 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
       offersGit &&
       props.activeProjectName !== undefined &&
       (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
-      (visible.gitActions || (visible.changes && folderIsRepo)),
+      (visible.gitActions || (showChanges && folderIsRepo)),
     jj:
       props.gitCwd !== null &&
       props.vcsKind === "jj" &&
-      (visible.branch || visible.gitActions || visible.changes),
+      (visible.branch || visible.gitActions || showChanges),
     // Also for a project that tracks nothing: a thread can change a submodule.
     repositories: offersGit && visible.repositories,
   };
@@ -308,7 +307,7 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
         displayMode="panel"
         ownRow={!gitBesideBranch}
         showActions={visible.gitActions}
-        showChanges={visible.changes}
+        showChanges={showChanges}
         gitCwd={props.gitCwd}
         name={props.activeProjectName ?? ""}
         workspaceMutationId={props.workspaceMutationId}

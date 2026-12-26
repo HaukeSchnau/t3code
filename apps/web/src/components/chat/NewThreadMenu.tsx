@@ -2,7 +2,8 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { namesNewThreadMachine } from "@t3tools/client-runtime/state/worlds";
 import { workspaceLabel } from "@t3tools/client-runtime/state/workspaces";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, WorldId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorldId } from "@t3tools/contracts/world";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -14,7 +15,6 @@ import {
   ServerIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-
 import { openCommandPalette } from "~/commandPaletteBus";
 import type { DraftId } from "~/composerDraftStore";
 import { joinTaskWorld } from "~/lib/joinTaskWorld";

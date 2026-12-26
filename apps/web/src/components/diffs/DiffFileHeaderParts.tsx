@@ -1,3 +1,4 @@
+import { isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { FileDiffIcon, FileMinusIcon, FilePlusIcon } from "lucide-react";
 
@@ -58,7 +59,7 @@ export function DiffFileHeaderStat({
  */
 export function diffHeaderTitlePath(composedPath: ReadonlyArray<EventTarget>): string | undefined {
   for (const node of composedPath) {
-    if (!(node instanceof HTMLElement)) continue;
+    if (!isHTMLElementOfAnyWindow(node)) continue;
     const basenamePath = node.getAttribute("data-diff-file-title");
     if (basenamePath) return basenamePath;
     if (node.hasAttribute("data-title")) return node.textContent ?? undefined;

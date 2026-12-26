@@ -1,9 +1,9 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
-import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { useGT } from "gt-react";
 
 export type ThreadCommandSubtitleVariant =
   | "favicon-workspace-harness"

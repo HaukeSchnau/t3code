@@ -1,6 +1,6 @@
-import { ThreadAskId, type ThreadPullRequestLink } from "@t3tools/contracts";
+import { ThreadAskId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
-
 import { htmlRenderPartProblems, pullRequestOfPart } from "./htmlRenderParts.ts";
 
 const link = (repository: string, number: number) => ({

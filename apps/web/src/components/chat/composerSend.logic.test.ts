@@ -1,19 +1,15 @@
-import {
-  EnvironmentId,
-  RuntimeRequestId,
-  ThreadId,
-  TRIAGE_PROMPT_FILE_NAME,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts/server";
 import {
   composerDraftContentChanged,
-  approvalsForComposerRedirect,
-  composerDraftChangedSinceSend,
   multipleModelSendBlock,
   sendPlacesThread,
+  approvalsForComposerRedirect,
+  composerDraftChangedSinceSend,
 } from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");

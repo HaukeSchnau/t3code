@@ -1,23 +1,20 @@
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2ProviderFailureClass,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ThreadId,
-  type UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
-import { useMessages } from "gt-react";
-import { type Dispatch, type SetStateAction, useState } from "react";
-import { getDefaultServerModel } from "../../providerModels";
-import { useQuietThreadShellsSelect } from "../../state/entities";
-import { useEnvironments } from "../../state/environments";
-import { useEnvironmentScope } from "../../state/session";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { type UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import type { Dispatch, SetStateAction } from "react";
+import { useState } from "react";
 import {
   dismissProviderStatusBannerForSession,
   providerStatusBannerItem,
 } from "./ProviderStatusBanner";
 import { dismissThreadErrorBannerForSession, threadErrorBannerItem } from "./ThreadErrorBanner";
+import { getDefaultServerModel } from "../../providerModels";
+import { useQuietThreadShellsSelect } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { useEnvironmentScope } from "../../state/session";
 import {
   countRecentProviderThreads,
   isLowLimitDismissed,
@@ -27,6 +24,7 @@ import {
   resolveLowLimitSwitchTarget,
 } from "./ComposerUsageLimits";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { useMessages } from "gt-react";
 
 /** Provider, run-error, and limit notices share the composer's tray status line. */
 export function useChatBannerLane(input: {

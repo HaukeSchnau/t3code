@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 
 const HOUR = 3_600_000;
 /** Readings of a window that stopped reporting this long ago belong to a removed account or hub. */

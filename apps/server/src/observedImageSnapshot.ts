@@ -1,13 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- snapshots follow attachmentStore's path and id helpers.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
-
 import {
   ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatImageAttachment,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
@@ -15,7 +14,6 @@ import {
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-
 import { createDeterministicAttachmentId, resolveAttachmentPath } from "./attachmentStore.ts";
 import { projectHostPath } from "./project/SeparateProjectRegistry.ts";
 

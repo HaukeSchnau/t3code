@@ -1,6 +1,27 @@
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import {
+  HTML_RENDER_CITE_HEIGHT,
+  htmlRenderCiteTop,
+} from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  HTML_RENDER_SELECTION_PARAM,
+  readHtmlRenderSelection,
+  htmlRenderFileName,
+  htmlRenderFitHeight,
+  htmlRenderThemeFragment,
+  htmlRenderThemeMessage,
+  readHtmlRenderImageRequest,
+  type HtmlRenderReference,
+  type HtmlRenderTheme,
+  htmlRenderResult,
+  readHtmlRenderContentHeight,
+  readHtmlRenderFocus,
+  readHtmlRenderLinkRequest,
+  type HtmlRenderVersionEntry,
+} from "@t3tools/shared/htmlRender";
 import {
   HtmlRenderHostRefusal,
   makeHtmlRenderHost,
@@ -8,55 +29,45 @@ import {
 } from "@t3tools/client-runtime/html-render";
 import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type HtmlRenderState,
-  type OrchestrationMessageContext,
-  type ThreadId,
-} from "@t3tools/contracts";
-import {
-  htmlRenderFileName,
-  htmlRenderFrameHeight,
-  htmlRenderResult,
-  htmlRenderThemeFragment,
-  htmlRenderThemeMessage,
-  readHtmlRenderContentHeight,
-  readHtmlRenderFocus,
-  readHtmlRenderImageRequest,
-  readHtmlRenderLinkRequest,
-  type HtmlRenderReference,
-  type HtmlRenderTheme,
-  type HtmlRenderVersionEntry,
-} from "@t3tools/shared/htmlRender";
+import { type HtmlRenderState } from "@t3tools/contracts/htmlRender";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
-import * as Clipboard from "expo-clipboard";
-import * as Predicate from "effect/Predicate";
-import { getMessages, msg, T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Platform, Pressable, View, type ColorValue } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { T, useGT, getMessages, msg } from "gt-react-native";
+import { useEffect, useRef, useState, useEffectEvent } from "react";
+import {
+  Dimensions,
+  Platform,
+  Pressable,
+  View,
+  type ColorValue,
+  type ViewInstance,
+} from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-
+import { useBarOverlap, useContentTopInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useContentTopInset } from "../../components/ui/useBarInset";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
-import { useStableCallback } from "../../lib/useStableCallback";
-import { uuidv4 } from "../../lib/uuid";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { htmlRenderEnvironment, htmlRenderStateStore } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { triagePageSend } from "../needs-you/triageSession";
 import { useMarkHtmlRenderSeenInView } from "../pages/useHtmlRenderSeen";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { HtmlRenderParts, queuePageMessage, selectOnPage } from "./htmlRenderParts";
 import { PageSelectionBar } from "./PageSelectionBar";
+import * as Clipboard from "expo-clipboard";
+import * as Predicate from "effect/Predicate";
+import { useKeyboardState } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -93,6 +104,10 @@ window.addEventListener("message",function(e){if(live&&e.source===frame.contentW
 window.__t3HtmlRenderReceive=function(m){live&&frame.contentWindow&&frame.contentWindow.postMessage(m,"*");};
 frame.src=${JSON.stringify(src).replace(/</g, "\\u003c")};})();</script></body></html>`;
 }
+
+/** The server adds the script that reports selected text; none can be injected into the framed page. */
+const selectablePageUrl = (uri: string) =>
+  `${uri}${uri.includes("?") ? "&" : "?"}${HTML_RENDER_SELECTION_PARAM}=`;
 
 const confirm = async (title: string, message: string, canRemember: boolean) => {
   const m = await getMessages();
@@ -186,6 +201,7 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 type HtmlRenderWebViewProps = {
   readonly uri: string;
   readonly title: string;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
   readonly bridge?: HtmlRenderBridgeTarget | undefined;
   readonly onContentHeight?: ((height: number) => void) | undefined;
@@ -221,6 +237,12 @@ function HtmlRenderPage(
     readonly saved: ReturnType<typeof useHtmlRenderSavedState>;
   },
 ) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const [selected, setSelected] = useState("");
+  const barOverlap = useBarOverlap();
+  const [citeTop, setCiteTop] = useState(8);
+  const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
   const [initialTheme] = useState(theme);
@@ -238,7 +260,10 @@ function HtmlRenderPage(
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
   const source = {
-    html: relayDocument(props.uri + htmlRenderThemeFragment(initialTheme, pageState), secret),
+    html: relayDocument(
+      selectablePageUrl(props.uri) + htmlRenderThemeFragment(initialTheme, pageState),
+      secret,
+    ),
   };
   const post = (message: unknown) =>
     webView.current?.injectJavaScript(
@@ -349,6 +374,7 @@ function HtmlRenderPage(
       props.onLoadError?.();
       return;
     }
+    setSelected("");
     shownTheme.current = null;
     setLoaded(false);
     props.onLoadedChange?.(false);
@@ -402,11 +428,29 @@ function HtmlRenderPage(
       if (active) setPreview(image);
       return;
     }
+    const selection = readHtmlRenderSelection(message);
+    if (selection !== undefined) {
+      setSelected(selection?.text ?? "");
+      if (selection && props.nested) {
+        container.current?.measureInWindow((_x, top, _width, frameHeight) =>
+          setCiteTop(
+            htmlRenderCiteTop({
+              selection,
+              frame: { top, height: frameHeight },
+              screen: { top: 0, height: Dimensions.get("window").height },
+            }),
+          ),
+        );
+      }
+      return;
+    }
     host.current?.receive(message, { active });
   };
 
   return (
     <View
+      ref={container}
+      collapsable={false}
       style={
         props.nested
           ? { flex: 1 }
@@ -458,6 +502,30 @@ function HtmlRenderPage(
         <PageSelectionBar threadRef={props.bridge} />
       )}
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
+      {props.onCite && selected ? (
+        <Pressable
+          accessibilityRole="button"
+          className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
+          style={{
+            top: props.nested ? citeTop : barOverlap + 8,
+            minHeight: HTML_RENDER_CITE_HEIGHT,
+          }}
+          onPress={() => {
+            if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+              Dialog.alert(
+                gt`Quote is too long`,
+                gt`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(locale) }} characters to cite.`,
+              );
+              return;
+            }
+            if (props.onCite?.(selected)) setSelected("");
+          }}
+        >
+          <Text className="text-foreground">{gt({
+            context: "verb, quote selected text",
+          })`Cite`}</Text>
+        </Pressable>
+      ) : null}
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator />
@@ -481,6 +549,9 @@ function NewSessionListener(props: {
  * reported height, so the row it sizes matches the frame.
  */
 export function ThreadHtmlRender(props: {
+  readonly onCite?: ((text: string) => boolean) | undefined;
+  /** The item a quote from the page cites, also from full screen. */
+  readonly citeItemId?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -511,7 +582,7 @@ export function ThreadHtmlRender(props: {
   const index = props.selected === undefined ? last : Math.min(props.selected, last);
   const shown = props.versions[index]?.htmlRender ?? props.render;
   const { attachmentId, title } = shown;
-  const height = htmlRenderFrameHeight(shown, props.frameWidth, props.contentHeight);
+  const height = htmlRenderFitHeight(shown, props.frameWidth, props.contentHeight);
   const fileName = htmlRenderFileName(title);
   const bridge = {
     environmentId: props.environmentId,
@@ -647,6 +718,7 @@ export function ThreadHtmlRender(props: {
                   htmlRender: "1",
                   renderId: props.render.attachmentId,
                   ...(props.triage ? { triage: "1" } : {}),
+                  ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
                 })
               }
             >
@@ -666,6 +738,7 @@ export function ThreadHtmlRender(props: {
             key={documentKey}
             uri={uri}
             title={title}
+            onCite={props.onCite}
             nested
             bridge={bridge}
             onContentHeight={(contentHeight) => props.onContentHeight(attachmentId, contentHeight)}

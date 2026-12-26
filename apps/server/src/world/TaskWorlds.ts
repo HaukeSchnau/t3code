@@ -9,18 +9,16 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-
 import type {
   WorldId,
   WorldSettings,
   WorldThreadRepo,
   WorldThreadStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/world";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { parse as parseToml } from "smol-toml";
-
 import {
   ManagedWorkspaceError,
   runWorkspaceCommand,

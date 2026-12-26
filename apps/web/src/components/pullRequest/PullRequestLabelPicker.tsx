@@ -1,13 +1,9 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-/**
- * Putting labels on, and taking them off, from the row that says which it already wears. Presses
- * only tick the boxes; the changes are sent together when the menu closes.
- */
-import type { EnvironmentId, PullRequestLabelCandidate, PullRequestRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestLabelCandidate, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { TagIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, useGT, useMessages, T, plural, part } from "gt-react";
 import { useState } from "react";
-
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -19,13 +15,12 @@ import {
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
-
 import { textDirection } from "~/textDirection";
-import { Checkbox } from "../ui/checkbox";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
 import { readableFailure } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
+import { Checkbox } from "../ui/checkbox";
 
 export function PullRequestLabelPicker({
   environmentId,

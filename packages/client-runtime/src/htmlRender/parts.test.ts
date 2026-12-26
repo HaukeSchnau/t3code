@@ -1,17 +1,11 @@
-import {
-  EnvironmentId,
-  MessageId,
-  ProviderInstanceId,
-  RunId,
-  ThreadAskId,
-  type OrchestrationV2ThreadShell,
-  type ThreadAsk,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadAskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
+import { type ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
-
 import { presentThreadShell } from "../state/models.ts";
 import { v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
 import {

@@ -1,10 +1,10 @@
 /** Layout state belongs to the device, across environments. Surface stores retain resource state;
  * surfaceSync keeps their tabs in step. */
-import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
-
 import { createDeferredStorage } from "../lib/storage";
 import { getLayoutBehavior } from "./layoutBehavior";
 import {

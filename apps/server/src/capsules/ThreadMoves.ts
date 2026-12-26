@@ -8,25 +8,26 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-
 import {
   type CapsuleOfferRequest,
   CapsuleOfferResult,
   type CapsuleStepResult,
   CapsuleStepResult as CapsuleStepResultSchema,
-  CommandId,
-  type EnvironmentId,
-  MessageId,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type RunId,
-  type ThreadId,
   type ThreadMove,
   ThreadMoveError,
   type ThreadMoveStep,
   type ThreadMoveTargetsResult,
-  type WorldId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/capsules";
+import {
+  CommandId,
+  type EnvironmentId,
+  MessageId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { type WorldId } from "@t3tools/contracts/world";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { freeAgentSlots, memoryPressureNote } from "@t3tools/shared/placement";
@@ -46,8 +47,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { HttpClient, HttpClientRequest } from "effect/http";
-
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -866,10 +867,15 @@ const make = Effect.gen(function* () {
       // Queued while the thread moves, so it travels in the rows and starts the next turn there.
       yield* threads
         .dispatch({
-          type: "thread.metadata.update",
+          type: "message.dispatch",
           commandId: CommandId.make(yield* randomUuidV4),
           threadId,
-          continuation: { messageId: MessageId.make(yield* randomUuidV4), text: continuation },
+          messageId: MessageId.make(yield* randomUuidV4),
+          text: continuation,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
         })
         .pipe(
           Effect.mapError((cause) => fail(`Could not queue the continuation: ${String(cause)}`)),

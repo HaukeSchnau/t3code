@@ -4,7 +4,8 @@
  * `CLONE_BUDGET_BYTES` together, the least recently used ones go, as long as no thread holds
  * them and they hold no work a remote lacks.
  */
-import { CommandId, type OrchestrationProjectShell } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +14,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";

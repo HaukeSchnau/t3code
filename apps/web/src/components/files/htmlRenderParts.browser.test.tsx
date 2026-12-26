@@ -1,11 +1,10 @@
 import type { HtmlRenderPick } from "@t3tools/client-runtime/html-render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import type { HtmlRenderPartsState } from "@t3tools/shared/htmlRenderParts";
 import { useEffect, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-
 import { render } from "../../../test/render";
 import { useHtmlRenderHost } from "./useHtmlRenderHost";
 

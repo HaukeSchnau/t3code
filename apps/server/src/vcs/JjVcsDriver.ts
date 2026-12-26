@@ -5,14 +5,13 @@
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- checkpoint file names hash the ref synchronously.
 import * as NodeCrypto from "node:crypto";
-
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-
-import { type CheckpointRef, VcsProcessExitError } from "@t3tools/contracts";
+import { type CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import { PATCH_RENDER_PREFIX_ARGS } from "./GitVcsDriverCore.ts";
 import * as JjCli from "./JjCli.ts";
 import { findRepositoryMarker } from "./RepositoryMarker.ts";

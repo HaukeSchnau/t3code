@@ -4,20 +4,19 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  ScopedThreadRef,
   SourceControlCloneProtocol,
   SourceControlProviderDiscoveryItem,
   SourceControlProviderKind,
   SourceControlPublishRepositoryResult,
   SourceControlRepositoryVisibility,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, ChevronDownIcon, GlobeIcon, LockIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
-
 import { useOpenLink } from "~/browser/useOpenLink";
 import type { MessageResolver } from "~/i18n/messages";
 import { useSourceControlPublishRepositoryAction } from "~/state/sourceControlActions";
@@ -312,6 +311,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
     openingRef.current += 1;
     setOwnerOverride(null);
     setRepositoryName("");
+    setVisibility("private");
     setRemoteName("origin");
     setAdvancedOpen(false);
     setPublishError(null);

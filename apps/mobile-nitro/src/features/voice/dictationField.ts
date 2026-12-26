@@ -3,7 +3,7 @@ import {
   type VoiceDraftSnapshot,
   type VoiceInputPhase,
 } from "@t3tools/client-runtime/voice-input";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   useCallback,
   useEffect,
@@ -14,7 +14,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { TextInputRef } from "nitro-ui-renderer";
-
 import { useIsFocused } from "../../lib/screenState.ts";
 import { setFocusedTextSelection } from "../../ui/uikit.ts";
 import { useDictation, type Dictation } from "../thread/dictation.ts";

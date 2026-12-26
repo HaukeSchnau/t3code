@@ -1,26 +1,24 @@
 import { memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
-import { cn } from "~/lib/utils";
+import { flushSync } from "react-dom";
 import { useGT, useMessages } from "gt-react";
 import {
+  ImageIcon,
+  MessageSquarePlusIcon,
+  PencilIcon,
   ArrowLeftIcon,
   CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  ImageIcon,
-  MessageSquarePlusIcon,
   MinusIcon,
-  PencilIcon,
   PlusIcon,
   VideoIcon,
   Image as ImageGlyphIcon,
   Text as TextGlyphIcon,
 } from "lucide-react";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { flushSync } from "react-dom";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { useCloseOnBack } from "../ui/open-popups";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -40,24 +38,27 @@ import {
   SnapShotContentsButton,
   snapShotAccessibilityDetails,
 } from "./SnapShotAttachmentDetails";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ZoomableImage, type ZoomableImageHandle, type ZoomableImageView } from "./ZoomableImage";
 import {
   type EditedImage,
   ImageAnnotationOverlay,
   type ImageAnnotationStatus,
 } from "./ImageAnnotationOverlay";
-import { readLocalApi } from "../../localApi";
-import { toastManager } from "../ui/toast";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { expandedImageKey } from "./ExpandedImagePreview";
 import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { readLocalApi } from "../../localApi";
+import { toastManager } from "../ui/toast";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -236,8 +237,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const [drawToolbar, setDrawToolbar] = useState<HTMLDivElement | null>(null);
+  const ownerWindow = useOwnerWindow();
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const target = ownerWindow.document.activeElement as HTMLElement | null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
@@ -303,6 +305,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const cancelEdit = () => {
     if (!editStatus.saving) exitEdit();
   };
+  // Drawing is a layer of its own: Back leaves it first, then closes the preview.
+  useCloseOnBack(editing && !editStatus.saving, exitEdit);
+  // A save cannot be cancelled. Its own watcher takes that Back, so drawing watches again if it fails.
+  useCloseOnBack(editStatus.saving, () => {});
 
   const navigateImage = (direction: -1 | 1) => {
     if (editing) {

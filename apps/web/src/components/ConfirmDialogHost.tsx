@@ -1,10 +1,7 @@
 import { msg, T, useMessages } from "gt-react";
-import { Trash2Icon } from "lucide-react";
-import { useRef, useState, useSyncExternalStore } from "react";
-
+import { useSyncExternalStore, useRef, useState } from "react";
 import { confirmDialogsFor } from "../confirmDialog";
 import { useOwnerWindow } from "../lib/ownerWindow";
-import { returnKeyboardToFocusedPane } from "../layout/layoutPaneContext";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -16,8 +13,11 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { ScrollArea } from "./ui/scroll-area";
 import type { MessageResolver } from "../i18n/messages";
+import { returnKeyboardToFocusedPane } from "../layout/layoutPaneContext";
 import { useDialogActionInitialFocus } from "./ui/dialog";
+import { Trash2Icon } from "lucide-react";
 
 type ConfirmationCopy = {
   readonly title: string;
@@ -92,6 +92,7 @@ function ConfirmDialogContent({
     (state.status === "idle" ? undefined : state.confirmLabel) ?? m(msg("Confirm"));
   const showDeleteIcon =
     state.status !== "idle" && confirmVariant === "destructive" && state.deleteIcon === true;
+  const details = state.status === "idle" ? null : state.details;
   const onCancel = () => queue.respond(state, false);
   const onConfirm = () => queue.respond(state, true);
   const rememberLabel = state.status === "idle" ? undefined : state.rememberLabel;
@@ -126,7 +127,7 @@ function ConfirmDialogContent({
           );
         }}
       >
-        <AlertDialogHeader>
+        <AlertDialogHeader className={details ? "shrink-0" : undefined}>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
             <AlertDialogDescription className="whitespace-pre-line">
@@ -134,6 +135,11 @@ function ConfirmDialogContent({
             </AlertDialogDescription>
           ) : null}
         </AlertDialogHeader>
+        {details ? (
+          <ScrollArea scrollFade>
+            <div className="px-5 pb-4">{details}</div>
+          </ScrollArea>
+        ) : null}
         <AlertDialogFooter variant="bare">
           <AlertDialogClose render={<Button size="standard" variant="secondary" />}>
             <T>Cancel</T>

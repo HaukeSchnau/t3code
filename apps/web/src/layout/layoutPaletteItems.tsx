@@ -1,4 +1,4 @@
-import type { LayoutKeybindingCommand } from "@t3tools/contracts";
+import type { LayoutKeybindingCommand } from "@t3tools/contracts/keybindings";
 import { msg, type Msg, mSource } from "gt-react";
 import {
   ArrowDownIcon,
@@ -21,7 +21,6 @@ import {
   PanelRightIcon,
   type LucideIcon,
 } from "lucide-react";
-
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,

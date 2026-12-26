@@ -5,23 +5,17 @@ import {
   frontPageIsNew,
   type ThreadView,
 } from "@t3tools/client-runtime/state/front-page";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
-import type {
-  OrchestrationMessageContext,
-  ProviderApprovalDecision,
-  RuntimeRequestId,
-  ScopedThreadRef,
-  ThreadFrontPage as FrontPage,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import type { RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadFrontPage as FrontPage } from "@t3tools/contracts/threadFrontPage";
 import { HTML_RENDER_MIN_HEIGHT } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
-
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { PendingApproval } from "~/session-logic";
-
 import { createPositionMemory } from "../files/previewPosition";
 import { StatusDot } from "../ui/status-dot";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -30,6 +24,8 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { TimelineApprovalCard } from "./TimelinePendingApprovalRow";
+import { selectPendingCardRequests } from "./threadSelections";
+import { useQuietThreadVisibleTurnItemsValue } from "~/state/entities";
 
 /** Switches a thread between the page its agent keeps current and the conversation. */
 export function ThreadViewSwitch(props: {
@@ -66,7 +62,7 @@ export function FrontPageRequests(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approvals: ReadonlyArray<PendingApproval>;
   readonly childApprovals: ReadonlyArray<ChildThreadApproval>;
-  readonly items: ReadonlyArray<ThreadStructureVisibleTurnItem>;
+  readonly detailRef: ScopedThreadRef | null;
   readonly workspaceRoot: string | undefined;
   readonly canOperateThread: boolean;
   readonly respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
@@ -77,6 +73,7 @@ export function FrontPageRequests(props: {
   readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const { environmentId } = props.threadRef;
+  const items = useQuietThreadVisibleTurnItemsValue(props.detailRef, selectPendingCardRequests);
   return (
     <div className="flex flex-col gap-3 not-empty:mb-4">
       {props.approvals.map((approval) => (
@@ -98,8 +95,7 @@ export function FrontPageRequests(props: {
           onOpenThread={() => props.onOpenThread(entry.thread.threadId)}
         />
       ))}
-      {props.items.map(({ item, visibility }) => {
-        if (visibility !== "local") return null;
+      {items.map(({ item, visibility }) => {
         const card = { environmentId, visibility };
         if (item.type === "secret_request" && item.secretStatus === "pending") {
           return <SecretRequestCard key={item.id} {...card} item={item} />;

@@ -14,7 +14,7 @@ import {
   type LayoutWhenNoRoom,
   type LayoutSettings as LayoutSettingsValue,
   type LayoutTemplate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   ArrowRightToLineIcon,
@@ -33,7 +33,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-
 import { isElectron } from "../../env";
 import {
   useClientLayoutSettings,

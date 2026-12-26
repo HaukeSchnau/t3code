@@ -1,14 +1,9 @@
-import {
-  CommandId,
-  MessageId,
-  ThreadId,
-  type ChatAttachment,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   deriveThreadTitleSeed,
   threadTitleTextFromPrompt,
@@ -16,7 +11,6 @@ import {
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { mSource, msg, plural, part } from "gt-react-native";
-
 import type { MessageResolver } from "../i18n/messages";
 import type { UploadedMobileAttachment } from "./attachmentUpload";
 
@@ -44,6 +38,8 @@ export interface ProjectThreadStartTurnSpec {
   readonly managedWorkspace?: {} | undefined;
   /** The server's placement picks the machine (patches/fleet-placement.md). */
   readonly placement?: "auto";
+  /** The group the new thread starts in. */
+  readonly group?: ThreadGroup;
 }
 
 export function buildProjectThreadStartTurnInput(
@@ -87,6 +83,7 @@ export function buildProjectThreadStartTurnInput(
         branch: spec.branch,
         worktreePath: isWorktree ? null : spec.worktreePath,
         createdAt: spec.createdAt,
+        ...(spec.group ? { group: spec.group } : {}),
       },
       ...(isWorktree
         ? {

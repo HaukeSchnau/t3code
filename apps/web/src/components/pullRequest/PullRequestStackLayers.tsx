@@ -1,12 +1,12 @@
+import type { PullRequestRef, PullRequestStack } from "@t3tools/contracts/pullRequest";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestRef, PullRequestStack } from "@t3tools/contracts";
+import { MenuItem, MenuGroupLabel, MenuSeparator } from "../ui/menu";
+import { PullRequestStackLayerContent } from "./PullRequestStackLayerContent";
+import { MENU_ROW_TEXT_CLASS } from "../ui/menu-row-text";
+import { ScrollArea } from "../ui/scroll-area";
 import { T, Var } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 import { RelativeTime } from "~/components/RelativeTime";
-import { MenuItem, MenuGroupLabel, MenuSeparator } from "../ui/menu";
-import { MENU_ROW_TEXT_CLASS } from "../ui/menu-row-text";
-import { ScrollArea } from "../ui/scroll-area";
-import { PullRequestStackLayerContent } from "./PullRequestStackLayerContent";
 
 /** The stack's layers, top first for navigation, then when it was last synced. */
 export function PullRequestStackLayers({

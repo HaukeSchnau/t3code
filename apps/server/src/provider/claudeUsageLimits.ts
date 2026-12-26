@@ -3,20 +3,19 @@ import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { HttpClientRequest } from "effect/http";
-
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import {
   clampPercent,
-  fetchUsageLimitsBody,
   makeUnavailableUsageLimits,
   makeUsageLimits,
+  fetchUsageLimitsBody,
   UsageLimitsReadError,
 } from "@t3tools/provider-core/server/usageLimits";
 import {

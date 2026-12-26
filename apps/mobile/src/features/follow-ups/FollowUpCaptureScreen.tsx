@@ -6,14 +6,14 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { captureHome } from "@t3tools/client-runtime/state/follow-ups";
-import type { EnvironmentId, FollowUpOrigin } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FollowUpOrigin } from "@t3tools/contracts/followUps";
+import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { T, useGT, Var } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";

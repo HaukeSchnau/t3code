@@ -5,24 +5,18 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  followUpsByIds,
-  layoutFollowUpMap,
-  litFollowUpNodes,
-  unmappedTouches,
-} from "@t3tools/client-runtime/state/follow-up-board";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FollowUp,
   FollowUpActor,
   FollowUpId,
-  FollowUpLane,
   FollowUpLink,
-  FollowUpMap,
   FollowUpSaveInput,
   FollowUpThreadRef,
   FollowUpType,
-} from "@t3tools/contracts";
+  FollowUpLane,
+  FollowUpMap,
+} from "@t3tools/contracts/followUps";
 import {
   CalendarClockIcon,
   CheckIcon,
@@ -33,7 +27,6 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var, part, plural, type Msg } from "gt-react";
-
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
 import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
@@ -52,10 +45,16 @@ import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger }
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
+import {
+  followUpsByIds,
+  layoutFollowUpMap,
+  litFollowUpNodes,
+  unmappedTouches,
+} from "@t3tools/client-runtime/state/follow-up-board";
 import { followUpStatusLabel, followUpWhenLabel, PRIORITY_LABELS } from "./followUps.logic";
-import { FollowUpMapStrip } from "./FollowUpMapView";
 import { FollowUpProjectPicker } from "./FollowUpProjectPicker";
 import { useStartFollowUpThread } from "./useStartFollowUpThread";
+import { FollowUpMapStrip } from "./FollowUpMapView";
 
 const LATER_COPY = {
   title: msg("Move follow-up"),

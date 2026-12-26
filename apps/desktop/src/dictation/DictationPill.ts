@@ -1,8 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- The notice timer runs at Electron callback boundaries outside Effect fibers.
 
-import type { DesktopDictationPill } from "@t3tools/contracts";
+import type { DesktopDictationPill } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
-
 import { DICTATION_PILL_CLICK_CHANNEL, DICTATION_PILL_STATE_CHANNEL } from "../ipc/channels.ts";
 
 const WIDTH = 360;

@@ -15,8 +15,9 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
   IssueAssigneeCandidate,
   IssueComment,
   IssueDetail,
@@ -27,64 +28,50 @@ import type {
   IssueListEntry,
   IssueReaction,
   IssueRef,
-  PullRequestRef,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   CheckIcon,
   ExternalLinkIcon,
-  MoreHorizontalIcon,
   TagIcon,
   UserPlusIcon,
+  MoreHorizontalIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { flushSync } from "react-dom";
-
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
-import { readLocalApi } from "~/localApi";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
-
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { LRUCache } from "~/lib/lruCache";
+import { Menu, MenuItem, MenuPopup, MenuTrigger, MenuSeparator } from "../ui/menu";
 import { cn } from "~/lib/utils";
-import { PULL_REQUEST_ROW_CLASS } from "../pullRequest/PullRequestListRow";
-import {
-  PAGE_ROW_CLASS,
-  PAGE_ROW_HOVER_CLASS,
-  PAGE_ROW_PRESS_CLASS,
-} from "../pullRequest/PullRequestRow";
+import { textDirection } from "~/textDirection";
+import { LRUCache } from "~/lib/lruCache";
+import { readLocalApi } from "~/localApi";
 import {
   PullRequestSection,
   WorkItemCommentCard,
   WorkItemCommentIdentity,
 } from "../pullRequest/PullRequestSummaryTab";
-import { textDirection } from "~/textDirection";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
-import { WorkItemDetailCrumbs } from "../pullRequest/PullRequestDetailCrumbs";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
-import { PullRequestReviewEntry } from "../pullRequest/PullRequestQuietEntries";
-import { WorkItemTitleEditor } from "../pullRequest/PullRequestTitleEditor";
-import { WorkItemFacts } from "../workItem/WorkItemFacts";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
 import {
@@ -99,6 +86,17 @@ import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { IssueGlyph, issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { PULL_REQUEST_ROW_CLASS } from "../pullRequest/PullRequestListRow";
+import {
+  PAGE_ROW_CLASS,
+  PAGE_ROW_HOVER_CLASS,
+  PAGE_ROW_PRESS_CLASS,
+} from "../pullRequest/PullRequestRow";
+import { WorkItemDetailCrumbs } from "../pullRequest/PullRequestDetailCrumbs";
+import { PullRequestReviewEntry } from "../pullRequest/PullRequestQuietEntries";
+import { WorkItemTitleEditor } from "../pullRequest/PullRequestTitleEditor";
+import { WorkItemFacts } from "../workItem/WorkItemFacts";
 
 function IssueReactionBar({
   reactions,
@@ -577,6 +575,7 @@ export function IssueDetailPanel({
     lineBreaks: false,
     threadRef,
     repository: null,
+    projectId: reference.projectId,
   };
 
   const timeline: ReadonlyArray<TimelineItem> = [
@@ -905,24 +904,24 @@ export function IssueDetailPanel({
           }
         >
           <div className="group">
-            {editingBody ? (
-              <PullRequestMarkdownEditor
-                value={detail.body}
-                cwd={cwd}
-                environmentId={environmentId}
-                projectId={reference.projectId}
-                ownerKey={JSON.stringify(["issue-description", environmentId, reference])}
-                threadRef={threadRef}
-                label={gt`Description`}
-                completionScope={null}
-                saving={saving}
-                allowEmpty
-                onSave={(next) => void save({ body: next })}
-                onCancel={cancelDescriptionEdit}
-              />
-            ) : (
-              <div className="flex items-start gap-1">
-                <PullRequestMarkdownContext value={markdownContext}>
+            <PullRequestMarkdownContext value={markdownContext}>
+              {editingBody ? (
+                <PullRequestMarkdownEditor
+                  value={detail.body}
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  projectId={reference.projectId}
+                  ownerKey={JSON.stringify(["issue-description", environmentId, reference])}
+                  threadRef={threadRef}
+                  label={gt`Description`}
+                  completionScope={null}
+                  saving={saving}
+                  allowEmpty
+                  onSave={(next) => void save({ body: next })}
+                  onCancel={cancelDescriptionEdit}
+                />
+              ) : (
+                <div className="flex items-start gap-1">
                   <PullRequestCommentBody
                     key={detail.url}
                     variant="description"
@@ -934,16 +933,16 @@ export function IssueDetailPanel({
                     environmentId={environmentId}
                     threadRef={threadRef}
                   />
-                </PullRequestMarkdownContext>
-                {canEdit ? (
-                  <PullRequestEditButton
-                    ref={editDescriptionButtonRef}
-                    aria-label={gt`Edit description`}
-                    onClick={() => setEditingBody(true)}
-                  />
-                ) : null}
-              </div>
-            )}
+                  {canEdit ? (
+                    <PullRequestEditButton
+                      ref={editDescriptionButtonRef}
+                      aria-label={gt`Edit description`}
+                      onClick={() => setEditingBody(true)}
+                    />
+                  ) : null}
+                </div>
+              )}
+            </PullRequestMarkdownContext>
           </div>
           {detail.reactions !== undefined && detail.reactions.length > 0 ? (
             <div className="mt-2 flex">

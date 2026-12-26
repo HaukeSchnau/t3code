@@ -1,6 +1,5 @@
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
-
 import type { VoiceInputSession, VoiceInputSnapshot } from "./voiceInputSession";
 
 function dictatingOwner(snapshot: VoiceInputSnapshot, ownerKeys: ReadonlyArray<string>) {

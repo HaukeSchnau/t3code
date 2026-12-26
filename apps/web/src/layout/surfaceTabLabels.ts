@@ -1,9 +1,7 @@
-import type { PreviewSessionSnapshot } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg, mSource } from "gt-react";
-
 import type { MessageResolver } from "../i18n/messages";
-
 import { linkedThreadTitle } from "../linkedThreadSurface";
 import type { RightPanelSurface } from "../rightPanelStore";
 

@@ -1,14 +1,9 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  ThreadMoveError,
-  type ThreadMoveTargetsResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadMoveError, type ThreadMoveTargetsResult } from "@t3tools/contracts/capsules";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-
 import "~/index.css";
 
 const state = vi.hoisted(() => ({

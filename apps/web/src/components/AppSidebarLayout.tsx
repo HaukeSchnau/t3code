@@ -1,25 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
-import { msg, useGT, useMessages } from "gt-react";
-import { useStableCallback } from "~/hooks/useStableCallback";
+import { useGT, msg, useMessages } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
-  lazy,
-  Suspense,
   useEffect,
   useState,
   useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
+  lazy,
+  Suspense,
 } from "react";
 import {
   useLocation,
   useMatches,
-  useParams,
   useRouter,
   type AnyRouter,
+  useParams,
 } from "@tanstack/react-router";
-import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
-
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -39,16 +36,11 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import {
-  navigateHistory,
-  useCanNavigateHistory,
-  type HistoryDirection,
-} from "../navigationHistory";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
+import { readPagePanelRef } from "../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useMediaQuery } from "../hooks/useMediaQuery";
 import {
   useClientSettings,
   useEnvironmentIdentificationMode,
@@ -63,21 +55,14 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
-import { isAppModalPage } from "./sidebar/mainAppLocation";
-import { resolveThreadRouteTarget } from "../threadRoutes";
-import { selectFocusedTab } from "../layout/layoutModel";
-import { useLayoutStore } from "../layout/layoutStore";
-import { isLayoutDragActive } from "../layout/layoutDrag";
-import { isModalDialogOpen } from "../lib/modalDialog";
-import { SidebarChromeBrand, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import type { SidebarRouteReveal } from "./sidebar/routeReveal";
-import { WorkspacePlane } from "../layout/WorkspacePlane";
 import {
-  onOverviewBackgroundPointerDown,
-  overviewZoomTransition,
-  useOverviewPhase,
-} from "../layout/Overview";
-import { ChromeChannelArt, useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
+  SidebarBrandWidthProbe,
+  SidebarChromeBrand,
+  SidebarChromeHeader,
+} from "./sidebar/SidebarChrome";
+import { isAppModalPage } from "./sidebar/mainAppLocation";
+import type { SidebarRouteReveal } from "./sidebar/routeReveal";
+import { useSidebarStageBackdropVariant, ChromeChannelArt } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
@@ -87,7 +72,6 @@ import {
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
 } from "./threadSidebarWidth";
 import {
-  createSidebarOpenStore,
   Sidebar,
   SidebarProvider,
   SidebarRail,
@@ -95,18 +79,36 @@ import {
   useMobileSidebarSheetMounted,
   useSidebar,
   useSidebarVisibility,
+  createSidebarOpenStore,
 } from "./ui/sidebar";
-import { Button } from "./ui/button";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
-import { resolveThreadRouteRef } from "../threadRoutes";
+import { resolveThreadRouteRef, resolveThreadRouteTarget } from "../threadRoutes";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import {
+  navigateHistory,
+  useCanNavigateHistory,
+  type HistoryDirection,
+} from "../navigationHistory";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { selectFocusedTab } from "../layout/layoutModel";
+import { useLayoutStore } from "../layout/layoutStore";
+import { isLayoutDragActive } from "../layout/layoutDrag";
+import { isModalDialogOpen } from "../lib/modalDialog";
+import { WorkspacePlane } from "../layout/WorkspacePlane";
+import {
+  onOverviewBackgroundPointerDown,
+  overviewZoomTransition,
+  useOverviewPhase,
+} from "../layout/Overview";
+import { Button } from "./ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { CLOSED_SIDEBAR_CONTROLS_SURFACE_CLASS } from "../workspaceTitlebar";
-import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { DurableOutboxDelivery } from "./chat/DurableOutboxStrip";
 import { useDesktopSignInRecovery } from "../desktopSignInRecovery";
 import { usePeerFanOut } from "../peerFanOut";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -177,7 +179,10 @@ function isKeybindingCaptureTarget(event: KeyboardEvent) {
 
 function readRoutePanelsOpen(router: AnyRouter) {
   const routeThreadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-  if (!routeThreadRef) return { terminalOpen: false, previewOpen: false, rightPanelOpen: false };
+  if (!routeThreadRef) {
+    const rightPanelOpen = isRightPanelOpen(readPagePanelRef(router.state.location.pathname));
+    return { terminalOpen: false, previewOpen: false, rightPanelOpen };
+  }
   return {
     terminalOpen: selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
@@ -392,6 +397,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
+  // Wrapped fills the window under the dialogs, where this control would sit on top of it.
+  const wrappedOpen = useLocation({ select: (location) => location.pathname === "/wrapped" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
@@ -475,7 +482,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       className={cn(
         "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 flex h-[var(--workspace-topbar-height)] items-center",
         CLOSED_SIDEBAR_CONTROLS_SURFACE_CLASS,
-        mobileSidebarSheetMounted && "hidden",
+        (mobileSidebarSheetMounted || wrappedOpen) && "hidden",
       )}
       // Sits on the window chrome, so it takes the black chrome tokens too.
       data-chrome-scope=""
@@ -616,7 +623,6 @@ export function AppSidebarLayout({
   const gt = useGT();
   usePeerFanOut(showSidebar);
   useDesktopSignInRecovery();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -707,6 +713,9 @@ export function AppSidebarLayout({
     ...windowControlsInsetStyle,
     ...windowCornerStyle,
   } as CSSProperties;
+  const threadsLabel = gt`Threads`;
+  const sidebarArea = workspaceAreaProps("sidebar", 0, threadsLabel);
+  const threadSidebar = <ThreadSidebar routeReveal={sidebarRouteReveal} />;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps native traffic-light visibility in step with the committed shell layout and restores it on unmount
   useEffect(() => {
@@ -748,7 +757,7 @@ export function AppSidebarLayout({
                 data-app-sidebar=""
                 {...sidebarArea}
                 role="navigation"
-                aria-label={isOnDesignSystem ? gt`Design system` : gt`Threads`}
+                aria-label={isOnDesignSystem ? gt`Design system` : threadsLabel}
                 // Light, black chrome paints the sidebar with the dark tokens (index.css).
                 data-chrome-scope=""
                 resizable={{
@@ -783,7 +792,7 @@ export function AppSidebarLayout({
                     </Suspense>
                   </>
                 ) : (
-                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                  threadSidebar
                 )}
                 <SidebarRail onDoubleClick={resetSidebarWidth} />
                 {overviewStaged && overviewShown ? (

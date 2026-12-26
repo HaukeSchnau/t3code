@@ -2,13 +2,12 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  ProviderInstanceId,
   ThreadAskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
-
 import { acceptShownEntries, type DurableComposerEntry } from "./durableCommandOutbox";
 import { pendingAskReplies } from "./state/needsYou";
 

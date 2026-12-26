@@ -1,17 +1,16 @@
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
-  isThinReply,
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
+  isThinReply,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import { changedFileTotals } from "@t3tools/client-runtime/state/thread-repositories";
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
@@ -24,6 +23,7 @@ import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
 } from "@t3tools/client-runtime/user-message";
+import type { CutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import {
@@ -33,10 +33,8 @@ import {
 import {
   commandlessCommandLabel,
   workEntryCommandDescription,
-  formatSystemNoticeDisplayText,
   genericCommandStatusLabel,
   isCommandCompletion,
-  isDuplicateFailureMessage,
   liveActivityToolStatus,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
@@ -53,6 +51,8 @@ import {
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
+  formatSystemNoticeDisplayText,
+  isDuplicateFailureMessage,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -68,28 +68,30 @@ import {
 } from "../../session-logic";
 import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
 import {
+  type MessageId,
+  type RunAttemptId,
+  type RuntimeRequestId,
+  type ThreadId,
+  type TurnItemId,
+  RunId,
+  type ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
-  type MessageId,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadReference,
-  type OrchestrationV2Notification,
-  type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Notification,
   type OrchestrationV2TurnItem,
-  type RunAttemptId,
-  type RuntimeRequestId,
-  RunId,
-  type ScheduledTaskId,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
-import { commandRunsTests, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
+import { compactDynamicToolOutput, commandRunsTests } from "@t3tools/shared/toolOutput";
 import {
   htmlRenderReferencesEqual,
   htmlRenderVersionsEqual,
@@ -97,17 +99,9 @@ import {
   type HtmlRenderVersionEntry,
 } from "@t3tools/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
-import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
-import {
-  dynamicToolTitle,
-  formatReadToolLabel,
-  formatSearchToolLabel,
-} from "@t3tools/shared/toolActivityCopy";
-import { isHostPath } from "@t3tools/shared/path";
-import { formatTokens } from "@t3tools/shared/usageFormat";
 import { formatWorkingDuration } from "./TimelineWorkGroupRows.logic";
 import {
   deriveTerminalAssistantMessageIds,
@@ -129,6 +123,15 @@ import {
   type SlashCommandMessage,
   type SlashCommandState,
 } from "./timelineSlashCommands";
+import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
+import {
+  dynamicToolTitle,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t3tools/shared/toolActivityCopy";
+import { isHostPath } from "@t3tools/shared/path";
+import { changedFileTotals } from "@t3tools/client-runtime/state/thread-repositories";
+import { formatTokens } from "@t3tools/shared/usageFormat";
 
 export {
   timelineEntryStartsResponse,
@@ -551,7 +554,9 @@ export function resolveTimelineMinimapCurrentIndex(input: {
 }
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {
-  return sideGutter >= TIMELINE_MINIMAP_PERSISTENT_GUTTER;
+  // ChatCanvas subtracts half of a scrollbar width measured in whole pixels, so under
+  // browser zoom a 48px gutter can measure up to half a pixel off.
+  return Math.round(sideGutter) >= TIMELINE_MINIMAP_PERSISTENT_GUTTER;
 }
 
 const TIMELINE_MINIMAP_HIT_STRIP_LEFT = 32;
@@ -1608,11 +1613,21 @@ function turnElapsedMs(input: {
   turnEnd: string;
   latestRun: TimelineLatestRun | null;
   latestRunStartedAt: string | null;
+  cutOffRun: CutOffRun | undefined;
   lateSubagentIds: ReadonlySet<string>;
 }): number | null {
-  const { turn, latestRun, latestRunStartedAt } = input;
+  const { turn, latestRun, latestRunStartedAt, cutOffRun } = input;
+  // Without a prompt of its own, a turn starts at its first loaded row, which history may cut off.
+  const cutOffStart =
+    cutOffRun?.id === turn.id && turn.startedAt === turn.entries[0]?.createdAt
+      ? cutOffRun.startedAt
+      : null;
   const spans = [
-    { runId: turn.id, startIndex: 0, start: turn.startedAt },
+    {
+      runId: turn.id,
+      startIndex: 0,
+      start: cutOffStart ? DateTime.formatIso(cutOffStart) : turn.startedAt,
+    },
     ...turn.wakeSegments.map((segment) => ({
       ...segment,
       start: turn.entries[segment.startIndex]?.createdAt ?? turn.startedAt,
@@ -1658,6 +1673,7 @@ function deriveMainTurnFolds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   timeline: TimelineTurns;
   latestRun: TimelineLatestRun | null;
+  cutOffRun: CutOffRun | undefined;
   unfoldedRunIds: ReadonlySet<RunId>;
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
@@ -1784,10 +1800,11 @@ function deriveMainTurnFolds(input: {
       turnEnd: maxIsoTimestamp(turn.reply?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
       latestRun: input.latestRun,
       latestRunStartedAt: input.latestRun?.startedAt ?? null,
+      cutOffRun: input.cutOffRun,
       lateSubagentIds,
     });
     const { resolve } = input;
-    const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
+    const duration = elapsedMs !== null ? formatWholeSecondsDuration(elapsedMs, resolve) : null;
     const label = isStoppedTurn
       ? duration
         ? resolve(msg`You stopped after ${{ duration }}`)
@@ -1839,7 +1856,9 @@ function deriveMainTurnFolds(input: {
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:
           segmentMs !== null
-            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
+            ? resolve(
+                msg`Continued for ${{ duration: formatWholeSecondsDuration(segmentMs, resolve) }}`,
+              )
             : resolve(msg("Continued")),
         ...MAIN_FOLD_ENDING,
       });
@@ -1899,6 +1918,7 @@ function deriveTurnFolds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   timeline: TimelineTurns;
   latestRun: TimelineLatestRun | null;
+  cutOffRun: CutOffRun | undefined;
   unfoldedRunIds: ReadonlySet<RunId>;
   runlessWorkActive: boolean;
   failedRunIds: ReadonlySet<RunId>;
@@ -2091,6 +2111,7 @@ function deriveTurnFolds(input: {
       turnEnd: maxIsoTimestamp(turn.reply?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
       latestRun: input.latestRun,
       latestRunStartedAt,
+      cutOffRun: input.cutOffRun,
       lateSubagentIds,
     });
     const ending: TurnFoldEnding = failed
@@ -2747,6 +2768,7 @@ type TimelineTurnModelInput = Pick<
   MessagesTimelineRowsInput,
   | "timelineEntries"
   | "latestRun"
+  | "cutOffRun"
   | "usageLimitRunId"
   | "isWorking"
   | "runlessWorkActive"
@@ -2799,6 +2821,7 @@ function deriveTimelineTurnModel(
             timelineEntries,
             timeline,
             latestRun: input.latestRun ?? null,
+            cutOffRun: input.cutOffRun,
             unfoldedRunIds: activeVisualResponseRunIds,
             runlessWorkActive,
             liveSubagentEntryIds,
@@ -2809,6 +2832,7 @@ function deriveTimelineTurnModel(
             timelineEntries,
             timeline,
             latestRun: input.latestRun ?? null,
+            cutOffRun: input.cutOffRun,
             unfoldedRunIds: activeVisualResponseRunIds,
             failedRunIds,
             usageLimitRunId: input.usageLimitRunId ?? null,
@@ -2838,6 +2862,7 @@ export function deriveMessagesTimelineRows(
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     childApprovalThreadIds?: ReadonlySet<ThreadId>;
     latestRun?: TimelineLatestRun | null;
+    cutOffRun?: CutOffRun | undefined;
     usageLimitRunId?: RunId | null;
     runningRunId?: RunId | null;
     expandedRunIds?: ReadonlySet<RunId>;
@@ -2900,6 +2925,7 @@ export function deriveMessagesTimelineRows(
       })
     : new Map<MessageId, number>();
   const nextRows: MessagesTimelineRow[] = [];
+  const pendingSecrets: MessagesTimelineRow[] = [];
   const {
     failedRunIds,
     timeline,
@@ -3771,8 +3797,12 @@ export function deriveMessagesTimelineRows(
         };
         continue;
       }
-      const { item } = timelineEntry.projectedItem;
-      nextRows.push({
+      const { item, visibility } = timelineEntry.projectedItem;
+      const rows =
+        visibility === "local" && item.type === "secret_request" && item.secretStatus === "pending"
+          ? pendingSecrets
+          : nextRows;
+      rows.push({
         kind: "event",
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
@@ -3972,6 +4002,7 @@ export function deriveMessagesTimelineRows(
     }
   }
 
+  nextRows.push(...pendingSecrets);
   for (const steer of pendingSteers) {
     nextRows.push({
       ...steer,

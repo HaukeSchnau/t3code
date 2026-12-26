@@ -12,12 +12,12 @@ import {
   groupFollowUps,
   isFollowUpClosed,
 } from "@t3tools/client-runtime/state/follow-ups";
-import type { EnvironmentId, FollowUp, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FollowUp } from "@t3tools/contracts/followUps";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Chip } from "../../components/ui/Chip";

@@ -1,12 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  MessageId,
   type AssistantCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { useGT } from "gt-react";
-import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
+} from "@t3tools/contracts/assistantCitations";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type MouseEvent,
   use,
@@ -28,15 +26,19 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  selectionClipRects,
   type SelectionPoint,
 } from "~/lib/selectionActions";
-import { QuoteFollowUpButton, useQuoteFollowUp } from "../followUps/QuoteFollowUpAction";
-import { canReplyToSelection, InlineSelectionReplyButton } from "./AssistantInlineReplies";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { Button } from "../ui/button";
+import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+import { QuoteFollowUpButton, useQuoteFollowUp } from "../followUps/QuoteFollowUpAction";
+import { canReplyToSelection, InlineSelectionReplyButton } from "./AssistantInlineReplies";
+import { Button } from "../ui/button";
+import { useGT } from "gt-react";
+import { QuoteIcon } from "lucide-react";
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -178,26 +180,7 @@ export function AssistantSelectionToolbar({
         if (!fragment.toString().trim()) continue;
         const lines = Array.from(fragment.getClientRects());
         if (!lines.some((line) => isSelectionRectVisible(line, [viewportRect]))) continue;
-        const clips: Pick<DOMRect, "left" | "right" | "top" | "bottom">[] = [viewportRect];
-        for (
-          let element = node.parentElement;
-          element && element !== viewport;
-          element = element.parentElement
-        ) {
-          const style = getComputedStyle(element);
-          const clipX = style.overflowX !== "visible";
-          const clipY = style.overflowY !== "visible";
-          if (!clipX && !clipY) continue;
-          const bounds = element.getBoundingClientRect();
-          const left = bounds.left + element.clientLeft;
-          const top = bounds.top + element.clientTop;
-          clips.push({
-            left: clipX ? left : -Infinity,
-            right: clipX ? left + element.clientWidth : Infinity,
-            top: clipY ? top : -Infinity,
-            bottom: clipY ? top + element.clientHeight : Infinity,
-          });
-        }
+        const clips = [viewportRect, ...selectionClipRects(node.parentElement, viewport)];
         visible = lines.some((line) => isSelectionRectVisible(line, clips));
       }
       if (!visible) {
@@ -314,63 +297,26 @@ export function AssistantSelectionToolbar({
   return (
     <>
       {createPortal(
-        <div
+        <AssistantSelectionMenu
           ref={toolbarRef}
-          role="toolbar"
-          aria-label={gt`Selection actions`}
-          className="fixed z-50 flex flex-wrap items-center gap-0.5 rounded-control surface-popover p-0.5"
-          onPointerDown={(event) => event.preventDefault()}
-          onKeyDown={handleToolbarKeyDown}
+          citeButtonRef={citeButtonRef}
+          tooLong={tooLong}
+          onCite={onCite && cite}
+          onAskInSideChat={onAskInSideChat && askInSideChat}
+          onRead={readable ? read : undefined}
+          dismiss={dismiss}
         >
-          {onCite ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              ref={citeButtonRef}
-              disabled={tooLong}
-              data-assistant-cite-action={tooLong ? "disabled" : "enabled"}
-              aria-label={
-                tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
-              }
-              onClick={cite}
-            >
-              <QuoteIcon aria-hidden="true" className="size-3.5" />
-              {tooLong
-                ? gt`Shorten selection`
-                : gt({ context: "verb, button that quotes the selected text" })`Cite`}
-            </Button>
+          {forkActions ? (
+            <>
+              <InlineSelectionReplyButton range={selection.sourceAnchor.range} onDone={dismiss} />
+              <QuoteFollowUpButton
+                followUp={followUp}
+                citation={selection.citation}
+                onDone={dismiss}
+              />
+            </>
           ) : null}
-          {onCite && (onAskInSideChat || readable) ? (
-            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
-          ) : null}
-          {onAskInSideChat ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={tooLong}
-              onClick={askInSideChat}
-            >
-              <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
-              {gt`Ask in side chat`}
-            </Button>
-          ) : null}
-          {onAskInSideChat && readable ? (
-            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
-          ) : null}
-          {readable ? (
-            <Button type="button" variant="ghost" size="xs" onClick={read}>
-              <Volume2Icon aria-hidden="true" className="size-3.5" />
-              {gt`Read from here`}
-            </Button>
-          ) : null}
-          {forkActions && (onCite || onAskInSideChat || readable) ? (
-            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
-          ) : null}
-          <InlineSelectionReplyButton range={selection.sourceAnchor.range} onDone={dismiss} />
-          <QuoteFollowUpButton followUp={followUp} citation={selection.citation} onDone={dismiss} />
-        </div>,
+        </AssistantSelectionMenu>,
         portalContainer ?? document.body,
       )}
       {followUp.dialog}

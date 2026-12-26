@@ -1,6 +1,6 @@
 import { act, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
-import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts/settings";
 import { type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -209,6 +209,37 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
   await expect.element(daysInput(screen)).toHaveFocus();
   await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
+});
+
+it("saves an untouched first age when focus leaves the row, not when the window loses focus", async () => {
+  setup();
+  await using screen = await render(panel());
+  await chooseRetention(screen, "Custom");
+  await expect.element(daysInput(screen)).toHaveFocus();
+
+  // The browser sends this while the field stays the document's active element.
+  await act(() =>
+    daysInput(screen)
+      .element()
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true })),
+  );
+  await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 8 }]);
+  await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
+});
+
+it("turns a rule back off when its first age is cleared and focus leaves", async () => {
+  setup();
+  await using screen = await render(panel());
+  await chooseRetention(screen, "Custom");
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await userEvent.fill(daysInput(screen), "");
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  await expect.element(ruleSelect(screen)).toHaveTextContent("Off");
+  expect(state.update).not.toHaveBeenCalled();
 });
 
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {

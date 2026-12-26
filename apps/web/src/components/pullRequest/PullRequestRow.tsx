@@ -1,22 +1,19 @@
-import { EyeIcon, SearchIcon, TriangleAlertIcon, UserRoundXIcon } from "lucide-react";
-import type { PullRequestAction } from "@t3tools/contracts";
+import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { T, useMessages, Var } from "gt-react";
+import { EyeIcon, SearchIcon, TriangleAlertIcon, UserRoundXIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
+import { PullRequestStackPopover } from "./PullRequestStackPopover";
 import {
   PullRequestSpeedActions,
   type PullRequestSpeedActionResult,
 } from "./PullRequestSpeedActions";
-import { PullRequestStackPopover } from "./PullRequestStackPopover";
-import { memo, useState, type ReactNode, type RefCallback } from "react";
-
+import { memo, type ReactNode, type RefCallback, useState } from "react";
 import { cn } from "~/lib/utils";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
-
-import { Badge } from "../ui/badge";
-import { RowTooltipsContext } from "../workItem/WorkItemRowTooltip";
+import { observeResize } from "~/lib/observeResize";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
@@ -27,11 +24,12 @@ import {
   PullRequestRowGlyph,
   PullRequestRowLines,
 } from "./PullRequestListRow";
-import { observeResize } from "~/lib/observeResize";
-import { PullRequestGlyph } from "./pullRequestIcons";
-import { PullRequestLabelChip } from "./pullRequestPresentation";
 import { PullRequestPrivateMark } from "./PullRequestDetailLayout";
+import { PullRequestLabelChip } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Badge } from "../ui/badge";
+import { RowTooltipsContext } from "../workItem/WorkItemRowTooltip";
+import { PullRequestGlyph } from "./pullRequestIcons";
 
 /** The most label chips a row lays out; the rest only ever count toward its "+N". */
 const MAX_ROW_LABELS = 3;
@@ -381,7 +379,7 @@ function PullRequestRowImpl({
                 />
               </>
             }
-            metaClassName="@container/pr-row-meta"
+            metaClassName="@container/pr-row-meta container-unskipped"
             meta={
               <>
                 {matchedElsewhere ? (

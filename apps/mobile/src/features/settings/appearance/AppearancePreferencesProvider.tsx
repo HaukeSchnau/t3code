@@ -1,19 +1,14 @@
 import { createContext, startTransition, use, useMemo, type ReactNode } from "react";
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
-
 import { manufacturer } from "expo-device";
 import {
   resolveAndroidNavigationStyle,
   type AndroidNavigationStyle,
 } from "../../../lib/androidNavigationStyle";
-
 import { useAtomValue } from "@effect/atom-react";
-import { DEFAULT_CLIENT_SETTINGS, type SurfaceStyle } from "@t3tools/contracts/settings";
-import { resolveMobileSurfaceStyleTokens } from "@t3tools/shared/mobileSurfaceStyle";
-import { Atom, AsyncResult } from "effect/reactivity";
-
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ScopedTheme, ScopedVariables, Uniwind } from "uniwind";
-
 import {
   resolveAppearance,
   resolveAppearancePreferences,
@@ -55,6 +50,8 @@ import {
   getMobileUniwindThemeName,
   type MobileThemeRuntimeState,
 } from "../../../lib/mobileThemeRuntime";
+import { DEFAULT_CLIENT_SETTINGS, type SurfaceStyle } from "@t3tools/contracts/settings";
+import { resolveMobileSurfaceStyleTokens } from "@t3tools/shared/mobileSurfaceStyle";
 
 interface AppearancePreferencesContextValue {
   readonly appearance: ResolvedAppearance;

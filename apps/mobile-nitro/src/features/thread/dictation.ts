@@ -2,24 +2,23 @@ import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
-
-import { useMessages } from "../../i18n/messages.ts";
+import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import {
-  chooseVoiceDestination,
   prewarmVoiceDestination,
   voicePrewarmConnectionAtom,
+  chooseVoiceDestination,
 } from "../../state/voice.ts";
-import { alert, confirmAlert } from "../../ui/uikit.ts";
-import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import {
   globalVoiceSession,
   useGlobalVoiceInput,
   type VoiceInputTarget,
 } from "../voice/voiceSession.ts";
+import { useMessages } from "../../i18n/messages.ts";
+import { alert, confirmAlert } from "../../ui/uikit.ts";
+import { msg } from "gt-i18n";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 

@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, THREAD_FRONT_PAGE_HEADLINE_MAX_LENGTH } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_LAYOUT_GUIDE,
@@ -7,14 +7,16 @@ import {
   HTML_RENDER_MAX_TITLE_LENGTH,
   HTML_RENDER_MIN_HEIGHT,
   HTML_RENDER_BRIDGE_SUMMARY,
-  HTML_RENDER_PARTS_GUIDE,
   HTML_RENDER_THEME_GUIDE,
   HTML_RENDER_TOOL_NAME,
   HTML_RENDER_UPDATE_TOOL_NAME,
+  HTML_RENDER_PARTS_GUIDE,
 } from "@t3tools/shared/htmlRender";
+import { THREAD_FRONT_PAGE_HEADLINE_MAX_LENGTH } from "@t3tools/contracts/threadFrontPage";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
-
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as HtmlRenderIndex from "../../../htmlRender/HtmlRenderIndex.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

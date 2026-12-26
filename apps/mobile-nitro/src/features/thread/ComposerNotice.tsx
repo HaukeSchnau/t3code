@@ -1,9 +1,10 @@
 import { Text, View } from "nitro-ui-renderer";
-
+import { msg } from "gt-i18n";
+import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 export function ComposerNotice(props: {
@@ -14,6 +15,7 @@ export function ComposerNotice(props: {
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const color = props.tone === "danger" ? theme.danger : theme.secondary;
   return (
     <SurfaceFrame
@@ -43,6 +45,7 @@ export function ComposerNotice(props: {
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
+          accessibilityTitle={m(msg("Dismiss message"))}
           layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
         >
           <Icon name="xmark" size={11} color={theme.secondary} />

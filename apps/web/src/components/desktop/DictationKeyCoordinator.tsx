@@ -4,11 +4,10 @@ import type {
   DesktopDictationGesture,
   DesktopDictationPill,
   DesktopDictationTarget,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-
 import type { DraftId } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings } from "~/hooks/useSettings";

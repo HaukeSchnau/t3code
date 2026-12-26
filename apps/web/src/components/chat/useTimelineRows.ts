@@ -12,10 +12,10 @@ import {
   applyWorkingWindow,
   applyBackgroundActivityGroups,
 } from "./MessagesTimeline.logic";
-import { visibleSwitchRunId, type HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
-import type { RunId } from "@t3tools/contracts";
 import type { TimelineEntry } from "../../session-logic";
 import { type SlashCommandCatalog } from "./timelineSlashCommands";
+import { visibleSwitchRunId, type HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { shallow } from "zustand/vanilla/shallow";
 
 const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];

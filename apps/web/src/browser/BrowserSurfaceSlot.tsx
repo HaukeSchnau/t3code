@@ -1,19 +1,18 @@
 import { T } from "gt-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-
 import { Button } from "../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { useOwnerWindow } from "../lib/ownerWindow";
 import { useReturnToMainWindow } from "../threadPopoutActions";
-
-import { observeResize } from "../lib/observeResize";
+import { connectBrowserSurfaceFocus } from "./browserSurfaceFocus";
 import {
   acquireBrowserSurface,
   browserSurfaceElementId,
-  type BrowserSurfacePlacement,
   useBrowserSurfaceStore,
+  type BrowserSurfacePlacement,
 } from "./browserSurfaceStore";
+import { observeResize } from "../lib/observeResize";
 import {
   type BrowserSurfaceSlotPhase,
   kickBrowserSurfaceTracking,
@@ -360,9 +359,11 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
     const stopObserving = observeResize(observed, onGeometryChange);
     // A sheet slides in with a transform, which moves the slot without resizing anything.
     sheet?.addEventListener("transitionend", onGeometryChange);
+    const disconnectFocus = connectBrowserSurfaceFocus(element, tabId);
     return () => {
       if (slotRef.current === element) slotRef.current = null;
       stopObserving();
+      disconnectFocus();
       sheet?.removeEventListener("transitionend", onGeometryChange);
       stopTracking();
       if (updateRef.current === update) updateRef.current = null;
@@ -393,6 +394,7 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
         ref={attachSurface}
         className={className}
         data-browser-surface-slot={tabId}
+        data-browser-surface-visible={visible ? "" : undefined}
         // A modal sheet aria-hides the webview's fixed layer, so the slot adopts it in the
         // accessibility tree; the webview cannot move into the sheet without losing its guest.
         aria-owns={lifted !== null && visible ? browserSurfaceElementId(tabId) : undefined}

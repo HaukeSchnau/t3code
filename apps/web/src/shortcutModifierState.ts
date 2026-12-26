@@ -187,7 +187,7 @@ export function useShortcutModifierSelector<T extends string | number | boolean 
   );
 }
 
-function normalizeModifierKey(key: string): keyof ShortcutModifierState | null {
+export function normalizeModifierKey(key: string): keyof ShortcutModifierState | null {
   switch (key) {
     case "Meta":
     case "OS":

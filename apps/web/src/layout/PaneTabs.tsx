@@ -1,13 +1,12 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveTerminalActivityStatus } from "@t3tools/client-runtime/state/terminal";
+import { type ContextMenuItem, type ContextMenuSource } from "@t3tools/contracts/ipc";
 import {
-  type ContextMenuItem,
-  type ContextMenuSource,
   type KeybindingCommand,
   type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
@@ -37,7 +36,6 @@ import {
   type ReactNode,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-
 import { showSideThreadTabAsChat } from "../lib/sideChatPane";
 import {
   isPreviewFileSurface,
@@ -55,7 +53,6 @@ import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { canShareWithGuestAtom } from "../components/chat/guestShareAvailability";
 import { previewBridge } from "../components/preview/previewBridge";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
-
 import { ProjectFavicon } from "../components/ProjectFavicon";
 import { Button, ContentButton } from "../components/ui/button";
 import { cn } from "../lib/utils";

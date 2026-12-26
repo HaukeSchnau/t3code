@@ -196,6 +196,9 @@ export function PullRequestsScreen(
         environment.connectionState === "connected",
     ),
   );
+  // The header names the projects that could not be read, so an empty list is not "no matches".
+  const readFailed =
+    connectedTargets.length > 0 && result.error === null && result.data.errors.length > 0;
   const { actions, select, busyKey } = usePullRequestListActions(
     connectedTargets.map((target) => target.environmentId),
     result.updateEntry,
@@ -263,7 +266,7 @@ export function PullRequestsScreen(
     knownFacets.environmentId === environmentId ? knownFacets.labelColors : facets.labelColors;
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
-      id: String(item.environmentId),
+      id: item.environmentId,
       label: item.environmentLabel,
     })),
     environmentId,
@@ -445,7 +448,7 @@ export function PullRequestsScreen(
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
-          ) : (
+          ) : readFailed ? null : (
             <View className="px-8 py-12">
               <EmptyState
                 title={

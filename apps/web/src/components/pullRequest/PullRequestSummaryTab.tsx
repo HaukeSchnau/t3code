@@ -1,3 +1,4 @@
+import { pullRequestAttachments } from "./pullRequestMarkdown.logic";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -8,26 +9,26 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { useAtomCommand } from "~/state/use-atom-command";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  type EnvironmentId,
-  type PullRequestActor,
   type PullRequestComment,
   type PullRequestDetailView,
   type PullRequestRef,
   type PullRequestConversationThread,
-  type PullRequestReviewThread,
-  type ScopedThreadRef,
   pullRequestConversationThreads,
+  type PullRequestActor,
+  type PullRequestReviewThread,
   type PullRequestThreadCommentsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   ArrowDownUpIcon,
   ChevronRightIcon,
-  CircleCheckIcon,
-  CornerDownRightIcon,
   HammerIcon,
   ListFilterIcon,
   MessageSquarePlusIcon,
+  CircleCheckIcon,
+  CornerDownRightIcon,
   RefreshCwIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -41,18 +42,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-
-import { formatCount } from "@t3tools/shared/usageFormat";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { type MessageResolver } from "~/i18n/messages";
-
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
-import { observeResize } from "~/lib/observeResize";
 import { RelativeTime } from "~/components/RelativeTime";
-
-import { Button } from "../ui/button";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { observeResize } from "~/lib/observeResize";
+import { Button, InlineButton } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
@@ -64,62 +61,53 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  AddToChatIconButton,
   PullRequestActorLabel,
   PullRequestLabelChip,
   PullRequestReviewOutcomeBadge,
+  AddToChatIconButton,
 } from "./pullRequestPresentation";
 import { PullRequestLabelPicker } from "./PullRequestLabelPicker";
-import { WorkItemFacts } from "../workItem/WorkItemFacts";
-import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   filterPullRequestConversationItems,
+  orderPullRequestComments,
+  pagePullRequestConversationItems,
+  PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+  PullRequestCommentOrderSchema,
+  pullRequestConversationItemComments,
+  pullRequestConversationItems,
+  pullRequestFindingKey,
+  pullRequestReviewOutcome,
+  visibleBody,
+  type PullRequestChatSubject,
+  type PullRequestCodeReveal,
+  type PullRequestConversationItem,
+  type PullRequestFinding,
   formatPullRequestConversationFoldLabel,
   isPullRequestCommentFinished,
   isPullRequestConversationItemQuiet,
   isPullRequestThreadOutdatedBotOnly,
-  orderPullRequestComments,
-  pagePullRequestConversationItems,
   partitionPullRequestConversationItems,
   pullRequestBodyPreview,
-  pullRequestConversationItemComments,
-  pullRequestConversationItems,
   pullRequestConversationSummary,
-  pullRequestFindingKey,
   pullRequestOpenThreadReviewUrls,
-  pullRequestReviewOutcome,
   summarizePullRequestConversationFold,
-  visibleBody,
-  type PullRequestChatSubject,
-  type PullRequestConversationItem,
-  type PullRequestFinding,
 } from "./pullRequestDetail.logic";
 import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
-  canResolvePullRequestThread,
   descriptionDraftInForce,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
+  canResolvePullRequestThread,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { pullRequestAttachments } from "./pullRequestMarkdown.logic";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
-import {
-  openSummaryParts,
-  PullRequestCommentTime,
-  PullRequestConversationFold,
-  PullRequestResolvedThreadRow,
-  PullRequestReviewEntry,
-} from "./PullRequestQuietEntries";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import {
   type PullRequestCompletionScope,
@@ -129,11 +117,24 @@ import { PullRequestReactionBar } from "./PullRequestReactions";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { unsupportedChangeRequestFeaturesText } from "@t3tools/client-runtime/contract-labels";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
+import { formatCount } from "@t3tools/shared/usageFormat";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
+import { ScrollArea } from "../ui/scroll-area";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { WorkItemFacts } from "../workItem/WorkItemFacts";
+import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import {
+  openSummaryParts,
+  PullRequestCommentTime,
+  PullRequestConversationFold,
+  PullRequestResolvedThreadRow,
+  PullRequestReviewEntry,
+} from "./PullRequestQuietEntries";
 
 /** Who wrote a comment and when, the time linking to it on the host. */
 export function WorkItemCommentIdentity({
@@ -225,20 +226,39 @@ export function WorkItemCommentCard({
   );
 }
 
+type OpenFile = (path: string, at?: PullRequestCodeReveal["at"]) => void;
+
 function CommentLocation({
   comment,
   thread,
+  onOpenFile,
 }: {
   comment: PullRequestComment;
   thread: PullRequestConversationThread | undefined;
+  onOpenFile: OpenFile | undefined;
 }) {
+  const gt = useGT();
   const path = thread?.path ?? comment.path;
   if (!path) return null;
   const label = `${path}${thread?.line ? `:${thread.line}` : ""}`;
   return (
     <div className="mt-2 flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
-      <SharedTooltipTrigger render={<span className="truncate font-mono" />} label={label}>
-        {label}
+      <SharedTooltipTrigger
+        render={
+          onOpenFile ? (
+            <InlineButton
+              tone="muted"
+              className="min-w-0 shrink"
+              aria-label={gt`Open ${{ path: label }} in Code`}
+              onClick={() => onOpenFile(path, thread && reviewThreadDiffFocus(thread))}
+            />
+          ) : (
+            <span className="flex min-w-0" />
+          )
+        }
+        label={label}
+      >
+        <span className="truncate font-mono">{label}</span>
       </SharedTooltipTrigger>
       {thread?.isOutdated ? (
         <span className="shrink-0">
@@ -465,7 +485,6 @@ const COMMENT_PAGE = 10;
 const FOLD_PAGE = 20;
 
 interface SummaryView {
-  readonly order: "newest" | "oldest";
   readonly shown: number;
   readonly scrollTop: number;
 }
@@ -493,6 +512,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixFindingLabel: requestedFixFindingLabel,
   onFixFinding,
   onAddToChat,
+  onOpenFile,
   onRefresh,
 }: {
   /** A clicked link to scroll to, until onRevealSettled reports it shown. */
@@ -514,6 +534,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
+  /** Absent where the host serves no diff, so there is no Code tab to open. */
+  onOpenFile?: OpenFile;
   onRefresh: () => void;
 }) {
   const gt = useGT();
@@ -526,7 +548,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const viewKey = `${environmentId}:${detail.url}`;
   const rememberView = (patch: Partial<SummaryView>) => {
     const view = summaryViewByScopeKey.get(viewKey) ?? {
-      order: "newest",
       shown: COMMENT_PAGE,
       scrollTop: 0,
     };
@@ -546,7 +567,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     DEFAULT_COMMENT_FILTER,
     CommentFilterSchema,
   );
-  const location = parsePullRequestAnchor(revealUrl);
+  // An artifacts link only stays on Summary when there is no Artifacts tab.
+  const location = parsePullRequestAnchor(revealUrl, false);
   const [linked, setLinked] = useState<{ url: string; anchor: string; count: number } | null>(null);
   const [seenRevealUrl, setSeenRevealUrl] = useState<string | undefined>(undefined);
   if (revealUrl !== seenRevealUrl) {
@@ -630,8 +652,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const recentItems = extraLinkedItem ? [...page.shown, extraLinkedItem] : page.shown;
   const hiddenTalkCount = page.hidden - (extraLinkedItem ? 1 : 0);
   const hiddenConversationCount = openThreads.length - visibleOpenThreads.length + hiddenTalkCount;
-  const [commentOrder, setCommentOrder] = useState(
-    () => summaryViewByScopeKey.get(viewKey)?.order ?? "newest",
+  const [commentOrder, setCommentOrder] = useLocalStorage(
+    PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+    "newest",
+    PullRequestCommentOrderSchema,
   );
   const visiblePrimaryItems = orderPullRequestComments(recentItems, commentOrder);
   const orderedQuietItems = orderPullRequestComments(quietTalkItems, commentOrder);
@@ -960,7 +984,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       >
         {reply ? null : (
           <div className="px-3">
-            <CommentLocation comment={comment} thread={thread} />
+            <CommentLocation comment={comment} thread={thread} onOpenFile={onOpenFile} />
           </div>
         )}
         {body === null && !canEditPullRequestComment(detail, comment) ? null : (
@@ -1519,11 +1543,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                     ? gt`Show oldest comments first`
                     : gt`Show newest comments first`
                 }
-                onClick={() => {
-                  const order = commentOrder === "newest" ? "oldest" : "newest";
-                  setCommentOrder(order);
-                  rememberView({ order });
-                }}
+                onClick={() => setCommentOrder(commentOrder === "newest" ? "oldest" : "newest")}
               >
                 <ArrowDownUpIcon aria-hidden className="size-3" />
                 {commentOrder === "newest" ? gt`Newest first` : gt`Oldest first`}

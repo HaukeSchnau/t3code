@@ -1,13 +1,13 @@
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
-import type { AnyRouter } from "@tanstack/react-router";
 import {
   scopeProjectRef,
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { createElement } from "react";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { createElement } from "react";
 
 // layoutStore reads whether a layout was saved when it loads; earlier browser test files
 // share this origin's storage, so clear it before the imports below evaluate.
@@ -50,7 +50,12 @@ type Match = {
 };
 
 function routerAt(matches: Match[]) {
-  const state = { matches };
+  const state = {
+    matches,
+    get location() {
+      return { pathname: this.matches.at(-1)?.pathname ?? "/" };
+    },
+  };
   return {
     router: { state } as unknown as AnyRouter,
     navigate: (next: Match[]) => {

@@ -1,20 +1,29 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   StorageCleanupReport,
   StorageCleanupSettings,
   WorktreeCleanupRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
-import { CalendarIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
+import { Link } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
+import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import { useAnyEnvironmentHiding, useEnvironmentThreadRefs } from "../../state/entities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
+import { useThreadTitle } from "../../state/threadTitles";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -25,12 +34,9 @@ import { toastManager } from "../ui/toast";
 import { getMessages, mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
-
 import { Input } from "../ui/input";
-import { InputGroup, InputGroupInput, InputGroupUnit } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
 import { AdvancedSettings } from "./AdvancedSettings";
@@ -46,7 +52,10 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { InputGroup, InputGroupInput, InputGroupUnit } from "../ui/input-group";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { CalendarIcon } from "lucide-react";
 
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
@@ -190,7 +199,10 @@ function RetentionControl({
     ) {
       setDraft(String(parsed));
       if (parsed !== currentValue) save(parsed);
-    } else setDraft(String(currentValue ?? DEFAULT_RETENTION_DAYS));
+      return true;
+    }
+    setDraft(String(currentValue ?? DEFAULT_RETENTION_DAYS));
+    return false;
   };
   return (
     <div
@@ -198,8 +210,12 @@ function RetentionControl({
       className="flex items-center gap-2"
       onBlur={(event) => {
         if (menuOpen.current || event.currentTarget.contains(event.relatedTarget)) return;
-        if (edited.current) commit();
-        else if (value === null && pending.current === null) setCustomRequested(false);
+        const untouched = custom && value === null && pending.current === null && !edited.current;
+        // Another window taking focus leaves the field active, and is not a choice of the shown age.
+        if (untouched && event.target === event.target.ownerDocument.activeElement) return;
+        if (!edited.current && !untouched) return;
+        // Text that is no age must not leave the default to be saved by the next blur.
+        if (!commit() && value === null) setCustomRequested(false);
       }}
       onKeyDown={(event) => {
         if (
@@ -348,15 +364,54 @@ function lastRunSummary(
   );
 }
 
+function CleanupThread({
+  environmentId,
+  threadId,
+  title,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId | null;
+  title: string;
+}) {
+  const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
+  // Null for a thread deleted since, which has no page to open.
+  const known = useThreadTitle(ref, environmentId);
+  if (ref === null || known === null) return title;
+  return (
+    <Link
+      to="/$environmentId/$threadId"
+      params={buildThreadRouteParams(ref)}
+      className="underline underline-offset-2 hover:text-foreground"
+    >
+      {title}
+    </Link>
+  );
+}
+
 function CleanupResults({
   report,
+  environmentId,
   environmentLabel,
 }: {
   report: StorageCleanupReport;
+  environmentId: EnvironmentId;
   environmentLabel: string;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const archived = useEnvironmentQuery(
+    orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
+  ).data?.threads;
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const loadedIds = new Set(loadedThreadRefs.map((ref) => ref.threadId));
+  const archivedIds = archived && new Set(archived.map((thread) => thread.id));
+  // The page of an archived or tag-hidden thread only redirects home, so its name is not a link.
+  const opens = (id: ThreadId) =>
+    (loadedIds.has(id) || archivedIds?.has(id) === false) &&
+    visibleLinkedThreads([{ id }], environmentId, loadedThreadRefs, hiddenKeys, hidingAnywhere)
+      .length > 0;
   return (
     <>
       {report.entries.map((entry, index) => {
@@ -409,7 +464,15 @@ function CleanupResults({
                       <span>
                         <T>Thread</T>
                       </span>
-                      <span>{entry.threadTitle}</span>
+                      <span>
+                        <CleanupThread
+                          environmentId={environmentId}
+                          threadId={
+                            entry.threadId !== null && opens(entry.threadId) ? entry.threadId : null
+                          }
+                          title={entry.threadTitle}
+                        />
+                      </span>
                     </>
                   )}
                 </span>
@@ -417,7 +480,8 @@ function CleanupResults({
             }
             control={
               (entry.outcome === "removed" ||
-                (entry.outcome === "kept" && entry.bytes !== null)) && (
+                (entry.outcome === "kept" &&
+                  (entry.bytes !== null || entry.bytesFreed !== undefined))) && (
                 <span className="grid justify-items-end gap-1 text-meta text-muted-foreground">
                   {entry.kind !== "worktree" && entry.files !== null ? (
                     <span>
@@ -431,6 +495,9 @@ function CleanupResults({
                     </span>
                   ) : null}
                   {entry.bytes !== null ? <span>{formatBytes(entry.bytes)}</span> : null}
+                  {entry.bytesFreed !== undefined ? (
+                    <span>{gt`${{ size: formatBytes(entry.bytesFreed) }} freed`}</span>
+                  ) : null}
                 </span>
               )
             }
@@ -478,7 +545,7 @@ function CleanupSection() {
   const [pending, setPending] = useState(false);
   const [previewPending, setPreviewPending] = useState(false);
   const [previews, setPreviews] = useState<
-    ReadonlyArray<{ readonly environmentId: string; readonly report: StorageCleanupReport }>
+    ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly report: StorageCleanupReport }>
   >([]);
   const run = useAtomCommand(serverEnvironment.runStorageCleanup);
   const supported = connectedEnvironments.filter(
@@ -672,6 +739,7 @@ function CleanupSection() {
             <CleanupResults
               key={environmentId}
               report={report}
+              environmentId={environmentId}
               environmentLabel={
                 summaries.find(({ environment }) => environment.environmentId === environmentId)
                   ?.label ?? environmentId
@@ -697,6 +765,7 @@ function CleanupSection() {
                 <CleanupResults
                   key={environment.environmentId}
                   report={report}
+                  environmentId={environment.environmentId}
                   environmentLabel={label}
                 />
               ),
@@ -967,10 +1036,10 @@ export function WorktreeCleanupSection({ title }: { title?: string }) {
                   managedPaths={lockablePath("worktreeKeepWhen")}
                   description={
                     settings.worktreeKeepWhen === "any-local-files"
-                      ? gt`Includes ignored files, except node_modules.`
+                      ? gt`Includes ignored files, except node_modules. Kept worktrees lose only node_modules.`
                       : settings.worktreeKeepWhen === "tracked-changes"
-                        ? gt`Deletes untracked and ignored files, including .env.`
-                        : gt`Keeps edits and untracked files. Deletes ignored files, including .env.`
+                        ? gt`Deletes untracked and ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
+                        : gt`Keeps edits and untracked files. Deletes ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
                   }
                   serverScoped={!isProjectScope}
                   control={

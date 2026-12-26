@@ -4,8 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-
-import { CheckpointRef, RunId, ThreadId } from "@t3tools/contracts";
+import { CheckpointRef, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as JjCli from "../vcs/JjCli.ts";

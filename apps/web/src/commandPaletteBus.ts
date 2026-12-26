@@ -1,6 +1,5 @@
-import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
-import type { Project } from "./types";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
 import type { DraftId } from "./composerDraftStore";
 import {
   dispatchCommandPalette,
@@ -8,6 +7,7 @@ import {
   isCommandPalettePopupMounted,
   useCommandPaletteStore,
 } from "./commandPaletteStore";
+import type { Project } from "./types";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;

@@ -1,10 +1,10 @@
+import { HtmlRenderContextRecord } from "@t3tools/contracts/composerContext";
+import { THREAD_OBJECTION_LIMIT } from "@t3tools/contracts/threadFrontPage";
+import { type MessageId } from "@t3tools/contracts/baseSchemas";
 import {
-  HtmlRenderContextRecord,
-  THREAD_OBJECTION_LIMIT,
-  type MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

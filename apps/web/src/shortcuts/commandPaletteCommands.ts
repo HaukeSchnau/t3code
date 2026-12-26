@@ -14,6 +14,7 @@ import { applyEnvironmentMode } from "../connection/environmentModes";
 import { toastManager } from "../components/ui/toast";
 import { APPEARANCE_CHOICES, getThemeSnapshot, setAppearanceChoice } from "../hooks/useTheme";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { readPagePanelRef } from "../state/pagePanel";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -134,7 +135,7 @@ export function installCommandPaletteCommands(
       when: (event) =>
         isCommandPaletteShortcutEvent(event) &&
         !openLayerMatches(
-          '[data-slot="dialog-popup"][data-open]:not([data-app-modal]), [data-slot="alert-dialog-popup"][data-open]',
+          '[data-slot="dialog-popup"][data-open]:not([data-app-modal]), [data-slot="media-dialog-popup"][data-open], [data-slot="alert-dialog-popup"][data-open]',
         ),
       context: () => {
         const target = readRouteTarget();
@@ -146,7 +147,9 @@ export function installCommandPaletteCommands(
                 threadRef,
               ).terminalOpen
             : false,
-          rightPanelOpen: isRightPanelOpen(threadRef),
+          rightPanelOpen: isRightPanelOpen(
+            threadRef ?? readPagePanelRef(router.state.location.pathname),
+          ),
           previewOpen: threadRef
             ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) ===
               "preview"

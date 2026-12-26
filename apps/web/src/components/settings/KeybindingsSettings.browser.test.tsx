@@ -1,9 +1,7 @@
 import "~/index.css";
-
 import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent, page, type Locator } from "vite-plus/test/browser";
-
 import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
@@ -228,4 +226,33 @@ it("keeps a new binding open when Escape is pressed during its save", async () =
   await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeDisabled();
   finishSave();
   await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeEnabled();
+});
+
+it("adds a condition row that changes nothing until a variable is picked", async () => {
+  setup();
+  await using screen = await render(
+    <RegistryProvider>
+      <KeybindingsSettingsPanel />
+    </RegistryProvider>,
+  );
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+
+  await userEvent.type(
+    screen.getByRole("searchbox", { name: "Search keybindings" }),
+    "Toggle terminal",
+  );
+  await screen
+    .getByRole("button", { name: "Edit when clause for Toggle terminal" })
+    .first()
+    .click();
+  await userEvent.type(expression, "!terminalFocus");
+  await screen.getByRole("button", { name: "Condition" }).first().click();
+
+  await expect.element(expression).toHaveValue("!terminalFocus");
+  await expect.element(screen.getByRole("button", { name: "Negate condition" })).toBeVisible();
+
+  await screen.getByRole("combobox").last().click();
+  await screen.getByRole("option", { name: "terminalOpen" }).click();
+
+  await expect.element(expression).toHaveValue("!terminalFocus && terminalOpen");
 });

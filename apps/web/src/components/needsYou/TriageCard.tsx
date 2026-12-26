@@ -14,17 +14,15 @@ import {
   TRIAGE_SNOOZE_MS,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadNeedKindLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlarmClockIcon, ArrowUpRightIcon, MessageCircleOffIcon, SendIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { T, useGT, useMessages } from "gt-react";
-
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
@@ -40,19 +38,19 @@ import {
   formatRelativeElapsed,
   relativeTimeElapsedMs,
 } from "@t3tools/client-runtime/relative-time";
+import { threadNeedKindLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { buildThreadRouteParams } from "~/threadRoutes";
-
 import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
-import { PageSelectionBar } from "../chat/PageSelectionBar";
-import { LinkedText } from "../LinkedText";
-import { AskOptionText } from "./AskOptionText";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { queuePageMessage, replyToAsk } from "./askReply";
 import { isTriageEscape, triageKeyAction, triageKeyTarget, triageReplySends } from "./triageKeys";
+import { PageSelectionBar } from "../chat/PageSelectionBar";
+import { LinkedText } from "../LinkedText";
+import { AskOptionText } from "./AskOptionText";
 
 const snoozedUntil = () => new Date(Date.now() + TRIAGE_SNOOZE_MS).toISOString();
 

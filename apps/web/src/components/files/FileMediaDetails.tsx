@@ -1,14 +1,12 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { FolderOpenIcon, MessageSquarePlusIcon } from "lucide-react";
-
 import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { isAbsolutePath } from "@t3tools/shared/path";
-
 import { addFileMentionToChat } from "./addFileToChat";
 
 /**

@@ -1,15 +1,16 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ModelSwitch } from "@t3tools/contracts/orchestrationV2";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   resolveThreadSwitchNote,
   switchNoteDetails,
   type HandoffSwitchItem,
   type SwitchNote,
 } from "@t3tools/client-runtime/handoff";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
-import type { EnvironmentId, OrchestrationV2ModelSwitch, ThreadId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -18,9 +19,9 @@ import { ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { environmentThreadDetails } from "../../state/threads";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEnvironments } from "../../state/environments";
-import { cn } from "../../lib/cn";
 import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
+import { cn } from "../../lib/cn";
 
 /** Where a thread that moved from another machine picks up; what is above it happened there. */
 export function ThreadMovedDivider(props: {

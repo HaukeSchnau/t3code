@@ -7,12 +7,12 @@ import type {
   DevicePlatform,
   DevicePlatformAvailability,
   DeviceSummary,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export class DeviceHostError extends Schema.TaggedError<DeviceHostError>()("DeviceHostError", {
   hostId: Schema.String,
@@ -163,6 +163,11 @@ export interface DeviceOperations {
    * thread closes it nobody may use it, so closing it returns it as `shutdown` would.
    */
   readonly closeReturnsDevice?: boolean;
+  /**
+   * Platforms whose device ids never change and whose `boot` and `attach` act on the live device
+   * whatever the last listing said, so opening a listed device needs no new listing.
+   */
+  readonly fixedIdPlatforms?: ReadonlyArray<DevicePlatform>;
 }
 
 export interface DeviceHostReady {

@@ -2,22 +2,18 @@
  * `t3_thread_launch` with `environmentId: "auto"`: placement picks this
  * environment or a linked peer, and the launch runs there as the same tool call.
  */
-import {
-  type ChatAttachment,
-  type ModelSelection,
-  PlacementError,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { PlacementError } from "@t3tools/contracts/placement";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ProviderInteractionMode, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-
 import { assertNotLinked, fencingLinkOrigin } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
