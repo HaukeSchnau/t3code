@@ -57,7 +57,7 @@ function checkStatus(status: string): PullRequestCheckStatus {
 }
 
 const workflowCheck = (workflow: Workflow): ProviderCheck => ({
-  name: workflow.name ?? workflow.id,
+  name: (workflow.name ?? workflow.id).replace(/\s+/g, " ").trim(),
   status: checkStatus(workflow.status),
   description: workflow.error?.split("\n")[0] ?? null,
   url: workflow.definition.source.link ?? null,
@@ -90,12 +90,12 @@ const UNSUBMITTED_COMMITS: ProviderCheck = {
     "The branch has commits this pull request doesn't have yet. They join it seconds after a push, when the repository's CI adds them.",
   url: null,
 };
-/** Pending rather than a placeholder, so a wait for checks outlasts a restart of the CI. */
 const UNREADABLE_CHECKS: ProviderCheck = {
   name: "CI",
   status: "pending",
   description: "The repository's CI did not answer, so its checks are unknown.",
   url: null,
+  placeholder: true,
 };
 
 const reasons = {
@@ -321,9 +321,10 @@ export const make = Effect.gen(function* () {
         target,
         mergeability,
         ...checks.flatMap(Object.values),
-      ].join(" "),
+        // `workflowCheck` leaves no line break in a field, so two different checks never read the same.
+      ].join("\n"),
       remarks: comments.join(" "),
-      coversDetail: true,
+      coversDetail: !checks.some(({ placeholder }) => placeholder),
     };
   });
 
