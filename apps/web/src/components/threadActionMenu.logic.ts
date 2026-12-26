@@ -404,6 +404,14 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...(state.showsAsk
+      ? [
+          {
+            id: "dismiss-asks" as const,
+            label: resolve(msg({ context: "verb, skip the agent's question" })`Skip`),
+          },
+        ]
+      : []),
     ...(state.supports.settlement
       ? [
           state.isSettled

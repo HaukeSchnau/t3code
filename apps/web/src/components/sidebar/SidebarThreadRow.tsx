@@ -2589,11 +2589,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                             onDoubleClick={(event) => event.stopPropagation()}
                           />
                         }
-                        label={
-                          <>
-                            <T context="verb, skip the agent's question">Skip</T>
-                          </>
-                        }
+                        label={<T>Skip: the agent leaves it and doesn't ask again</T>}
                       >
                         <MessageCircleOffIcon className="size-3" />
                       </SharedTooltipTrigger>

@@ -11416,6 +11416,7 @@
   "4fca00950ff1db87": "Titel wird neu generiert",
   "467c8192b9726ba6": "Erledigt aufheben",
   "9e8470dfcf1004d6": "Thread erledigen",
+  "3cc03b62ac5252b1": "Skip: the agent leaves it and doesn't ask again",
   "a50ebf873ed7e8af": [["count", "plural", { "=1": "Erledigt,", "other": [["count"], " erledigt,"] }]],
   "dd9debf2966578d0": [["count", "plural", { "=1": "Zurückgestellt,", "other": [["count"], " zurückgestellt,"] }]],
   "926bd643c8c1d1a2": [["count", "plural", { "=1": "Losgelöst,", "other": [["count"], " losgelöst,"] }]],

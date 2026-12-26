@@ -11240,6 +11240,7 @@
   "4fca00950ff1db87": "Régénération du titre",
   "467c8192b9726ba6": "Rouvrir le fil",
   "9e8470dfcf1004d6": "Clore le fil",
+  "3cc03b62ac5252b1": "Skip: the agent leaves it and doesn't ask again",
   "a50ebf873ed7e8af": [["count", "plural", { "=1": "Clos,", "other": [["count"], " clos,"] }]],
   "dd9debf2966578d0": [["count", "plural", { "=1": "Reporté,", "other": [["count"], " reportés,"] }]],
   "926bd643c8c1d1a2": [["count", "plural", { "=1": "Désépinglé,", "other": [["count"], " désépinglés,"] }]],
