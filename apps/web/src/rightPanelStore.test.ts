@@ -98,7 +98,7 @@ describe("rightPanelStore", () => {
 
   it("keeps the panels another browser tab saved, closed or removed after this tab loaded", async () => {
     const localStorage = createMemoryStorage();
-    vi.stubGlobal("window", { localStorage });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage }));
     const openTab = async () => {
       vi.resetModules();
       return (await import("./rightPanelStore")).useRightPanelStore;

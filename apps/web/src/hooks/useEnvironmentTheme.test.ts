@@ -15,7 +15,7 @@ vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   createVividThemeColors,
-  getStandardThemeColors,
+  getStockThemeColors,
   getThemeDefinition,
   publishedThemeDefinitions,
   toCanonicalThemeColor,
@@ -61,17 +61,19 @@ describe("environment themes", () => {
       createVividThemeColors("dark", NIGHTFALL_THEME.canvas, NIGHTFALL_THEME.accent),
     );
     expect(partial?.colors).toEqual({
-      ...getStandardThemeColors("dark"),
-      canvas: "#000000",
-      chrome: "#000000",
-      toolbar: "#000000",
-      terminalBackground: "#000000",
-      messageSurface: "#1e1e1e",
+      ...getStockThemeColors("dark"),
+      terminalBackground: "#151515",
+      surface: "#1a1a1a",
+      surfaceRaised: "#161616",
+      messageSurface: "#252525",
       text: toCanonicalThemeColor("#ffffff"),
     });
     expect(lightVariant?.variants?.light).toEqual({
-      ...getStandardThemeColors("light"),
-      messageSurface: "#ebebed",
+      ...getStockThemeColors("light"),
+      terminalBackground: "#f5f5f5",
+      surface: "#f9f9f9",
+      surfaceRaised: "#f6f6f6",
+      messageSurface: "#fdfdfd",
       canvas: toCanonicalThemeColor("#eff1f5"),
     });
   });

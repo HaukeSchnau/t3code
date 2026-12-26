@@ -5024,7 +5024,7 @@ export function timelineTurnFoldRunIdsByEntryId(
  * A failed turn stays open by default: its fold names how it ended,
  * so its key in `expandedRunIds` means the user collapsed it.
  */
-export function turnFoldStartsOpen(ending: TurnFoldEnding): boolean {
+function turnFoldStartsOpen(ending: TurnFoldEnding): boolean {
   return ending === "failed" || ending === "limited";
 }
 

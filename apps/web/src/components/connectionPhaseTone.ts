@@ -16,8 +16,3 @@ export function connectionPhaseTone(phase: EnvironmentConnectionPhase): StatusDo
       return "neutral";
   }
 }
-
-/** Transitional phases ring their dot. */
-export function connectionPhasePings(phase: EnvironmentConnectionPhase): boolean {
-  return phase === "connecting" || phase === "reconnecting";
-}
