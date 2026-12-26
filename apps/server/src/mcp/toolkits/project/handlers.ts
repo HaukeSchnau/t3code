@@ -262,6 +262,7 @@ const agentProjectRow = ({
   trackedFolders,
   pinnedAt,
   archivedAt,
+  world,
 }: ProjectListRow): ProjectListRow => ({
   id,
   title,
@@ -272,6 +273,7 @@ const agentProjectRow = ({
   ...(trackedFolders === undefined || trackedFolders.length === 0 ? {} : { trackedFolders }),
   ...(pinnedAt == null ? {} : { pinnedAt }),
   ...(archivedAt == null ? {} : { archivedAt }),
+  ...(world == null ? {} : { world }),
 });
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -720,6 +722,9 @@ const launchesThread = McpToolAccess.startsThreads(
                 text: input.message ?? "",
                 attachments,
                 ...(stamp?.context === undefined ? {} : { context: stamp.context }),
+                ...(stamp?.origin?.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: stamp.origin.scheduledTaskId }),
                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
               },
             }),

@@ -95,7 +95,12 @@ const make = Effect.gen(function* () {
     WHERE message.role = 'user'
       AND message.created_at >= ${WRAPPED_FROM}
       AND message.created_at < ${WRAPPED_UNTIL}
-      AND json_extract(message.payload_json, '$.createdBy') = 'user'
+      AND (
+        json_extract(message.payload_json, '$.createdBy') = 'user'
+        -- Fork: a launch placement sent here from another machine is its link's agent launch, and
+        -- keeps the client the person started it from.
+        OR json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+      )
       -- A scheduled task sends its prompt as the person who made it.
       AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
       -- Imported history was typed in another app or on another computer.

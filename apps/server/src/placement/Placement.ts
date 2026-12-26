@@ -1751,6 +1751,9 @@ const make = Effect.gen(function* () {
                   ...(input.generateTitle === undefined
                     ? {}
                     : { generateTitle: input.generateTitle }),
+                  ...(input.initialMessage?.scheduledTaskId === undefined
+                    ? {}
+                    : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
                 },
                 ...(mayClone && userLaunch
                   ? { cloneLimits: { runtimeMode: "full-access", interactionMode: "default" } }

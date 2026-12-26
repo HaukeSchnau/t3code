@@ -3137,7 +3137,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const queuedOwnerKey = attachmentTargetKey;
       const held = submitAfterVoiceInput(inlineReplyVoiceOwnerOf(routeThreadRef), () => {
         if (composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey) {
-          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+          submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true });
         }
       });
       if (held) {

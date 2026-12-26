@@ -7,7 +7,13 @@ import {
   type ChatFileAttachment,
   type ChatImageAttachment,
 } from "@t3tools/contracts/chatAttachment";
-import { CommandId, ProjectId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  ProjectId,
+  type RunId,
+  ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { OrchestrationV2CreationSource } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -1434,6 +1440,8 @@ export const repositoryFolder = (relative: string) => relative.replaceAll("\\", 
 export const PlacementOrigin = Schema.Struct({
   creationSource: OrchestrationV2CreationSource,
   generateTitle: Schema.optional(Schema.Boolean),
+  /** The task that sent the first message, so the peer treats it as unattended too. */
+  scheduledTaskId: Schema.optional(ScheduledTaskId),
 });
 export type PlacementOrigin = typeof PlacementOrigin.Type;
 
