@@ -6,21 +6,20 @@
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
-  CommandId,
-  type OrchestrationMessageContext,
-  OrchestrationV2CreationSource,
+} from "@t3tools/contracts/chatAttachment";
+import { CommandId, ProjectId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { OrchestrationV2CreationSource } from "@t3tools/contracts/orchestrationV2";
+import {
   PlacementError,
   type PlacementHydrateRequest,
   type PlacementHydrateResult,
   type PlacementMatch,
   type PlacementReport,
-  ProjectId,
-  repositoryGroupingKeyOf,
-  type RunId,
-  type ThreadId,
   type ThreadPlacement,
   type ThreadRoomWait,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import { cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { agentMemoryNote, freeAgentSlots, memoryPressureNote } from "@t3tools/shared/placement";
@@ -39,7 +38,6 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";

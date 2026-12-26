@@ -25,7 +25,7 @@ sign-in's OAuth state in its own process, so the finish must reach the process t
   (`releaseOnNetworkChange`).
 - Tests: `McpSignIn.test.ts`, `ProviderSessionManager.test.ts` and `ClaudeAdapter.test.ts`.
 
-Upstream reopens an idle agent only after T3's MCP gateway (Labs) signed a server in itself. The
+Upstream reopens an idle agent only after T3's MCP gateway signed a server in itself. The
 agent's own sign-in still needs a live session (`liveQuery` in Claude's adapter), with no idle
 hold. Remove this once upstream signs in on an idle session, or routes every MCP sign-in through
 its gateway so no agent process holds OAuth state.

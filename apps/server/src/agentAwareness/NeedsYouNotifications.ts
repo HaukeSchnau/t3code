@@ -1,19 +1,19 @@
 import {
   CommandId,
   type EnvironmentId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isKnownOrchestrationV2EventType,
-  type NeedsYouStalled,
-  type NeedsYouSubjectsSnapshot,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type RunId,
-  THREAD_ASK_TEXT_MAX_LENGTH,
-  type ThreadAsk,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type NeedsYouStalled, type NeedsYouSubjectsSnapshot } from "@t3tools/contracts/needsYou";
+import { THREAD_ASK_TEXT_MAX_LENGTH, type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -29,7 +29,6 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { readRunEnd } from "../orchestration-v2/threadReturn.ts";
@@ -41,6 +40,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as LocalAgentAwareness from "./LocalAgentAwareness.ts";
 import * as NeedsYouLedger from "./NeedsYouLedger.ts";
 import {
+  announcesRunEnds,
   arrivedWith,
   askPushBody,
   askReplacedDone,
@@ -405,7 +405,7 @@ export const make = Effect.gen(function* () {
     if (verdict === "drop") return { state: "dropped", superseded } as const;
     // Tasks delegated from another environment alert on web only; the phone counts this server's.
     const tokens =
-      shell === null || isTopLevel(shell)
+      shell === null || announcesRunEnds(shell)
         ? (yield* awareness.alertTargets(subject.kind, standsForFailure(subject))).map(
             (target) => target.token,
           )
@@ -553,7 +553,7 @@ export const make = Effect.gen(function* () {
           const runEnd = `${run.id}@${at}`;
           if (at < firstStart || handledEnds.has(runEnd)) break;
           const shell = yield* shellOf(threadId);
-          if (shell === null || !isTopLevel(shell)) break;
+          if (shell === null || !announcesRunEnds(shell)) break;
           // A failure T3 resumes is not news; if the resume does not happen, its ask alerts.
           const ended =
             status === "failed"
@@ -575,7 +575,7 @@ export const make = Effect.gen(function* () {
               sourceThreadId: threadId,
               at,
             });
-            returns.push({ threadId, runId: run.id, end: runEnd });
+            if (isTopLevel(shell)) returns.push({ threadId, runId: run.id, end: runEnd });
           });
           break;
         }

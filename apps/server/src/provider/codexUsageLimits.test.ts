@@ -1,14 +1,12 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it as effectIt } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   codexMessageResetAt,
   codexRateLimitsToLimits,
@@ -16,6 +14,8 @@ import {
   mergeCodexRateLimits,
   readCodexUsageLimits,
 } from "./codexUsageLimits.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 

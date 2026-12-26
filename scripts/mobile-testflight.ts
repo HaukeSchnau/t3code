@@ -17,12 +17,16 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Flag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- App Store Connect tokens are ES256 JWTs; effect/crypto/Signature (Effect 4.1.2) could sign them instead.
 import * as NodeCrypto from "node:crypto";
-
 import { requireAccountlessExpoConfig } from "./lib/accountless-expo-config.ts";
 
 export class TestFlightError extends Schema.TaggedError<TestFlightError>()("TestFlightError", {

@@ -1,4 +1,4 @@
-import type { DesktopDictationGesture } from "@t3tools/contracts";
+import type { DesktopDictationGesture } from "@t3tools/contracts/ipc";
 
 /** Chord keys arrived up to 285 ms after Fn on a MacBook; a press this long without one is a hold. */
 export const DICTATION_HOLD_MS = 300;

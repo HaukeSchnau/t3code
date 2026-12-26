@@ -1,10 +1,6 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2SearchThreadResult,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
 import type { SelectableMarkdownSkill } from "../../native/SelectableMarkdownText.types";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";

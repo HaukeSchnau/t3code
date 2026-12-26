@@ -2,11 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { CommonActions, useRoute } from "@react-navigation/native";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { requireOptionalNativeModule } from "expo";
 import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
-
 import { useAppActive } from "../../lib/appState";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { uuidv4 } from "../../lib/uuid";

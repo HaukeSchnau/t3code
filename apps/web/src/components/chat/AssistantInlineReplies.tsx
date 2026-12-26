@@ -1,4 +1,5 @@
-import { type MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import { type MessageId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { CornerDownLeftIcon, XIcon } from "lucide-react";
 import { T, useGT } from "gt-react";

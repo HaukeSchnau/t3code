@@ -2,13 +2,12 @@
  * Checkpoints of a thread world's checkouts (patches/worlds.md). They are Git refs in the world's
  * mirrors, which outlive both a checkout that worldfs closes and the thread world itself.
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import {
   checkpointRefForScopeOrdinal,

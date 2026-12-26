@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  EnvironmentId,
-  RunId,
-  type ThreadPlacement,
-  type ThreadRoomWait,
-} from "@t3tools/contracts";
-
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadPlacement, type ThreadRoomWait } from "@t3tools/contracts/placement";
 import { placementWaitOf } from "./placementWait.ts";
 
 const placement: ThreadPlacement = {

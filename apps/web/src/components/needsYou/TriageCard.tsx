@@ -17,14 +17,13 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlarmClockIcon, ArrowUpRightIcon, MessageCircleOffIcon, SendIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { T, useGT, useMessages } from "gt-react";
-
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
@@ -41,7 +40,6 @@ import {
   relativeTimeElapsedMs,
 } from "@t3tools/client-runtime/relative-time";
 import { buildThreadRouteParams } from "~/threadRoutes";
-
 import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { Button } from "../ui/button";

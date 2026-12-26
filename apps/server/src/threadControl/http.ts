@@ -1,17 +1,15 @@
 // Fork: notification replies and the Apple Watch. See patches/notification-replies.md and
 // patches/apple-watch.md.
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   EnvironmentHttpApi,
   type EnvironmentInternalError,
   type EnvironmentInternalErrorReason,
   type EnvironmentResourceNotFoundError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-
 import {
   annotateEnvironmentRequest,
   failEnvironmentInternal,

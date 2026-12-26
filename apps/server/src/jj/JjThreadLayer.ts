@@ -5,14 +5,12 @@
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- layer file names hash the thread id synchronously.
 import * as NodeCrypto from "node:crypto";
-
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-
-import { JJ_THREAD_TRAILER, JJ_TURN_TRAILER } from "@t3tools/contracts";
+import { JJ_THREAD_TRAILER, JJ_TURN_TRAILER } from "@t3tools/contracts/jj";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import * as JjCli from "../vcs/JjCli.ts";

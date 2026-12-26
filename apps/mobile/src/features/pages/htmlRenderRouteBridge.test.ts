@@ -2,7 +2,8 @@ import {
   NEEDS_YOU_SEND_BUSY,
   needsYouDeckKey,
 } from "@t3tools/client-runtime/state/needs-you-triage";
-import { ComposerContextId, EnvironmentId, ThreadAskId, ThreadId } from "@t3tools/contracts";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { EnvironmentId, ThreadAskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const outbox = vi.hoisted(() => ({

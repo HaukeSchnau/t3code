@@ -79,6 +79,9 @@ execution backend.
   Upstream fails such a resume (#59224), but the environment keeps its transcripts in its own home.
   Its CLI also starts the user's stdio MCP servers itself, because upstream's gateway serves them on
   the host's loopback.
+- Codex and Antigravity start the user's stdio MCP servers themselves too. Upstream's command relay
+  (`mcp/CommandRelay.ts`) would start them on the host on first use, so `ProviderSessionManager` and
+  `CodexAdapter.ts` don't relay a session in a registered directory.
 - `ProviderSessionManager` rejects drivers other than Codex, Claude and Antigravity in registered
   directories.
 - Agent-reported environment paths resolve through `projectHostPath` in `WorkspaceFileSystem` and

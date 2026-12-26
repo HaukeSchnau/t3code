@@ -312,7 +312,8 @@ declare what they need, and nothing reads their messages for questions.
   its reminder.
 - Notifications mean "your turn". Web, desktop and the iPhone notify when a thread starts needing
   the user (an ask, a question, an approval, a guest's message, a subagent's or side chat's request
-  on its parent) and when a run fails, also while an ask is open. A run's completion
+  on its parent) and when a run fails, also while an ask is open. A side chat's own run ends
+  notify too, as upstream's do. A run's completion
   notifies only when the user started that run: a user-authored message started or steered it,
   or it continues a run the user started (after restarts or usage limits, however many in a row).
   A run that a wake, a watcher, another agent or a scheduled task started, and that ends without

@@ -23,7 +23,7 @@ import {
   type FollowUpSaveInput,
   type FollowUpsSnapshot,
   type FollowUpsSubscribeInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -35,7 +35,6 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import { ServerConfig } from "../config.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";

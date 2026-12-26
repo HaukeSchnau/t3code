@@ -2,15 +2,14 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  ProviderInstanceId,
   ThreadAskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-
 import type { DurableComposerEntry } from "./durableCommandOutbox";
 import { deliverDurableComposerCommand } from "./durableCommandOutboxDelivery";
 import { pendingAskReplies } from "./state/needsYou";

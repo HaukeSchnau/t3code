@@ -10,9 +10,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
-import { build } from "vite-plus/pack";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
+import { build } from "vite-plus/pack";
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
 export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
@@ -99,7 +99,7 @@ async function bundleArchiveHelper() {
       `
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import { sshHelperCommand } from ${JSON.stringify(NodePath.join(root, "apps/server/src/cli/sshHelper.ts"))};
 await Effect.runPromise(Command.runWith(sshHelperCommand, { version: "1.2.3" })(process.argv.slice(2)).pipe(Effect.provide(NodeServices.layer)));
 `,

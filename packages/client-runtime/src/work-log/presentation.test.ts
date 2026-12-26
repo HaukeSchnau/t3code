@@ -1,26 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
-
-import {
-  ChatAttachmentId,
-  ThreadId,
-  TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
-
 import {
   contextCompactionTokenCounts,
   liveThoughtLine,
-  resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolItemForDisplay,
   type WorkLogPresentationEntry,
-  workEntryObservedImage,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
+  resolveViewedImageAsset,
+  workEntryObservedImage,
 } from "./presentation.js";
 
 describe("contextCompactionTokenCounts", () => {

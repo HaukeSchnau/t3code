@@ -1,10 +1,10 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { formatReadToolLabel } from "@t3tools/shared/toolActivity";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-
 import { snapshotObservedImage } from "../../observedImageSnapshot.ts";
+
 /** Labels a Codex image view as a read and attaches the server's copy of the image. */
 export const withObservedImage = Effect.fn("CodexImageView.withObservedImage")(function* (
   turnItem: OrchestrationV2TurnItem,

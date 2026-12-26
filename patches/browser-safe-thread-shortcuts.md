@@ -19,7 +19,9 @@ thread and model-picker navigation and dictation. The desktop client keeps the n
 three rules. The web keybinding context (`apps/web/src/keybindings.ts`) exposes optional `desktop`,
 `browser`, and `mac` next to upstream's `isDesktop` and `isWeb`. `resolveContext` derives them from
 `isDesktop`, `isWeb`, and the platform, so call sites leave them out. Startup migration replaces exact copies of the former
-client-agnostic defaults in `keybindings.json`; user-defined rules remain unchanged. Upstream now
+client-agnostic defaults in `keybindings.json`; user-defined rules remain unchanged. It leaves
+Ctrl+Tab to upstream's one-time late defaults (#63808), which count the three expanded rules as stock,
+so a Ctrl+Tab rule the user deleted, narrowed or moved stays that way. Upstream now
 scopes `mod+1` through `mod+9` to `isDesktop`, but gives browsers no alternative and leaves
 `mod+shift+[` / `mod+shift+]` unscoped.
 

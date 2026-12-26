@@ -1,5 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId, FollowUpId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FollowUpId } from "@t3tools/contracts/followUps";
 
 /** Opens a follow-up's page, kept by its home environment. */
 export function useOpenFollowUp() {

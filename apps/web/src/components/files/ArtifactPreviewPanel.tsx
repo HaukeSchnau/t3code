@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isPublishedMarkdownUrl } from "@t3tools/shared/markdownLinks";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { artifactMarkdown } from "~/state/projects";
 import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, Var } from "gt-react";
-
 import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { artifactReloadUrl } from "~/lib/artifactLink";

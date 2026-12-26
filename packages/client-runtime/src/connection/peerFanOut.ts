@@ -1,9 +1,10 @@
-import { type EnvironmentId, type PeerLinkSummary, WS_METHODS } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { request } from "../rpc/client.ts";
 import { ConnectionOnboarding, readOidcSignInOffer } from "./onboarding.ts";

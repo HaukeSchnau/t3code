@@ -1,7 +1,6 @@
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import { act, render } from "../../../test/render";
 import type { ChatMarkdownBlockRenderer, ChatMarkdownProps } from "../ChatMarkdown";
 

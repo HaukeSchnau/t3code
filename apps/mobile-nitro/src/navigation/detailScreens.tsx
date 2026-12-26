@@ -1,6 +1,5 @@
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
-
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
@@ -20,7 +19,6 @@ import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironment
 import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
 import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositoriesScreen.tsx";
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
-import { NewChatTaskWorldScreen } from "../features/newChat/NewChatTaskWorldScreen.tsx";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
@@ -56,9 +54,11 @@ import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.ts
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
+import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
+import { NewChatTaskWorldScreen } from "../features/newChat/NewChatTaskWorldScreen.tsx";
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
 const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
@@ -101,6 +101,12 @@ export function detailScreens(m: MessageResolver) {
         name="NewChatTaskWorld"
         component={NewChatTaskWorldScreen}
         options={{ title: m(msg("Task World")) }}
+      />
+      <DetailStack.Screen
+        name="Wrapped"
+        component={WrappedScreen}
+        getId={() => "wrapped"}
+        options={{ title: m(msg("Wrapped 2026")) }}
       />
       {addProjectScreens(m)}
       <DetailStack.Screen

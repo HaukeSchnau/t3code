@@ -1,6 +1,5 @@
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { roomWaitOf } from "@t3tools/shared/placement";
-
 import type { EnvironmentThreadShell } from "./models.ts";
 
 /**

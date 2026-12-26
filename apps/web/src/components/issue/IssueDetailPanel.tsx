@@ -15,8 +15,9 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
   IssueAssigneeCandidate,
   IssueComment,
   IssueDetail,
@@ -27,9 +28,8 @@ import type {
   IssueListEntry,
   IssueReaction,
   IssueRef,
-  PullRequestRef,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   CheckIcon,
@@ -42,11 +42,9 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -54,7 +52,6 @@ import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
-
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
@@ -548,6 +545,7 @@ export function IssueDetailPanel({
     lineBreaks: false,
     threadRef,
     repository: null,
+    projectId: reference.projectId,
   };
 
   const timeline: ReadonlyArray<TimelineItem> = [
@@ -879,23 +877,23 @@ export function IssueDetailPanel({
           }
         >
           <div className="flex flex-col gap-2">
-            {editing === "body" ? (
-              <PullRequestMarkdownEditor
-                value={detail.body}
-                cwd={cwd}
-                environmentId={environmentId}
-                projectId={reference.projectId}
-                ownerKey={JSON.stringify(["issue-description", environmentId, reference])}
-                threadRef={threadRef}
-                label={gt`Description`}
-                completionScope={null}
-                saving={saving}
-                allowEmpty
-                onSave={(next) => void save({ body: next })}
-                onCancel={() => cancelEditing("body")}
-              />
-            ) : (
-              <PullRequestMarkdownContext value={markdownContext}>
+            <PullRequestMarkdownContext value={markdownContext}>
+              {editing === "body" ? (
+                <PullRequestMarkdownEditor
+                  value={detail.body}
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  projectId={reference.projectId}
+                  ownerKey={JSON.stringify(["issue-description", environmentId, reference])}
+                  threadRef={threadRef}
+                  label={gt`Description`}
+                  completionScope={null}
+                  saving={saving}
+                  allowEmpty
+                  onSave={(next) => void save({ body: next })}
+                  onCancel={() => cancelEditing("body")}
+                />
+              ) : (
                 <PullRequestMarkdown
                   text={
                     detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`
@@ -904,8 +902,8 @@ export function IssueDetailPanel({
                   environmentId={environmentId}
                   threadRef={threadRef}
                 />
-              </PullRequestMarkdownContext>
-            )}
+              )}
+            </PullRequestMarkdownContext>
             {detail.reactions !== undefined ? (
               <IssueReactionBar
                 reactions={detail.reactions}

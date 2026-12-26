@@ -1,5 +1,7 @@
 import { Text, View } from "nitro-ui-renderer";
+import { msg } from "gt-i18n";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -13,6 +15,7 @@ export function ComposerNotice(props: {
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const color = props.tone === "danger" ? theme.danger : theme.muted;
   return (
     <View
@@ -38,6 +41,7 @@ export function ComposerNotice(props: {
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
+          accessibilityTitle={m(msg("Dismiss message"))}
           layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
         >
           <Icon name="xmark" size={11} color={theme.secondary} />

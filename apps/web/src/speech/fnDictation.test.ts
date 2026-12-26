@@ -1,6 +1,6 @@
-import type { DesktopDictationEvent, VoiceShortcutMode } from "@t3tools/contracts";
+import type { DesktopDictationEvent } from "@t3tools/contracts/ipc";
+import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   createFnPressRunner,
   reduceFnDictation,

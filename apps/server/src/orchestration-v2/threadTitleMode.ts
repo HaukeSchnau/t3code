@@ -1,4 +1,7 @@
-import type { OrchestrationV2AppThread, OrchestrationV2Command } from "@t3tools/contracts";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+} from "@t3tools/contracts/orchestrationV2";
 
 /**
  * Whether a finished title generation may land. First-turn and explicit

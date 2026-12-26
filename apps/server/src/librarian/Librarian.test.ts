@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
-
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ForgeRawFile from "./ForgeRawFile.ts";
 import * as Librarian from "./Librarian.ts";

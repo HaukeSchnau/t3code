@@ -1,18 +1,17 @@
-import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, type TextInputRef, View } from "nitro-ui-renderer";
-
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
 import { DictationInput } from "../voice/DictationInput.tsx";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** Label names on a tinted pill; colors are the host's six-digit hex when it sends one. */
 export function LabelPills(props: {
@@ -38,7 +37,10 @@ export function LabelPills(props: {
               paddingTop: 2,
               paddingBottom: 2,
             }}
-            style={{ background: color ? `${color}24` : theme.groupedCard, cornerRadius: 10 }}
+            style={{
+              background: color ? colorWithAlpha(color, 0x24 / 255) : theme.groupedCard,
+              cornerRadius: 10,
+            }}
           >
             {color ? (
               <View
@@ -132,6 +134,13 @@ export function CommentComposer(props: {
   readonly placeholder: string;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
+  /** The caller's saved text, which `onDraftChange` keeps up to date. */
+  readonly savedDraft?: string;
+  /** Reads the caller's saved text as it is now, so a dictation can outlive this composer. */
+  readonly readSavedDraft?: () => string;
+  /** Why the caller could not read or save it. */
+  readonly draftError?: string | null;
+  readonly onDraftChange?: (text: string) => void;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
@@ -139,10 +148,30 @@ export function CommentComposer(props: {
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const input = useRef<TextInputRef>(null);
-  const draftRef = useRef("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(props.savedDraft ?? "");
+  const draftRef = useRef(draft);
+  // `setText` waits for a composing word to end; the input then reports its old text once more.
+  const replacing = useRef(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [sendError, setError] = useState<string | null>(null);
+  const error = sendError ?? props.draftError ?? null;
+
+  const replaceText = (text: string) => {
+    draftRef.current = text;
+    setDraft(text);
+    replacing.current = input.current?.markedTextRange !== undefined;
+    input.current?.setText(text);
+    if (replacing.current) input.current?.blur();
+  };
+
+  const showSavedDraft = useEffectEvent((text: string) => {
+    if (text !== draftRef.current) replaceText(text);
+  });
+
+  // The native input owns its text, so a draft the caller loads or clears is pushed in.
+  useLayoutEffect(() => {
+    if (props.savedDraft !== undefined) showSavedDraft(props.savedDraft);
+  }, [props.savedDraft]);
 
   const send = () => {
     if (draft.trim() === "" || sending) return;
@@ -155,24 +184,24 @@ export function CommentComposer(props: {
         setError(failure);
         return;
       }
-      if (draftRef.current !== body) return;
-      draftRef.current = "";
-      setDraft("");
-      input.current?.setText("");
+      // Already empty when the caller cleared its saved draft first.
+      if (draftRef.current !== body && draftRef.current !== "") return;
+      replaceText("");
       input.current?.blur();
     });
   };
   const editDraft = (text: string) => {
     draftRef.current = text;
     setDraft(text);
+    props.onDraftChange?.(text);
   };
   const dictation = useDictationField({
     ownerKey: `comment:${props.draftKey}`,
     environmentId: props.environmentId,
     label: m(msg({ context: "noun, field label" })`Comment`),
     disabled: false,
-    lifetime: "screen",
-    readText: () => draft,
+    lifetime: props.readSavedDraft === undefined ? "screen" : "stored",
+    readText: props.readSavedDraft ?? (() => draft),
     writeText: editDraft,
   });
   const dictated = useDictatedSubmit([dictation.ownerKey], send);
@@ -226,7 +255,13 @@ export function CommentComposer(props: {
           multiline
           defaultValue={draft}
           placeholder={props.placeholder}
-          onTextChanged={(change) => editDraft(change.text)}
+          onTextChanged={(change) => {
+            if (replacing.current) {
+              replacing.current = change.markedTextRange !== undefined;
+              return;
+            }
+            editDraft(change.text);
+          }}
           // 4 pt taller than the send button for the mic, taken back so the bar keeps its height.
           containerLayout={{ flex: 1, marginTop: -2, marginBottom: -2 }}
           layout={{
@@ -241,6 +276,7 @@ export function CommentComposer(props: {
           onPress={() => {
             if (canSend) dictated.submit();
           }}
+          accessibilityTitle={m(msg("Post comment"))}
           layout={{
             width: SEND_SIZE,
             height: SEND_SIZE,

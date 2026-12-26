@@ -73,7 +73,9 @@ renders; MCP Apps cover only third-party MCP servers through a provider session.
   framed bootstrap's open-image message from the relay and opens the viewer only when the relay
   reports the reader active, as for links. The relay never scrolls or zooms, so it pins the viewport
   scale (iOS zooms focused small text and the frame could not pan back) and leaves room for the
-  header and keyboard itself. A framed page reports where a focused field sits, so the feed can
+  header and keyboard itself. Upstream's Cite button for selected text works through the relay too:
+  the frame's URL asks the server for upstream's selection script (`t3-selection`, as on web),
+  because `HTML_RENDER_NATIVE_SELECTION_SCRIPT` can't be injected into a framed page. A framed page reports where a focused field sits, so the feed can
   scroll it above the keyboard.
 
 ## Implementation

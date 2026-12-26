@@ -1,6 +1,5 @@
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-
 import { nothingWakesThread } from "./threadWakes.logic";
 
 const idleShell: Parameters<typeof nothingWakesThread>[0] = {

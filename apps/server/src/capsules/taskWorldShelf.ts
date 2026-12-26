@@ -1,12 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a world and its capsule are host directories.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-
-import type { OrchestrationV2ThreadShell, PackTaskWorlds, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { PackTaskWorlds } from "@t3tools/contracts/settings";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
 import {
   packTaskWorld,
   type TaskWorldWork,

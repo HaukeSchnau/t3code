@@ -4,13 +4,12 @@
  * the worlds it waits on that run nothing (`ThreadMoves`, `vouchIdleThreads`), and at a forced
  * release restart stops them first (`stopWorldsForRelease`).
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
 import type { CapsuleResidue } from "./ThreadWorldLauncher.ts";
 import { threadWorldRoot } from "./threadWorldPaths.ts";
 import { worldfsRequest, worldfsSocketPath } from "./WorldfsClient.ts";

@@ -1,12 +1,13 @@
+import { PullRequestState } from "@t3tools/contracts/pullRequest";
+import { ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  PullRequestState,
-  ThreadId,
-  TrimmedNonEmptyString,
   type HtmlRenderSource,
   type HtmlRenderSubscriptionEvent,
+} from "@t3tools/contracts/htmlRender";
+import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import { FOLLOW_UP_LINK_PROTOCOL } from "@t3tools/shared/followUpLinks";
 import * as Context from "effect/Context";
@@ -16,7 +17,6 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-
 import * as Calder from "../calder/Calder.ts";
 import { ServerConfig } from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";

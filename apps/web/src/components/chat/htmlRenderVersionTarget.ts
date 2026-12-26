@@ -1,4 +1,4 @@
-import type { ThreadOpenAsk } from "@t3tools/contracts";
+import type { ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
 import type { HtmlRenderVersionEntry } from "@t3tools/shared/htmlRender";
 
 /** A row of the loaded timeline, as far as pages go. */

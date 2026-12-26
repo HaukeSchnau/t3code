@@ -1,18 +1,15 @@
-import {
-  type AppIconBadge,
-  EnvironmentId,
-  PeerLinkError,
-  type PeerLink,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type AppIconBadge } from "@t3tools/contracts/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PeerLinkError, type PeerLink } from "@t3tools/contracts/peerLink";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
-
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { makeMemorySecretStore } from "../auth/ServerSecretStore.testkit.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";

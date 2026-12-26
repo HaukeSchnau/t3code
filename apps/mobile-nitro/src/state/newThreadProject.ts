@@ -1,9 +1,4 @@
 import {
-  buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
-  selectOpenProjectScopeMember,
-} from "@t3tools/client-runtime/state/home-project-scopes";
-import {
   projectHasReadyProvider,
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
@@ -12,13 +7,17 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+  selectOpenProjectScopeMember,
+} from "@t3tools/client-runtime/state/home-project-scopes";
 import {
   lastNewThreadWorld,
   newThreadWorlds,
   nextNewThreadWorld,
 } from "@t3tools/client-runtime/state/worlds";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-
 import { environmentCatalog } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";

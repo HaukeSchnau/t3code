@@ -1,11 +1,10 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
-
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
-import { type HtmlRenderBridgeTarget, HtmlRenderWebView } from "../threads/HtmlRenderWebView";
+import { HtmlRenderWebView, type HtmlRenderBridgeTarget } from "../threads/HtmlRenderWebView";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
@@ -25,6 +24,7 @@ function FullScreenHtmlRender(props: {
   readonly uri: string;
   readonly title: string;
   readonly bridge: HtmlRenderBridgeTarget | undefined;
+  readonly onCite: ((text: string) => boolean) | undefined;
   readonly loadEvents: ReturnType<typeof useAttachmentDocument>["loadEvents"] | undefined;
 }) {
   return (
@@ -33,6 +33,7 @@ function FullScreenHtmlRender(props: {
       title={props.title.replace(/\.html$/i, "")}
       nested={false}
       bridge={props.bridge}
+      onCite={props.onCite}
       {...props.loadEvents}
     />
   );
@@ -54,6 +55,7 @@ export function AttachmentDocumentBody(props: {
     Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly htmlRender: boolean;
   readonly htmlRenderBridge?: HtmlRenderBridgeTarget | undefined;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
@@ -131,6 +133,7 @@ export function AttachmentDocumentBody(props: {
   if (document.kind === "html") {
     return props.htmlRender ? (
       <FullScreenHtmlRender
+        onCite={props.onCite}
         key={document.uri}
         uri={document.uri}
         title={props.name}

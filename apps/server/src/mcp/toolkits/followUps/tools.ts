@@ -1,5 +1,10 @@
 import {
   EnvironmentId,
+  MessageId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FOLLOW_UP_NEXT_MAX_LENGTH,
   FollowUp,
   FollowUpCounts,
@@ -13,15 +18,12 @@ import {
   FollowUpStatus,
   FollowUpType,
   FollowUpTypeField,
-  MessageId,
-  OrchestratorMcpFailure,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import { Tool, Toolkit } from "effect/ai";
-
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { ServerConfig } from "../../../config.ts";
 import * as FollowUps from "../../../followUps/FollowUps.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

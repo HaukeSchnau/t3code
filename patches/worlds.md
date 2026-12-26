@@ -183,7 +183,10 @@ around them:
   would. Mobile shows the worlds as pills (iOS) or filter
   entries (Android) that set the same key as the list's project filter. A repository's
   clones can sit in different worlds, so a lens admits a whole repository group and then keeps
-  only the clones filed under it; route reveal sees the same narrowed projects.
+  only the clones filed under it; route reveal sees the same narrowed projects. Opening a thread
+  outside the lens turns the lens into its projects plus the thread's own, as upstream adds the
+  project to a project filter, so no lens stays pressed. While a lens is pressed, web hides
+  upstream's button that names the project filter and clears it, since the lens does both.
 - **New threads.** Web has this only on `redesign`, whose new-thread screen `main` lacks; on `main`
   its New button and shortcut open a world only under that world's lens. The new-thread screen's heading names every world with an open project, and one
   press moves the draft there with its text. A draft in a single project or in none shows that as

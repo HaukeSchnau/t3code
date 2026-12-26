@@ -1,6 +1,5 @@
-import type { WorldThreadRepo, WorldThreadStatus } from "@t3tools/contracts";
+import type { WorldThreadRepo, WorldThreadStatus } from "@t3tools/contracts/world";
 import { describe, expect, it } from "@effect/vitest";
-
 import {
   rootsToForget,
   SETTLED_STATE_KEPT_MS,

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayAgentActivityState,
   RelayDeviceRegistrationRequest,
@@ -10,7 +10,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
-
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { makeMemorySecretStore } from "../auth/ServerSecretStore.testkit.ts";
 import * as ApnsProvider from "./ApnsProvider.ts";

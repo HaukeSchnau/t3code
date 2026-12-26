@@ -1,6 +1,6 @@
-import { EnvironmentId, ThreadId, type ThreadMove } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadMove } from "@t3tools/contracts/capsules";
 import { describe, expect, it } from "vite-plus/test";
-
 import { movedThreadFollow, threadMoveLine } from "./threadMoves.ts";
 
 const source = EnvironmentId.make("srv-2");

@@ -1,13 +1,12 @@
 // Fork (patches/fleet-placement.md): how placement scores machines for a new thread.
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import type {
-  EnvironmentId,
-  HostResourcesSnapshot,
   PlacementCandidate,
   PlacementReport,
-  RunId,
   ThreadPlacement,
   ThreadRoomWait,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
 
 const GiB = 1024 ** 3;
 // srv-2 held 15 agents in about 21 GB of RAM and swap when systemd-oomd started killing them.

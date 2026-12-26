@@ -1,11 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, type ThreadId } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import * as Effect from "effect/Effect";
-
-import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
-
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
+import * as Effect from "effect/Effect";
 
 describe("Spec: Provider Sessions", () => {
   it.effect("resumes a thread natively again after its next turn start fails", () => {

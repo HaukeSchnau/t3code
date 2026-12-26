@@ -1,6 +1,6 @@
-import { EnvironmentId, type FollowUp, FollowUpId, type FollowUpMap } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type FollowUp, FollowUpId, type FollowUpMap } from "@t3tools/contracts/followUps";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   buildFollowUpBoard,
   countFollowUpsByNode,

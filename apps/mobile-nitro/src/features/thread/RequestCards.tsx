@@ -12,29 +12,27 @@ import {
   type ThreadUserInputQuestion,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
-import {
-  AuthSettingsWriteScope,
-  type ProviderApprovalOption,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
-
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   dismissUserInput,
-  readDictatedAnswer,
   respondingRequestsAtom,
   respondToApproval,
   selectUserInputOption,
   setUserInputCustomAnswer,
   submitUserInput,
-  userInputAnswerKey,
   userInputDrafts,
   userInputDraftsAtom,
+  readDictatedAnswer,
+  userInputAnswerKey,
   writeDictatedAnswer,
 } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -46,10 +44,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
-import { DictationInput } from "../voice/DictationInput.tsx";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 
 const NOOP_SELECT = () => {};
 
@@ -105,6 +103,9 @@ export function RequestOutcome(props: {
   return props.onPress === undefined ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
 }
 
+// A label aligns to the layout's direction, not its text's; every interface language is left to right.
+const textAlignOf = (text: string) => (textDirection(text) === "rtl" ? "end" : undefined);
+
 export function RequestTitle(props: {
   readonly title: string;
   readonly detail?: string;
@@ -118,12 +119,18 @@ export function RequestTitle(props: {
         fontWeight="bold"
         color={theme.foreground}
         numberOfLines={props.singleLine ? 1 : 0}
+        textAlign={textAlignOf(props.title)}
       >
-        {props.title}
+        {withTextDirectionMark(props.title)}
       </Text>
       {props.detail?.trim() ? (
-        <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {props.detail}
+        <Text
+          fontSize={14}
+          lineHeight={20}
+          color={theme.muted}
+          textAlign={textAlignOf(props.detail)}
+        >
+          {withTextDirectionMark(props.detail)}
         </Text>
       ) : null}
     </View>
@@ -353,7 +360,11 @@ function CustomAnswerField(props: {
       dictation={dictation}
       multiline
       defaultValue={props.answer}
-      placeholder={m(msg("Or type a custom answer"))}
+      placeholder={
+        question.options.length === 0
+          ? m(msg("Type your answer"))
+          : m(msg("Or type a custom answer"))
+      }
       onTextChanged={(change) =>
         setUserInputCustomAnswer(threadRef, request, question, change.text)
       }
@@ -596,7 +607,9 @@ export function PendingUserInputCard(props: {
         </View>
         <View layout={{ flex: 1 }}>
           <Button
-            label={m(msg("Submit answers"))}
+            label={
+              request.questions.length === 1 ? m(msg("Submit answer")) : m(msg("Submit answers"))
+            }
             fullWidth
             tone={answers || canSubmit ? "primary" : "secondary"}
             disabled={!canSubmit}

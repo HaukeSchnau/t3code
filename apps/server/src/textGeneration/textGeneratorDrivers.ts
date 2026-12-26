@@ -1,9 +1,6 @@
-import {
-  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  type TextGeneratorConfig,
-  type TextGeneratorKind,
-  type TextGeneratorModel,
-} from "@t3tools/contracts";
+import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts/settings";
+import { DEFAULT_TEXT_GENERATION_REASONING_EFFORT } from "@t3tools/contracts/model";
+import { type TextGeneratorConfig } from "@t3tools/contracts/settings";
 import type * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { toJsonSchemaObject } from "@t3tools/provider-core/server/textGenerationUtils";
 import {
@@ -12,12 +9,10 @@ import {
 } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 /** Where a text generator is reached, with its key already read from wherever settings keep it. */
 export interface TextGeneratorConnection {

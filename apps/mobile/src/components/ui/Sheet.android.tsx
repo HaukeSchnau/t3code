@@ -9,15 +9,19 @@ import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
 import { SheetOpenContext } from "./SheetOpenContext";
 import type { SheetProps } from "./Sheet.types";
+
 export type { SheetProps } from "./Sheet.types";
 
 export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
   const gt = useGT();
-  const [isOpen, setIsOpen] = useState(true);
-  const { confirm, page } = props;
-  const close =
-    props.onCloseRequest ?? (props.dismissDisabled ? undefined : () => setIsOpen(false));
+  const [kept, setKept] = useState(true);
+  const isOpen = kept && props.open !== false;
+  const { confirm, pages = [] } = props;
+  const page = pages.at(-1);
+  const close = props.dismissDisabled
+    ? undefined
+    : (props.onCloseRequest ?? (() => setKept(false)));
   return (
     <FormSheet
       isOpen={isOpen}
@@ -27,8 +31,11 @@ export function Sheet(props: SheetProps) {
       preventNativeDismiss={
         props.dismissDisabled || page !== undefined || props.onCloseRequest !== undefined
       }
-      onNativeDismissPrevented={page?.onBack ?? props.onCloseRequest}
+      onNativeDismissPrevented={
+        page ? page.onBack : props.dismissDisabled ? undefined : props.onCloseRequest
+      }
       nativeContainerStyle={containerStyle}
+      onDidAppear={props.onShown}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
     >
@@ -37,7 +44,13 @@ export function Sheet(props: SheetProps) {
           {/* Android FormSheet does not bound flex children. */}
           <View collapsable={false} className="absolute inset-0 bg-header">
             {page ? (
-              <AppBar sheet title={page.title} onBack={page.onBack} hideBottomBorder />
+              <AppBar
+                sheet
+                title={page.title}
+                onBack={page.onBack}
+                hideBottomBorder
+                {...(page.confirm ? { confirm: page.confirm } : {})}
+              />
             ) : (
               <AppBar
                 sheet
@@ -48,13 +61,21 @@ export function Sheet(props: SheetProps) {
                   : { onBack: close })}
               />
             )}
-            <ScreenContent avoidsKeyboard={confirm !== undefined}>
+            <ScreenContent avoidsKeyboard={confirm !== undefined || page?.confirm !== undefined}>
               <SheetOpenContext value={isOpen}>
                 {/* Stays mounted under a page, so the form keeps its scroll position. */}
                 <View collapsable={false} className={page ? "hidden" : "flex-1"}>
                   {props.children}
                 </View>
-                {page?.children}
+                {pages.map((entry) => (
+                  <View
+                    key={entry.key}
+                    collapsable={false}
+                    className={entry === page ? "flex-1" : "hidden"}
+                  >
+                    {entry.children}
+                  </View>
+                ))}
               </SheetOpenContext>
             </ScreenContent>
             <View

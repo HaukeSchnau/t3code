@@ -1,7 +1,6 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-
 import * as JjStatusReader from "../../../jj/JjStatusReader.ts";
 import * as JjThreadWork from "../../../jj/JjThreadWork.ts";
 import * as JjWorkflow from "../../../jj/JjWorkflow.ts";

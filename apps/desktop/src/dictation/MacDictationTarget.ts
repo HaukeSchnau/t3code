@@ -1,8 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary runs short osascript helpers with Node.
 
 import * as NodeChildProcess from "node:child_process";
-
-import type { DesktopDictationDelivery, DesktopDictationStatus } from "@t3tools/contracts";
+import type { DesktopDictationDelivery, DesktopDictationStatus } from "@t3tools/contracts/ipc";
 
 const HELPER_TIMEOUT_MS = 4_000;
 

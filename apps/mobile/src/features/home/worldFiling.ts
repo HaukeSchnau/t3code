@@ -3,9 +3,7 @@ import {
   fileProjectsIntoWorlds,
   type WorldFiling,
 } from "@t3tools/client-runtime/state/worlds";
-
-import type { ProjectIconColor } from "@t3tools/contracts";
-
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { projectAutoMonogram } from "../../lib/projectIcon";
 import { useProjects, useServerConfigs } from "../../state/entities";
 

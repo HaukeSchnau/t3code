@@ -1,6 +1,5 @@
-import { type FollowUp, FollowUpId } from "@t3tools/contracts";
+import { type FollowUp, FollowUpId } from "@t3tools/contracts/followUps";
 import { describe, expect, it } from "vite-plus/test";
-
 import { groupFollowUps } from "./followUps.ts";
 
 const followUp = (id: string, overrides: Partial<FollowUp> = {}): FollowUp => ({

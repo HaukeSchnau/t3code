@@ -3,17 +3,13 @@ import {
   squashAtomCommandFailure,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  HtmlRenderPage,
-  HtmlRenderPageFilter,
-  OrchestrationMessageContext,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderPage, HtmlRenderPageFilter } from "@t3tools/contracts/htmlRenderPages";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AppWindowIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
-
 import { isElectron } from "~/env";
 import { newMessageId } from "~/lib/utils";
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
@@ -23,7 +19,6 @@ import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
-
 import { HtmlRenderPageDialog } from "../chat/HtmlRenderPageDialog";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";

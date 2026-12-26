@@ -1,9 +1,6 @@
-import type {
-  DesktopDictationEvent,
-  DesktopDictationGesture,
-  SpeechPostProcessingIntent,
-  VoiceShortcutMode,
-} from "@t3tools/contracts";
+import type { DesktopDictationEvent, DesktopDictationGesture } from "@t3tools/contracts/ipc";
+import type { SpeechPostProcessingIntent } from "@t3tools/contracts/speech";
+import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
 
 /** `composer` dictates into a T3 editor; `headless` records for another app or a new draft. */
 export type FnDictationRoute = "composer" | "headless";

@@ -1,3 +1,10 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  claudeRateLimitEventToUpdate,
+  claudeUsageResponseToLimits,
+  makeClaudeScopedLimitNames,
+  readClaudeUsageLimits,
+} from "./claudeUsageLimits.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -5,15 +12,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
-import { describe, expect, it } from "vite-plus/test";
-
-import {
-  claudeRateLimitEventToUpdate,
-  claudeUsageResponseToLimits,
-  makeClaudeScopedLimitNames,
-  readClaudeUsageLimits,
-} from "./claudeUsageLimits.ts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as UrlParams from "effect/http/UrlParams";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 const noNames = { overageIncluded: undefined } as const;

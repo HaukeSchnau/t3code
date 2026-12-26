@@ -1,11 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadsNeedingYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadMovedAway } from "@t3tools/client-runtime/state/thread-moves";
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import * as Notifications from "expo-notifications";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { AppState, Platform } from "react-native";
-
 import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { agentAwarenessEnvironmentIds } from "./remoteRegistration";

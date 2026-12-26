@@ -1,25 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { mSource, msg, useGT, useMessages, select } from "gt-react-native";
-
+import { mSource, useGT, useMessages, select, msg } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import {
-  AuthSourceControlWriteScope,
-  EnvironmentId,
-  type GitRunStackedActionResult,
-  type ProjectScript,
-  ThreadId,
-  type ThreadPullRequestLink,
-  type VcsStatusResult,
-  type WorldHomeChange,
-  type WorldThreadStatus,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { GitRunStackedActionResult, VcsStatusResult } from "@t3tools/contracts/git";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
@@ -31,30 +18,14 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useNavigation } from "@react-navigation/native";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
+import { compactBranchLabel, resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-
-import type { MessageResolver } from "../../i18n/messages";
-import { useThreadShell } from "../../state/entities";
-import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
-import { useEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { showGitActionResult } from "../../state/use-vcs-action-state";
-import { threadMoves } from "../../state/threadMoves";
-import { vcsEnvironment } from "../../state/vcs";
-import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
-import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
-import { buildThreadTerminalMenu, type TerminalMenuSession } from "../terminal/terminalMenu";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  compactMenuBranchLabel,
-  compactMenuStatus,
-  linkedPullRequestMenuIcon,
-  linkedPullRequestMenuSubtitle,
-} from "./ThreadGitControls.logic";
-import { jjBreadcrumb, jjPushState, jjStackViewFromStatus } from "./git/jj-stack-presentation";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { useOpenLinkedThread } from "./useOpenLinkedThread";
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { type WorldHomeChange, type WorldThreadStatus } from "@t3tools/contracts/world";
 import {
   worldEnterCommand,
   worldHomeChangeKeepable,
@@ -69,6 +40,27 @@ import {
   worldUsageLabels,
 } from "@t3tools/client-runtime/state/worlds";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { changeRequestTermKind } from "../../lib/changeRequestTerm";
+import type { MessageResolver } from "../../i18n/messages";
+import { useThreadShell } from "../../state/entities";
+import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
+import { useEnvironmentScope } from "../../state/session";
+import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { buildThreadTerminalMenu, type TerminalMenuSession } from "../terminal/terminalMenu";
+import {
+  compactMenuStatus,
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuSubtitle,
+} from "./ThreadGitControls.logic";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { showGitActionResult } from "../../state/use-vcs-action-state";
+import { threadMoves } from "../../state/threadMoves";
+import { vcsEnvironment } from "../../state/vcs";
+import { jjBreadcrumb, jjPushState, jjStackViewFromStatus } from "./git/jj-stack-presentation";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { useAtomValue } from "@effect/atom-react";
 
 const NO_LINKED_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
 
@@ -137,7 +129,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const jjStack = jjStackViewFromStatus(gitStatus, String(threadId));
   const statusTitle = jjStack
     ? jjBreadcrumb(jjStack)
-    : compactMenuBranchLabel(
+    : compactBranchLabel(
         resolveCheckoutBranch(gitStatus, props.currentBranch) ?? gt`Detached HEAD`,
       );
   const statusSubtitle = jjStack
@@ -685,7 +677,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
           : [
               {
                 id: "git-status",
-                title: compactMenuBranchLabel(props.currentBranch),
+                title: compactBranchLabel(props.currentBranch),
                 icon: "point.topleft.down.curvedto.point.bottomright.up",
                 disabled: true,
                 subtitle: gt`Repository worktrees`,

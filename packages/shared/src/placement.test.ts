@@ -1,11 +1,8 @@
-import {
-  EnvironmentId,
-  type HostResourcesSnapshot,
-  type PlacementReport,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import { type PlacementReport } from "@t3tools/contracts/placement";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   agentMemoryNote,
   decidePlacement,

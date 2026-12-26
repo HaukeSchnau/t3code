@@ -1,12 +1,11 @@
+import { AuthEnvironmentMaintainScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import {
-  AuthEnvironmentMaintainScope,
-  AuthOrchestrationReadScope,
-  EnvironmentHttpApi,
   type ServerIdleBusyReason,
   type ServerIdleBusyThread,
   type ServerIdleStatus,
   type ServerReleaseLease,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -15,10 +14,12 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient, HttpClientError } from "effect/http";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";

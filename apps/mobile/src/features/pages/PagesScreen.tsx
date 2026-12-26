@@ -1,10 +1,10 @@
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId, HtmlRenderPage, HtmlRenderPageFilter } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderPage, HtmlRenderPageFilter } from "@t3tools/contracts/htmlRenderPages";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ListActionRow } from "../../components/ui/ListActionRow";

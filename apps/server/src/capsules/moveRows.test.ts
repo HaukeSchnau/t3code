@@ -3,8 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Metric from "effect/Metric";
 import * as SqlClient from "effect/sql/SqlClient";
-import { TestClock } from "effect/testing";
-
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { decodeDetail, encodeDetail, makeMoveRows, type MoveTrigger } from "./moveRows.ts";
 

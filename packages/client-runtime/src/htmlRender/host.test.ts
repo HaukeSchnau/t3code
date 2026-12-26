@@ -1,6 +1,5 @@
-import type { HtmlRenderCallToolResult } from "@t3tools/contracts";
+import type { HtmlRenderCallToolResult } from "@t3tools/contracts/htmlRender";
 import { describe, expect, it } from "vite-plus/test";
-
 import { type HtmlRenderBridgeTarget, HtmlRenderHostRefusal, makeHtmlRenderHost } from "./host.ts";
 
 const active = { active: true };

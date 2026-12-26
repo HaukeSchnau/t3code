@@ -1,4 +1,4 @@
-import type { JjChangeFlag, JjStackEntry, JjStatus } from "@t3tools/contracts";
+import type { JjChangeFlag, JjStackEntry, JjStatus } from "@t3tools/contracts/jj";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

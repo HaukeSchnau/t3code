@@ -1,17 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { createContext, use, useEffect, useRef, type ReactNode, type RefObject } from "react";
-
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { useEffect, useRef, type ReactNode, type RefObject, createContext, use } from "react";
 import {
   ComposerDictationLevel,
   ComposerDictationLevelPill,
   ComposerSpeechControls,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
-import { Textarea, type TextareaProps } from "~/components/ui/textarea";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { Textarea, type TextareaProps } from "~/components/ui/textarea";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDictationShortcut } from "./useDictationShortcut";
 import {
   useEnvironmentSpeechInput,

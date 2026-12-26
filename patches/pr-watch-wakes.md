@@ -11,7 +11,8 @@ required, so its green run never woke the thread.
 
 ## Required behavior
 
-- An edit is not news. The watermark over remarks uses the time a comment was posted.
+- An edit is not news. The watermark over remarks uses the time a comment was posted. Upstream
+  wakes when an edited CodeRabbit summary shows new failed pre-merge checks; here it doesn't.
 - A machine's plain comment waits for the next wake and is listed there. A machine is an account the
   host marks as a bot, or one whose checks on the head carry its own name (`checkReporters`), as in
   `calder/test` by `calder`. A person whose token posts someone else's checks still wakes. Reviews

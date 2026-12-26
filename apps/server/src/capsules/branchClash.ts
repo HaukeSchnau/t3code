@@ -3,11 +3,10 @@
  * one the target holds at another commit. The offer carries what the source's `carries` answers,
  * and the target runs import's check (`clashes`) before the thread stops (patches/capsules.md).
  */
-import { CapsuleCarriedRepo } from "@t3tools/contracts";
+import { CapsuleCarriedRepo } from "@t3tools/contracts/capsules";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
 import { registeredThreadKey } from "../world/ThreadWorldLauncher.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 

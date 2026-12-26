@@ -1,4 +1,4 @@
-import { AppIconBadge } from "@t3tools/contracts";
+import { AppIconBadge } from "@t3tools/contracts/environment";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 

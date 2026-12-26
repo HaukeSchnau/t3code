@@ -1,20 +1,22 @@
 import {
   AskReplyContextRecord,
   HtmlRenderContextRecord,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import {
   THREAD_ASK_LIMIT,
   THREAD_ASK_SHOWN_LIMIT,
-  type MessageId,
-  type OrchestrationMessageContext,
+  type ThreadAsk,
+  type ThreadAskFailedRun,
+} from "@t3tools/contracts/threadAsks";
+import { type MessageId, type RunId, ThreadAskId } from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2TurnItem,
-  type RunId,
-  type ThreadAsk,
-  type ThreadAskFailedRun,
-  ThreadAskId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   lostQuestionsAnsweredBy,
   projectComposerContextForProvider,
@@ -23,7 +25,6 @@ import {
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-
 import { isUserReply } from "./userTurn.ts";
 
 export type ThreadAskCommand = Extract<

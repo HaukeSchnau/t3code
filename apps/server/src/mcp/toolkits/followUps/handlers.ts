@@ -1,17 +1,15 @@
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type FollowUp,
   type FollowUpActor,
   type FollowUpError,
   type FollowUpId,
   type FollowUpOrigin,
-  OrchestratorMcpFailure,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { followUpLinkHrefs, parseFollowUpLinkHref } from "@t3tools/shared/followUpLinks";
 import * as Effect from "effect/Effect";
-import type { Tool } from "effect/ai";
-
+import type * as Tool from "effect/ai/Tool";
 import { ServerConfig } from "../../../config.ts";
 import * as FollowUps from "../../../followUps/FollowUps.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

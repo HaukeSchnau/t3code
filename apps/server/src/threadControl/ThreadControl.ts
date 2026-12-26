@@ -1,18 +1,17 @@
 // Fork: notification replies and the Apple Watch. See patches/notification-replies.md and
 // patches/apple-watch.md.
+import { AskReplyContextRecord } from "@t3tools/contracts/composerContext";
+import { CommandId, MessageId, type ThreadAskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AskReplyContextRecord,
-  CommandId,
-  MessageId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type ThreadGlance,
   type ThreadGlanceList,
   type ThreadGlanceRow,
-  type ThreadAskId,
-  ThreadId,
   type ThreadReplyResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentAwareness";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Context from "effect/Context";
@@ -22,7 +21,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { type NeedsYouThread, needsYouThreads } from "../agentAwareness/needsYouRules.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";

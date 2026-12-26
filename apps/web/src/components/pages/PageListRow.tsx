@@ -1,10 +1,8 @@
-import type { HtmlRenderPage } from "@t3tools/contracts";
+import type { HtmlRenderPage } from "@t3tools/contracts/htmlRenderPages";
 import { MessageCircleQuestionIcon, MessagesSquareIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

@@ -1,11 +1,13 @@
 import {
   HtmlRenderSource,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type HtmlRenderCallToolResult,
-  type HtmlRenderContextRecord,
   type HtmlRenderSubscriptionEvent,
+} from "@t3tools/contracts/htmlRender";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import {
+  type HtmlRenderContextRecord,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import {
   formatComposerContextReference,
   toKindScopedComposerContextId,

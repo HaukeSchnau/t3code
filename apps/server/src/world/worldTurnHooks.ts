@@ -3,11 +3,11 @@
  * repos it checks out (patches/worlds.md). These hooks start and seal each checkout's turn too,
  * so every checkout keeps one jj change per turn with T3's trailers, as a jj project does.
  */
-import { JJ_TURN_TRAILER, type ThreadId } from "@t3tools/contracts";
+import { JJ_TURN_TRAILER } from "@t3tools/contracts/jj";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-
 import { threadTrailerRevset } from "../jj/JjTurnService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";

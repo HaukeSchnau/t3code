@@ -1,8 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-
 import type { RebalanceShell } from "./rebalance.ts";
 import { type WaitingTurnsCheck, moveWaitingTurn } from "./waitingTurns.ts";
 

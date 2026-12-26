@@ -1,11 +1,9 @@
 import {
   HTML_RENDER_PAGE_LIST_MAX_LIMIT,
-  type EnvironmentId,
   type HtmlRenderPage,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/htmlRenderPages";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
-
 import { htmlRenderEnvironment } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
 

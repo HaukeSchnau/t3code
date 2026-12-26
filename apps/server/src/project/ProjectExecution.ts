@@ -72,6 +72,16 @@ export const executionLauncherForCwd = Effect.fn("ProjectExecution.launcherForCw
   return separate ? yield* requireLauncher(environment) : undefined;
 });
 
+/** Counts a registration that cannot be read, so nothing of such a project starts on the host. */
+export const inSeparateProject = Effect.fn("ProjectExecution.inSeparateProject")(function* (
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  return yield* inspectRegistry(() => isSeparateProject(cwd, environment.AGENT_EXEC_STATE)).pipe(
+    Effect.orElseSucceed(() => true),
+  );
+});
+
 export const resolveProjectExecution = Effect.fn("ProjectExecution.resolve")(function* (
   command: ChildProcess.Command,
   environment: NodeJS.ProcessEnv,

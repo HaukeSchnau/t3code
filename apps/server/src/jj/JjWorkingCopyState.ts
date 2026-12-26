@@ -7,8 +7,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-
-import { JjChangeFlag } from "@t3tools/contracts";
+import { JjChangeFlag } from "@t3tools/contracts/jj";
 
 const ActiveRun = Schema.Struct({
   runId: Schema.String,
