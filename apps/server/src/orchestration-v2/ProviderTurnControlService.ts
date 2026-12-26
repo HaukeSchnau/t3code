@@ -28,7 +28,8 @@ import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { agentMustGet, isAskAnswer, withOpenAsks } from "./ThreadAskDecider.ts";
+import { agentMustGet, isAskAnswer, skippedAsksNote, withOpenAsks } from "./ThreadAskDecider.ts";
+import { type OnSkipsTold, untoldSkips } from "./untoldSkips.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -70,6 +71,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
+    readonly onSkipsTold?: OnSkipsTold;
   }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
@@ -440,11 +442,14 @@ export const layer: Layer.Layer<
             input.threadId,
           );
           // Only a user's reply answers a lost question, which it then brings the agent.
-          const thread = isAskAnswer(message)
-            ? yield* projections.getThread(input.threadId)
-            : undefined;
-          const asks = thread?.asks;
+          const thread = yield* projections.getThread(input.threadId);
+          const asks = isAskAnswer(message) ? thread.asks : undefined;
           const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
+          // A fresh session never raised the thread's asks.
+          const skipped = run.freshContext
+            ? []
+            : yield* untoldSkips(projections, thread, message.id);
+          const skippedNote = skippedAsksNote(skipped);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -460,7 +465,7 @@ export const layer: Layer.Layer<
                 : {}),
               message: {
                 messageId: message.id,
-                text: withOpenAsks(
+                text: `${withOpenAsks(
                   withMessageSenderNote(
                     message,
                     projectComposerContextForProvider({
@@ -471,7 +476,7 @@ export const layer: Layer.Layer<
                   ),
                   [message],
                   asks,
-                ),
+                )}${skippedNote && `\n\n${skippedNote}`}`,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -517,6 +522,14 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+          if (skipped.length > 0) {
+            yield* (
+              input.onSkipsTold?.({
+                askIds: skipped.map((ask) => ask.id),
+                messageId: message.id,
+              }) ?? Effect.void
+            );
+          }
         },
         (effect, input) =>
           effect.pipe(

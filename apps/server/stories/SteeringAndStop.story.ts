@@ -1419,6 +1419,144 @@ describe("Fork: Answers To Asks", () => {
     ),
   );
 
+  const skipAsk: CommandBuilder = {
+    _tag: "CommandBuilder",
+    label: "thread.ask.dismiss",
+    threadId: t1,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.ask.dismiss",
+        commandId: ctx.nextCommandId("skip"),
+        threadId: tid,
+        askId: ask.id,
+      }),
+  };
+  const skipNote = String.raw`<t3_skipped_asks>\n[^\n]*don't ask again\.\n- declared:merge: "Merge the three fixes\?"\n</t3_skipped_asks>`;
+
+  for (const [how, skip] of [
+    ["Skip", skipAsk],
+    ["settling the thread", Thread.settle(t1)],
+  ] as const) {
+    it.effect(`the agent hears of an ask ended by ${how} once, with its next turn`, () =>
+      Story.make({ name: "ask-skipped" })(
+        Story.runningTurn(t1, "keep the machines running"),
+        Story.when(raiseAsk),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.advance("1 minute"),
+        Story.when(skip),
+        // Skipping wakes no idle agent.
+        Story.runs(t1, ["completed"]),
+        Story.advance("1 minute"),
+        Story.when(Thread.queue(t1, "a report", { createdBy: "agent", creationSource: "mcp" })),
+        Story.turnStarts(t1, new RegExp(`${skipNote}[\\s\\S]*a report`)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "go on")),
+        Story.turnStarts(t1, /^go on$/),
+      ),
+    );
+  }
+
+  it.effect("a message steered in brings the agent an ask skipped during the turn", () =>
+    Story.make({ name: "ask-skipped-steer" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: new RegExp(`^and check the disk\\n\\n${skipNote}$`),
+      }),
+      Story.succeed(Provider.steerTurn),
+    ),
+  );
+
+  const askedAndSkipped = [
+    Story.runningTurn(t1, "keep the machines running"),
+    Story.when(raiseAsk),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.when(skipAsk),
+  ];
+  const hears = (message: string) => new RegExp(`${skipNote}[\\s\\S]*${message}$`);
+
+  it.effect("a scheduled run in a session of its own doesn't hear of a skip for the agent", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(
+        Thread.send(t1, "check the build", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:build"),
+        }),
+      ),
+      Story.turnStarts(t1, /^(?![\s\S]*t3_skipped_asks)[\s\S]*check the build$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a prompt the provider dropped told the agent nothing of a skip", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "first try")),
+      Story.turnStarts(t1, hears("first try")),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "and on")),
+      Story.turnStarts(t1, /^and on$/),
+    ),
+  );
+
+  it.effect("a prompt queued before the skip tells the agent, and the next one doesn't", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(Thread.queue(t1, "second")),
+      Story.advance("1 minute"),
+      Story.when(skipAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, hears("second")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "third")),
+      Story.turnStarts(t1, /^third$/),
+    ),
+  );
+
+  it.effect(
+    "another agent's message brings a skip into the turn, once, and again if unread",
+    () => {
+      const report = (text: string) =>
+        Thread.send(t1, text, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          deliveryIntent: "auto",
+        });
+      return receipts(
+        Story.runningTurn(t1, "keep the machines running"),
+        Story.when(raiseAsk),
+        Story.when(skipAsk),
+        Story.when(report("report one")),
+        Story.call(Provider.steerTurn, {
+          threadId: t1,
+          text: new RegExp(`report one\\n\\n${skipNote}$`),
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(report("report two")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: /report two$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.send(t1, "go on")),
+        Story.turnStarts(t1, hears("go on")),
+      );
+    },
+  );
+
   for (const [why, provider] of [
     ["can't steer", { capabilities: { turns: { supportsActiveSteering: false } } }],
     [

@@ -207,7 +207,7 @@ export function askNowItem(
         ) : null}
         {input.canOperate ? (
           <InlineButton tone="muted" onClick={() => onDismiss(ask.id)}>
-            <T>No reply needed</T>
+            <T context="verb, skip the agent's question">Skip</T>
           </InlineButton>
         ) : null}
       </>

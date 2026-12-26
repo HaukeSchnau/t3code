@@ -85,13 +85,14 @@ are not resumed this way. A failure T3 resumes does not notify you. Turning off 
 after restarts** also turns this resume off, so those failures land in **Needs you** instead.
 
 Opening a thread does not take it out of **Needs you**. Acting does: answer its question, or choose
-**No reply needed** when the agent can carry on without you. You can also write in the thread. The
-agent then reads which of its open questions your message answers and closes those; the others keep
-waiting. On web and
-desktop, **No reply needed** is on the row when you hover it, in the thread's menu, and on the line
-at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. It ends the
-one question you see there; when the agent asked more, the next one takes its place. Settling a
-thread ends all it asked. A later turn that ends without a question leaves an earlier one
+**Skip**. The agent then doesn't do what it proposed and doesn't ask again. You can also write in
+the thread. The agent then reads which of its open questions your message answers and closes those;
+the others keep waiting.
+
+On web and desktop, **Skip** is on the row when you hover it, in the thread's menu, and on
+the line at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. It
+ends the one question you see there; when the agent asked more, the next one takes its place.
+Settling a thread skips all it asked. A later turn that ends without a question leaves an earlier one
 open.
 
 A snoozed thread leaves **Needs you** until it wakes, and wakes early when an agent asks something
@@ -130,7 +131,7 @@ question allows it. Approvals, questions with several parts and questions that g
 edit open the thread instead.
 
 Type a reply and press `Enter` to send it (`Shift+Enter` for a new line). The other keys are `o` to
-open the thread, `s` to snooze it for an hour, `x` for **No reply needed**, `j` and `k` for the
+open the thread, `s` to snooze it for an hour, `x` for **Skip**, `j` and `k` for the
 next and previous card, and `Esc` to close. They do nothing while you type in the reply box or use
 the page. In the reply box, `Esc` leaves the box, and pressing `Esc` again closes triage. On iOS
 and Android, swipe sideways between cards and use the buttons under each card, and Back from a

@@ -1242,7 +1242,7 @@ export function useThreadActions() {
     return result;
   };
 
-  /** No reply needed: ends one ask of the thread without a message. */
+  /** Skip: ends one ask of the thread without a message. */
   const dismissThreadAsks = (target: ScopedThreadRef, askId: ThreadAskId) =>
     dismissThreadAsksMutation({
       environmentId: target.environmentId,

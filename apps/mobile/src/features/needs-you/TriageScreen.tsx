@@ -600,7 +600,7 @@ function TriageCard(props: {
               />
               {ask !== null ? (
                 <Button
-                  label={gt`No reply needed`}
+                  label={gt({ context: "verb, skip the agent's question" })`Skip`}
                   icon="checkmark.bubble"
                   size="compact"
                   onPress={() => void dismissThreadAsks(thread, ask.id)}

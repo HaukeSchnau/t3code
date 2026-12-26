@@ -1197,8 +1197,8 @@ function ThreadDetailBody(
         },
         action: props.canOperateThread
           ? {
-              label: gt`No reply needed`,
-              accessibilityLabel: gt`No reply needed`,
+              label: gt({ context: "verb, skip the agent's question" })`Skip`,
+              accessibilityLabel: gt({ context: "verb, skip the agent's question" })`Skip`,
               disabled: false,
               onPress: () => void dismissOpenAsk(openAsk.id),
             }

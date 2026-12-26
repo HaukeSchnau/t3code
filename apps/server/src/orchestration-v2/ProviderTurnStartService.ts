@@ -118,6 +118,7 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { type OnSkipsTold, untoldSkips } from "./untoldSkips.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -133,7 +134,7 @@ import {
 import { sessionOwnershipUnverified } from "../provider/Errors.ts";
 import * as FollowUpHints from "../followUps/FollowUpHints.ts";
 import { pendingMoveNote } from "../capsules/moveNote.ts";
-import { quoteMissedReplies } from "./ThreadAskDecider.ts";
+import { quoteMissedReplies, skippedAsksNote } from "./ThreadAskDecider.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -451,6 +452,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
+    readonly onSkipsTold?: OnSkipsTold;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1114,6 +1116,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
+        readonly onSkipsTold?: OnSkipsTold;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
@@ -2236,6 +2239,11 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      // A command's prompt carries no note, and a fresh session never raised the thread's asks.
+      const skippedAsks =
+        run.freshContext || compactionMessageIds().has(run.userMessageId)
+          ? []
+          : yield* untoldSkips(projectionStore, projection.thread, message.id);
       const turnContext = [
         pendingMoveNote(projection, run),
         !compactionMessageIds().has(run.userMessageId) &&
@@ -2249,6 +2257,7 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
+        skippedAsksNote(skippedAsks),
         scheduledContext,
       ]
         .filter((part) => part !== "")
@@ -3714,6 +3723,14 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
+          if (skippedAsks.length > 0) {
+            yield* (
+              input.onSkipsTold?.({
+                askIds: skippedAsks.map((ask) => ask.id),
+                messageId: message.id,
+              }) ?? Effect.void
+            );
+          }
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {

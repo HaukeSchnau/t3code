@@ -621,7 +621,7 @@ export function useThreadListActions(): {
       snoozeInFlightThreadKeys.current.delete(key);
     });
   };
-  /** No reply needed: ends one ask of the thread without sending the agent anything. */
+  /** Skip: ends one ask of the thread without sending the agent anything. */
   const dismissThreadAsks = async (thread: EnvironmentThreadShell, askId: ThreadAskId) => {
     // It ended while a menu for it stayed open.
     if (!askStillOpen(thread, askId)) return true;

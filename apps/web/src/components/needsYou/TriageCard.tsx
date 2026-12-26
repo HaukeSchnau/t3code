@@ -465,7 +465,7 @@ export function TriageCard(props: {
             {ask !== null ? (
               <Button size="standard" variant="ghost" onClick={dismiss}>
                 <MessageCircleOffIcon />
-                <T>No reply needed</T>
+                <T context="verb, skip the agent's question">Skip</T>
                 <Kbd>X</Kbd>
               </Button>
             ) : null}

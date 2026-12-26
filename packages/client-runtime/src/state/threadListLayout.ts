@@ -217,7 +217,7 @@ export function resolveThreadListSwipeActions(input: {
   readonly snoozeSupported: boolean;
   readonly snoozable: boolean;
   readonly snoozed?: boolean;
-  /** The row shows an agent's ask; No reply needed takes the place of Settle. */
+  /** The row shows an agent's ask; Skip takes the place of Settle. */
   readonly showsAsk?: boolean;
 }): {
   readonly primary: Exclude<ThreadListSwipeAction, "snooze">;

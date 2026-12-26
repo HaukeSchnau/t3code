@@ -923,6 +923,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ask.raise":
     case "thread.ask.withdraw":
     case "thread.ask.answer":
+    case "thread.ask.skips-told":
     case "thread.ask.dismiss":
     case "thread.ask.page-version":
     case "thread.front-page.seen":
@@ -20661,6 +20662,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.ask.raise":
       case "thread.ask.withdraw":
       case "thread.ask.answer":
+      case "thread.ask.skips-told":
       case "thread.ask.dismiss":
       case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
@@ -21196,6 +21198,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
             command.type === "thread.ask.answer" ||
+            command.type === "thread.ask.skips-told" ||
             command.type === "thread.ask.dismiss" ||
             // A page version that keeps no ask on a page that never asked.
             command.type === "thread.ask.page-version" ||

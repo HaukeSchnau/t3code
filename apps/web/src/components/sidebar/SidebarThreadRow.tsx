@@ -2581,7 +2581,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <SharedTooltipTrigger
                         render={
                           <Button
-                            aria-label={gt`No reply needed`}
+                            aria-label={gt({ context: "verb, skip the agent's question" })`Skip`}
                             size="icon-micro"
                             variant="ghost-muted"
                             className="self-center"
@@ -2591,7 +2591,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                         label={
                           <>
-                            <T>No reply needed</T>
+                            <T context="verb, skip the agent's question">Skip</T>
                           </>
                         }
                       >
