@@ -6546,7 +6546,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The reset time has passed. Retry the thread manually.",
         });
       }
-      if (thread.settledOverride === "settled" && command.limitRecovery.scheduledAt === undefined) {
+      const cancels =
+        command.limitRecovery.autoResume === false && command.limitRecovery.snooze !== true;
+      if (
+        thread.settledOverride === "settled" &&
+        command.limitRecovery.scheduledAt === undefined &&
+        !cancels
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,

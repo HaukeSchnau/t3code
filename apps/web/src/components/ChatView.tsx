@@ -3430,7 +3430,10 @@ export default function ChatView(props: ChatViewProps) {
             limitRecoveryRun.requestedAt ??
             activeThreadShell.updatedAt,
           settled: activeThreadShell.settledOverride === "settled",
-          requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
+          // A question answered by a message holds no turn, so the recovery goes on beside it.
+          requestPending:
+            pendingApprovals.length > 0 ||
+            pendingUserInputs.some((request) => request.responseCapability !== "message"),
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,

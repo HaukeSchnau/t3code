@@ -850,6 +850,20 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  // `dispatch` refuses the resume of a disabled provider, so it isn't coming.
+  const getLimitResumeAt: ThreadManagementServiceShape["getLimitResumeAt"] = Effect.fn(
+    "ThreadManagementService.getLimitResumeAt",
+  )(function* (threadId, runId) {
+    const resumeAt = yield* orchestrator.getLimitResumeAt(threadId, runId);
+    if (resumeAt === null) return null;
+    const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+    const enabled = yield* isProviderInstanceEnabledForProject({
+      projectId: thread.projectId,
+      instanceId: thread.modelSelection.instanceId,
+    });
+    return enabled ? resumeAt : null;
+  });
+
   const hasReceipt: ThreadManagementServiceShape["hasReceipt"] = (commandId) =>
     receipts.getByCommandId(commandId).pipe(
       Effect.orElseSucceed(() => Option.none()),
@@ -2832,7 +2846,7 @@ const make = Effect.gen(function* () {
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
     readShellSnapshot: orchestrator.readShellSnapshot,
     getThreadShell: orchestrator.getThreadShell,
-    getLimitResumeAt: orchestrator.getLimitResumeAt,
+    getLimitResumeAt,
     findAppOwnedTaskThreadId: orchestrator.findAppOwnedTaskThreadId,
     listAppOwnedChildThreadIds: Effect.fn("ThreadManagementService.listAppOwnedChildThreadIds")(
       function (threadId) {

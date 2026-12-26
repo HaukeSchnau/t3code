@@ -77,17 +77,18 @@ function limitRecoveryScheduleState(
     "runId" | "resetAt" | "stoppedAt" | "settled" | "requestPending" | "recovery" | "snoozedUntil"
   >,
 ) {
-  // The server refuses recovery changes while a request is pending.
-  const canSchedule =
-    !props.settled &&
-    !props.requestPending &&
-    props.resetAt !== null &&
-    Date.parse(props.resetAt) > Date.parse(props.stoppedAt);
-  const resumes =
-    canSchedule &&
+  const armed =
     props.recovery?.runId === props.runId &&
     props.recovery.resetAt === props.resetAt &&
     props.recovery.autoResume;
+  // The server refuses recovery changes while a turn waits on a request. A scheduled run's resume
+  // outlives settling, and then it can only be cancelled.
+  const canSchedule =
+    (!props.settled || armed) &&
+    !props.requestPending &&
+    props.resetAt !== null &&
+    Date.parse(props.resetAt) > Date.parse(props.stoppedAt);
+  const resumes = canSchedule && armed;
   const displayAt =
     resumes &&
     props.resetAt &&

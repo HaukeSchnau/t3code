@@ -73,6 +73,7 @@ import { affectsLimitRecovery } from "../orchestration-v2/usageLimitRecovery.ts"
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -650,6 +651,7 @@ export const layer = Layer.effect(
     // Optional so the service builds where placement is not composed, as in its tests.
     const placement = yield* Effect.serviceOption(Placement.Placement);
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const settings = yield* ServerSettings.ServerSettingsService;
     const serviceScope = yield* Effect.scope;
     // Every outcome write names its own run, so a newer run's watch replaces the task's last one.
     // A steering task would otherwise leave one watch per occurrence on a turn that never ends.
@@ -1343,6 +1345,9 @@ export const layer = Layer.effect(
         WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
         RETURNING task_id
       `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
+      // Switching the provider off or on changes whether a limited run resumes. Subscribed before
+      // any read, so no change falls between a read and the wait after it.
+      const settingsChanges = yield* settings.subscribeChanges;
       // The run a usage-limit resume started for this one; found again from the runs after a restart.
       let resumedRunId: RunId | undefined;
       const clearHeldWarning = Effect.gen(function* () {
@@ -1573,11 +1578,12 @@ export const layer = Layer.effect(
           const canStillArm =
             resetAt !== null && Date.parse(resetAt) > (yield* Clock.currentTimeMillis);
           if (resumeAt !== null || canStillArm) {
-            yield* threadManagement.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
-              Stream.filter(({ event }) => affectsLimitRecovery(event)),
-              Stream.runHead,
-              Effect.timeoutOption(RUN_OUTCOME_WAIT_MS),
-            );
+            yield* Stream.merge(
+              threadManagement
+                .streamStoredEventsFrom({ threadId, afterSequence })
+                .pipe(Stream.filter(({ event }) => affectsLimitRecovery(event))),
+              settingsChanges,
+            ).pipe(Stream.runHead, Effect.timeoutOption(RUN_OUTCOME_WAIT_MS));
             continue;
           }
         }
@@ -1592,6 +1598,7 @@ export const layer = Layer.effect(
       messageId: MessageId,
     ) =>
       recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
+        Effect.scoped,
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }).pipe(
             // Nobody follows the run now, so the task must not go on promising a resume.

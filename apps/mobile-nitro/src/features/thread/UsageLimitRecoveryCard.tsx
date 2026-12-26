@@ -60,16 +60,18 @@ function UsageLimitRecoveryCardContent(props: {
   const recovery = thread.limitRecovery;
   const nowMs = useNowAfter(thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null);
   const resetAt = threadLimitNoticeResetAt(thread, nowMs);
+  const scheduled =
+    recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
+  const settled = thread.settledOverride === "settled";
+  // A scheduled run's resume outlives settling, and then it can only be cancelled.
   const canSchedule =
-    thread.settledOverride !== "settled" &&
+    (!settled || scheduled === true) &&
     resetAt !== null &&
     Date.parse(resetAt) >
       Date.parse(
         thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
       );
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
-  const scheduled =
-    recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
   const displayAt =
     canSchedule &&
     scheduled &&
@@ -241,11 +243,13 @@ function UsageLimitRecoveryCardContent(props: {
                   disabled={pending}
                   onPress={() => void toggle("resume")}
                 />
-                <RecoveryAction
-                  label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
-                  disabled={pending || (!snoozed && resetPassed)}
-                  onPress={() => void toggle("snooze")}
-                />
+                {settled ? null : (
+                  <RecoveryAction
+                    label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
+                    disabled={pending || (!snoozed && resetPassed)}
+                    onPress={() => void toggle("snooze")}
+                  />
+                )}
               </>
             ) : null}
           </View>

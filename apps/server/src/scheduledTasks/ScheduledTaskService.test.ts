@@ -56,6 +56,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -1162,6 +1163,8 @@ it.effect.each([
   { meanwhile: "an ask waits for the user", resumes: [LIST] },
   { meanwhile: "another task's prompt hits the limit", resumes: [BACKUP] },
   { meanwhile: "the user cancels the resume", resumes: [] },
+  { meanwhile: "the user settles the thread, then cancels the resume", resumes: [] },
+  { meanwhile: "the provider is switched off", resumes: [] },
   { meanwhile: "auto-resume is off", resumes: [] },
 ] as const)(
   "a limited one-time run resumes once after a restart, and only then reads as waiting: $meanwhile",
@@ -1173,14 +1176,27 @@ it.effect.each([
       const threadId = ThreadId.make("thread:limited");
       const resetAt = "2026-12-17T12:00:00.000Z";
       const autoResume = meanwhile !== "auto-resume is off";
-      const server = UsageLimitRecoveryWorker.layer.pipe(
-        Layer.provideMerge(
-          makeScheduledTaskServiceLayer({
-            sql,
-            settings: { autoResumeLimitedThreads: autoResume, snoozeLimitedThreads: true },
-          }),
-        ),
-      );
+      const providerOff = {
+        projectSettingsOverrides: {
+          [projectId]: {
+            providerInstances: { [ProviderInstanceId.make("codex")]: { enabled: false } },
+          },
+        },
+      };
+      const serverWith = (providerEnabled: boolean) =>
+        UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provideMerge(
+            makeScheduledTaskServiceLayer({
+              sql,
+              settings: {
+                autoResumeLimitedThreads: autoResume,
+                snoozeLimitedThreads: true,
+                ...(providerEnabled ? {} : providerOff),
+              },
+            }),
+          ),
+        );
+      const restarted = serverWith(meanwhile !== "the provider is switched off");
       const remind = (prompt: string, runAt: string) =>
         ScheduledTaskService.ScheduledTaskService.pipe(
           Effect.flatMap((service) =>
@@ -1293,7 +1309,7 @@ it.effect.each([
           assert.equal(waiting!.lastRunLimitedUntil, resetAt);
         }
 
-        if (meanwhile === "the user settles the thread") {
+        if (meanwhile.startsWith("the user settles the thread")) {
           yield* threads.dispatch({
             type: "thread.settle",
             commandId: CommandId.make("settle"),
@@ -1305,7 +1321,11 @@ it.effect.each([
           yield* TestClock.adjust("1 hour");
           yield* endRun(yield* Fiber.join(second), resetAt);
           yield* TestClock.adjust("10 seconds");
-        } else if (meanwhile === "the user cancels the resume") {
+        } else if (meanwhile === "the provider is switched off") {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          yield* settings.updateSettings(providerOff);
+        }
+        if (meanwhile.endsWith("cancels the resume")) {
           const { limitRecovery } = (yield* threads.getThreadShell(threadId))!;
           yield* threads.dispatch({
             type: "thread.metadata.update",
@@ -1315,14 +1335,13 @@ it.effect.each([
               runId: limitRecovery!.runId,
               resetAt,
               autoResume: false,
-              snooze: false,
             },
           });
-        } else if (meanwhile !== "auto-resume is off") {
+        } else if (meanwhile.endsWith("waits for the user")) {
           assert.isNull((yield* threads.getThreadShell(threadId))?.snoozedUntil ?? null);
         }
         yield* listed(resuming("limited"));
-      }).pipe(Effect.provide(server));
+      }).pipe(Effect.provide(serverWith(true)));
 
       const limitedRuns = resumes[0] === BACKUP ? 2 : 1;
       yield* Effect.gen(function* () {
@@ -1341,7 +1360,7 @@ it.effect.each([
         )!.text;
         assert.include(text, "This is a scheduled run. It started at 2026-12-16T");
         yield* listed(resuming("running"));
-      }).pipe(Effect.provide(server));
+      }).pipe(Effect.provide(restarted));
 
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -1351,7 +1370,7 @@ it.effect.each([
         // A one-time task is spent once its resumed run completes; one that never resumed stays.
         if (resumes.length > 0) yield* endRun(runs.at(-1)!, null);
         yield* listed(failed);
-      }).pipe(Effect.provide(server));
+      }).pipe(Effect.provide(restarted));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
