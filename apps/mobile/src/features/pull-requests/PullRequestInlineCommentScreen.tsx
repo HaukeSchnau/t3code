@@ -1,11 +1,12 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
-import { EnvironmentId, type PullRequestReviewPosition } from "@t3tools/contracts";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { uuidv4 } from "../../lib/uuid";

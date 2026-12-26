@@ -5,8 +5,9 @@
  */
 import { useAtomValue } from "@effect/atom-react";
 import { managedWorkspacesForProject } from "@t3tools/client-runtime/state/workspaces";
-import type { EnvironmentId, ManagedWorkspacesCapability, VcsDriverKind } from "@t3tools/contracts";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedWorkspacesCapability } from "@t3tools/contracts/workspace";
+import type { VcsDriverKind } from "@t3tools/contracts/vcs";
 import { serverEnvironment } from "../state/server";
 
 export function useManagedWorkspaces(

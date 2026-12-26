@@ -1,7 +1,6 @@
 import type { JjStackRow, JjStackView } from "@t3tools/client-runtime/state/vcs";
-import type { JjAction, JjChangeFlag, JjRunActionResult } from "@t3tools/contracts";
+import type { JjAction, JjChangeFlag, JjRunActionResult } from "@t3tools/contracts/jj";
 import { mSource, msg, plural, part } from "gt-react";
-
 import type { MessageResolver } from "../i18n/messages";
 
 export const JJ_FLAG_DESCRIPTIONS = {

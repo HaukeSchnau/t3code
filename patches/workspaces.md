@@ -113,8 +113,8 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
 - `server.ts`: provides the layer. `environment/ServerEnvironment.ts`: advertises the capability.
 - `project/ProjectSetupScriptRunner.ts`: visible setup paths.
 - `mcp/WorktreeMcpService.ts`: `t3_worktree_handoff` delegates to `mcp/ManagedWorkspaceHandoff.ts`
-  when `launchBackendFor` picks a managed backend, with the run that upstream resumes when the
-  handoff names no `continuationPrompt`. `t3_thread_launch` takes the new strategy through the schema. The
+  when `launchBackendFor` picks a managed backend, with the run that upstream resumes
+  after the handoff. `t3_thread_launch` takes the new strategy through the schema. The
   `workspace` sentences in `mcp/toolkits/project/tools.ts` and `mcp/toolkits/worktree/tools.ts`
   describe it to agents.
 - `packages/provider-core/src/server/orchestrationInstructions.ts`: one sentence in the

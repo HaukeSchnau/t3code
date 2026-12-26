@@ -1,7 +1,7 @@
-import { EnvironmentId, FollowUpId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FollowUpId } from "@t3tools/contracts/followUps";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
 import { markdownLinkLabel } from "./threadLinks.ts";
 
 export const FOLLOW_UP_LINK_PROTOCOL = "t3-follow-up";

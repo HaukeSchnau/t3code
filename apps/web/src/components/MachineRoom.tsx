@@ -1,4 +1,5 @@
-import type { EnvironmentId, PlacementCandidate } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PlacementCandidate } from "@t3tools/contracts/placement";
 import { useGT } from "gt-react";
 
 /** The memory a machine has left for agents, where it reports a limit. */

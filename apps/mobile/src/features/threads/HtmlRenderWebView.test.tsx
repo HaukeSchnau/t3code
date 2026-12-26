@@ -17,7 +17,9 @@ type Children = { children?: ReactNode };
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({ children }: Children) => <div>{children}</div>,
-  Pressable: ({ children }: Children) => <div>{children}</div>,
+  Pressable: ({ children, onPress }: Children & { onPress?: () => void }) => (
+    <button onClick={onPress}>{children}</button>
+  ),
 }));
 vi.mock("react-native-webview", () => ({
   WebView: (props: { source: { html: string }; onMessage: RelayMessage }) => {
@@ -40,7 +42,10 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
+vi.mock("../../components/ui/useBarInset", () => ({
+  useBarOverlap: () => 0,
+  useContentTopInset: () => 0,
+}));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -141,5 +146,48 @@ it("opens a tapped render image in the image viewer with the page's other images
 
   const gallery = images.map((image) => ({ kind: "image", uri: image.src, name: image.name }));
   expect(harness.preview).toEqual({ ...gallery[1], gallery });
+  await act(async () => root.unmount());
+});
+
+it("quotes the text selected in the framed page", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onCite = vi.fn(() => true);
+  await act(async () =>
+    root.render(
+      <HtmlRenderWebView
+        uri="https://assets.test/render.html?token=1"
+        title="Report"
+        nested={false}
+        onCite={onCite}
+      />,
+    ),
+  );
+  expect(harness.html).toContain("https://assets.test/render.html?token=1&t3-selection=#");
+  const secret = JSON.parse(/secret=("[^"]+")/.exec(harness.html)![1]!) as string;
+  const select = (from: string, text: string) =>
+    act(async () =>
+      harness.onMessage?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            secret: from,
+            active: false,
+            message: {
+              jsonrpc: "2.0",
+              method: "t3/notifications/selection",
+              params: { text, left: 0, top: 0, bottom: 20 },
+            },
+          }),
+        },
+      }),
+    );
+
+  await select("forged", "Forged");
+  expect(container.querySelector("button")).toBeNull();
+  await select(secret, "Revenue rose 4%");
+  await act(async () => container.querySelector("button")!.click());
+  expect(onCite).toHaveBeenCalledExactlyOnceWith("Revenue rose 4%");
+  expect(container.querySelector("button")).toBeNull();
   await act(async () => root.unmount());
 });

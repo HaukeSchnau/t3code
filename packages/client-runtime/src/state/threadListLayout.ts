@@ -4,6 +4,7 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
   adjacentGroupMembers,
+  placePinnedGroups,
   threadGroupIcons,
   threadGroupCollapsed,
   threadGroups,
@@ -11,17 +12,18 @@ import {
   pinnedThreadsByGroup,
   threadGroupPinTargets,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
+  type ThreadGroup,
   sameThreadGroup,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
-
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import {
@@ -42,8 +44,8 @@ import {
   resolveThreadListSection,
   searchThreadList,
   type ThreadListMessageMatches,
-  type ThreadListPartition,
   type ThreadListSection,
+  type ThreadListPartition,
 } from "./threadList.ts";
 import {
   applyPendingThreadOrder,
@@ -458,17 +460,25 @@ export function getThreadListOrderedSection(input: {
   const visible = filterVisibleThreadListThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent,
   });
-  const threads = visible.filter((thread) => {
-    if (input.needsYouSection === true && threadNeedsYou(thread) !== null) return false;
+  const pinned: EnvironmentThreadShell[] = [];
+  const active: EnvironmentThreadShell[] = [];
+  for (const thread of visible) {
     const snoozed = effectiveSnoozed(thread, { now: input.now });
     const settled =
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true;
-    return (
-      resolveThreadListSection({ snoozed, settled, pinned: thread.pinnedAt != null }) ===
-      input.section
-    );
-  });
+    const section = resolveThreadListSection({ snoozed, settled, pinned: thread.pinnedAt != null });
+    if (section === "pinned") pinned.push(thread);
+    else if (section === "active") active.push(thread);
+  }
+  // Unpinned members of a pinned group list under Pinned and hold no place of their own.
+  placePinnedGroups([...pinned], active);
+  const placed = input.section === "pinned" ? pinned : active;
+  // Taken out after placing, as the list does: a pinned member that needs you keeps its group pinned.
+  const threads =
+    input.needsYouSection === true
+      ? placed.filter((thread) => threadNeedsYou(thread) === null)
+      : placed;
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const ordered =
     input.section === "pinned"

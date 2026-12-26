@@ -1,8 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId, WorldId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WorldId } from "@t3tools/contracts/world";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorldHomeFiles from "./WorldHomeFiles.ts";

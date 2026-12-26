@@ -4,8 +4,8 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { VoiceInputPhase } from "@t3tools/client-runtime/voice-input";
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 
 export type VoiceThreadIntentRequest = {

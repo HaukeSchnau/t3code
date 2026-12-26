@@ -1,15 +1,11 @@
 import { HtmlRenderHostRefusal, makeHtmlRenderHost } from "@t3tools/client-runtime/html-render";
 import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  HtmlRenderState,
-  OrchestrationMessageContext,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { HtmlRenderState } from "@t3tools/contracts/htmlRender";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { getMessages, msg } from "gt-react";
 import { type RefObject, useEffect, useEffectEvent } from "react";
-
 import { requestConfirmAnswer } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { htmlRenderEnvironment } from "~/state/htmlRender";

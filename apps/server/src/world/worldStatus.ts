@@ -1,12 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- repo paths are shown relative to the world.
 import * as NodePath from "node:path";
-
 import type {
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
-  ThreadWorldRepo,
-  WorldThreadStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadWorldRepo, WorldThreadStatus } from "@t3tools/contracts/world";
 import * as Schema from "effect/Schema";
 
 // Go marshals empty slices as null, so every list accepts it.

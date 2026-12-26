@@ -1,17 +1,17 @@
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   FOLLOW_UP_WS_METHODS,
   type FollowUp,
   type FollowUpOrigin,
   type FollowUpsSnapshot,
   type FollowUpsSubscribeInput,
   type FollowUpStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
 import { formatFollowUpLink, parseFollowUpLinkHref } from "@t3tools/shared/followUpLinks";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
-
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,

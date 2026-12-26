@@ -1,11 +1,12 @@
 import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { usePlacementPreview } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import type { EnvironmentId, ProviderInstanceId, ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -37,6 +38,7 @@ import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import type { usePlacementPreview } from "../../hooks/useLoadBalancedEnvironment";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;

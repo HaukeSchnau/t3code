@@ -1,5 +1,7 @@
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { MessageId } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   codexOverloadRetry,
   codexOverloadRetryNotice,
@@ -7,10 +9,19 @@ import {
   isCodexRunActive,
 } from "@t3tools/shared/codexTurnContinuation";
 import { useCallback, useMemo, useRef } from "react";
-
 import { uuidv4 } from "../../lib/uuid";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadStructureValue } from "../../state/use-thread-detail";
+
+const selectContinuation = (structure: ThreadStructure | null) =>
+  structure === null
+    ? { canPause: false, resumableRunId: null, retryNotice: null }
+    : {
+        canPause: isCodexRunActive(structure),
+        resumableRunId: codexResumableRunId(structure),
+        retryNotice: codexOverloadRetryNotice(codexOverloadRetry(structure)),
+      };
 
 /**
  * Pause and message-free Resume for Codex threads. Other providers keep Stop
@@ -19,17 +30,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
  */
 export function useCodexTurnContinuation(
   thread: EnvironmentThreadShell | null,
-  projection: Parameters<typeof codexResumableRunId>[0] | null,
+  threadRef: ScopedThreadRef | null,
 ) {
   const startTurn = useAtomCommand(threadEnvironment.startTurn, "resume thread");
-  const canPause = useMemo(() => projection !== null && isCodexRunActive(projection), [projection]);
-  const resumableRunId = useMemo(
-    () => (projection === null ? null : codexResumableRunId(projection)),
-    [projection],
-  );
-  const retryNotice = useMemo(
-    () => (projection === null ? null : codexOverloadRetryNotice(codexOverloadRetry(projection))),
-    [projection],
+  const { canPause, resumableRunId, retryNotice } = useThreadStructureValue(
+    threadRef,
+    selectContinuation,
   );
   const environmentId = thread?.environmentId ?? null;
   const threadId = thread?.id ?? null;

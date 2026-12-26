@@ -6,8 +6,8 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { Image } from "react-native";
 import type { LinkPillContent, MarkdownStyle } from "react-native-enriched-markdown";
-import type { ComposerContextRecord } from "@t3tools/contracts";
-import type { LinkedFollowUp } from "@t3tools/client-runtime/state/follow-ups";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { MessageResolver } from "../i18n/messages";
 import { contextChipAccent, contextChipPresentation } from "../lib/composerChipPresentation";
 import { CONTEXT_CHIP_ICON_SOURCES } from "../lib/contextChipIcons.generated";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
@@ -22,16 +22,16 @@ import type {
 } from "./SelectableMarkdownText.types";
 import {
   enrichedContextLinkPresentation,
-  enrichedFollowUpLinkPresentation,
-  enrichedLinkUrl,
   enrichedLinkVariantPattern,
   enrichedModelReference,
   enrichedSkillReference,
   enrichedThreadLinkPresentation,
+  enrichedFollowUpLinkPresentation,
+  enrichedLinkUrl,
 } from "../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import type { LinkedFollowUp } from "@t3tools/client-runtime/state/follow-ups";
 import { mSource } from "gt-react-native";
-import type { MessageResolver } from "../i18n/messages";
 
 function chipCustomization(
   chip: ReturnType<typeof enrichedContextLinkPresentation>,

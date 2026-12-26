@@ -1,7 +1,6 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-
 import { measuredSpend, recordSpendSample, type SpendSample } from "./usageSpendHistory.ts";
 
 const HOUR = 3_600_000;

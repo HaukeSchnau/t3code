@@ -1,4 +1,4 @@
-import type { WorldThreadStatus } from "@t3tools/contracts";
+import type { WorldThreadStatus } from "@t3tools/contracts/world";
 
 /** Past the longest a provider session stays pinned (4 h) plus its idle release (30 min). */
 export const WORLD_QUIET_MS = 6 * 60 * 60 * 1000;

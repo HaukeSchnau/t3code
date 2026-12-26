@@ -2,26 +2,29 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   type AskReplyContextRecord,
-  CommandId,
   ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import {
+  CommandId,
   EventId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RuntimeRequestId,
-  THREAD_ASK_LIMIT,
   ThreadAskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationMessageContext,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { THREAD_ASK_LIMIT } from "@t3tools/contracts/threadAsks";
+import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -32,7 +35,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
-
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";

@@ -1,4 +1,4 @@
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 const InlineReplyTextRangeSchema = Schema.Struct({

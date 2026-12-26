@@ -33,6 +33,7 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   login shell keeps that `PATH`.
 - `apps/desktop/src/wsl/DesktopWslEnvironment.test.ts`: the busy-runtime holder renames a shell instead of
   `cat`. A multi-call coreutils picks its program from argv[0].
+- `DesktopExitChildren.test.ts`: its titled helpers run Node instead of `sleep`, for the same reason.
 - `packages/provider-acp/src/server/clientTerminals.test.ts`: the Devin shell test passes PATH in the session
   environment, which replaces the inherited one.
 - `packages/provider-opencode/src/server/OpenCodeServerLedger.test.ts` and

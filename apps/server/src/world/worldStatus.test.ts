@@ -1,8 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-
-import { CheckpointScopeId, RunId, type WorldThreadRepo } from "@t3tools/contracts";
-
+import { CheckpointScopeId, RunId } from "@t3tools/contracts/baseSchemas";
+import { type WorldThreadRepo } from "@t3tools/contracts/world";
 import {
   decodeDaemonThreadRepos,
   decodeDaemonThreadStatus,

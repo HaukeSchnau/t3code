@@ -1,11 +1,12 @@
 // Workspace lists for the workspace pickers (patches/workspaces.md). A workspace is the
 // directory threads share through `worktreePath`, so the list derives from thread shells, with
 // archived shells merged in on demand. Browsing settled workspaces changes no lifecycle state.
-import type { ManagedWorkspacesCapability, ServerConfig, VcsDriverKind } from "@t3tools/contracts";
+import type { ManagedWorkspacesCapability } from "@t3tools/contracts/workspace";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { VcsDriverKind } from "@t3tools/contracts/vcs";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
 import type { ArchivedSnapshotEntry } from "./archivedThreads.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import { isScratchProject } from "./projects.ts";

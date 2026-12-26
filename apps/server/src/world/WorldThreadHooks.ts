@@ -1,9 +1,9 @@
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
-import type { ThreadId, WorldId, WorldListItem, WorldThreadStatus } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorldId, WorldListItem, WorldThreadStatus } from "@t3tools/contracts/world";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-
 import type { CapsuleResidue } from "./ThreadWorldLauncher.ts";
 import type { WorldCheckout } from "./worldStatus.ts";
 

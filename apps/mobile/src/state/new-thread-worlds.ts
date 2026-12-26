@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { newThreadWorlds, nextNewThreadWorld } from "@t3tools/client-runtime/state/worlds";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { appAtomRegistry } from "./atom-registry";
 import { useProjects } from "./entities";
 import { readNewThreadProject } from "./new-thread-project";

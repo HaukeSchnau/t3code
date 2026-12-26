@@ -3,13 +3,11 @@ import {
   askReplyOutcome,
   type PendingAskReply,
 } from "@t3tools/client-runtime/state/needs-you-triage";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
-
 import { useQuietThreadProjection, useThreadStatus } from "~/state/entities";
 import { pendingAskReplies } from "~/state/needsYou";
-
 import { noticeOlderAskReply } from "./askReply";
 
 /**

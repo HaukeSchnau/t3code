@@ -1,6 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
-import { directFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import {
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
@@ -8,14 +6,16 @@ import {
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type EnvironmentId,
-  type ServerConfig,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
+import { directFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
-
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 

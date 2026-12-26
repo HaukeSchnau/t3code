@@ -1,13 +1,13 @@
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  ModelSelection,
   type ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   ScheduledTaskUpsertSchedule,
-  TrimmedNonEmptyString,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -18,7 +18,6 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-
 import { ServerConfig } from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";

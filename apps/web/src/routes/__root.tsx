@@ -1,6 +1,6 @@
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { reportClientError } from "~/lib/clientErrorReporting";
-import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+import type { ServerLifecycleWelcomePayload } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   Outlet,
@@ -15,25 +15,23 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
-
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
-import { ThreadMoveDialogHost } from "../components/chat/ThreadMoveDialog";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
+import { ConnectOnboardingDialogHost } from "../components/cloud/ConnectOnboardingDialogHost";
 import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
-import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
@@ -50,10 +48,8 @@ import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
-import { AskReplyNotices } from "../components/needsYou/AskReplyNotices";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
-import { DictationKeyCoordinator } from "../components/desktop/DictationKeyCoordinator";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -63,36 +59,27 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
 import {
+  resolveInitialServerAuthGateState,
   clearOfflineAuthProof,
   offlineAuthProofExpiresAtEpochMs,
-  resolveInitialServerAuthGateState,
   revalidateOfflineServerAuthGateState,
 } from "../environments/primary";
-import { createOfflineAuthRevalidationController } from "../offlineAuthRevalidation";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
-import { hasHostedOidcSignInFailure } from "../oidcSignIn";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
-
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
-
-// This dialog imports @clerk/react. Fork builds never set cloud config, so it loads only when
-// T3 Connect is configured, keeping Clerk out of the startup graph
-// (patches/accountless-direct-agent-awareness.md).
-const ConnectOnboardingDialog = hasCloudPublicConfig()
-  ? lazy(() =>
-      import("../components/cloud/ConnectOnboardingDialog").then((module) => ({
-        default: module.ConnectOnboardingDialog,
-      })),
-    )
-  : null;
+import { ThreadMoveDialogHost } from "../components/chat/ThreadMoveDialog";
+import { AskReplyNotices } from "../components/needsYou/AskReplyNotices";
+import { DictationKeyCoordinator } from "../components/desktop/DictationKeyCoordinator";
+import { createOfflineAuthRevalidationController } from "../offlineAuthRevalidation";
+import { hasHostedOidcSignInFailure } from "../oidcSignIn";
 
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
 // page must stay on its result instead of falling through to the hosted app.
@@ -238,11 +225,7 @@ function RootRouteBranch() {
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
-      {ConnectOnboardingDialog ? (
-        <Suspense fallback={null}>
-          <ConnectOnboardingDialog />
-        </Suspense>
-      ) : null}
+      <ConnectOnboardingDialogHost />
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
       {isElectron ? <DictationKeyCoordinator /> : null}

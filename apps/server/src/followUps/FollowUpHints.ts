@@ -1,10 +1,10 @@
-import type { FollowUp, FollowUpError, OrchestratorMcpFailure } from "@t3tools/contracts";
+import type { FollowUp, FollowUpError } from "@t3tools/contracts/followUps";
+import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-
 import { ServerConfig } from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FollowUpsResult } from "../mcp/toolkits/followUps/tools.ts";

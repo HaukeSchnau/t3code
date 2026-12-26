@@ -1,9 +1,16 @@
-import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
-
+import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts/ipc";
+import type { ReactNode } from "react";
 import { useThreadPopoutStore } from "./threadPopoutStore";
 
 /** `true` confirms, `"remember"` confirms and remembers, `false` cancels. */
 export type ConfirmDialogAnswer = boolean | "remember";
+
+type ConfirmDialogRequestOptions = ConfirmDialogOptions & {
+  /** Scrolls between the question and the buttons. */
+  readonly details?: ReactNode;
+  /** A second way to confirm that also remembers the answer, such as for a page's tool. */
+  readonly rememberLabel?: string | undefined;
+};
 
 type Confirmation = {
   readonly message: string;
@@ -11,6 +18,7 @@ type Confirmation = {
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
   /** A second way to confirm that also remembers the answer, such as for a page's tool. */
   readonly rememberLabel?: string | undefined;
+  readonly details: ReactNode;
 };
 
 type ConfirmDialogState =
@@ -32,8 +40,8 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus, rememberLabel } = next;
-    publish({ status: "confirming", message, variant, initialFocus, rememberLabel });
+    const { message, variant, initialFocus, rememberLabel, details } = next;
+    publish({ status: "confirming", message, variant, initialFocus, rememberLabel, details });
   }
 
   function reset() {
@@ -50,7 +58,7 @@ function createConfirmDialogQueue() {
         if (listeners.delete(listener) && listeners.size === 0) reset();
       };
     },
-    request(message: string, options?: ConfirmDialogOptions & { readonly rememberLabel?: string }) {
+    request(message: string, options?: ConfirmDialogRequestOptions) {
       if (listeners.size === 0) return undefined;
       return new Promise<ConfirmDialogAnswer>((resolve) => {
         pending.push({
@@ -58,6 +66,7 @@ function createConfirmDialogQueue() {
           variant: options?.variant ?? "default",
           initialFocus: options?.initialFocus,
           rememberLabel: options?.rememberLabel,
+          details: options?.details,
           resolve,
         });
         if (state.status === "idle") showNext();
@@ -98,7 +107,7 @@ function workingWindow() {
 /** Undefined means no themed host is available. */
 export function requestConfirmDialog(
   message: string,
-  options?: ConfirmDialogOptions,
+  options?: ConfirmDialogRequestOptions,
   view = workingWindow(),
 ): Promise<boolean> | undefined {
   return requestConfirmAnswer(message, options, view)?.then((answer) => answer !== false);
@@ -107,7 +116,7 @@ export function requestConfirmDialog(
 /** Like `requestConfirmDialog`, with a second confirm button that remembers the answer. */
 export function requestConfirmAnswer(
   message: string,
-  options?: ConfirmDialogOptions & { readonly rememberLabel?: string },
+  options?: ConfirmDialogRequestOptions,
   view = workingWindow(),
 ): Promise<ConfirmDialogAnswer> | undefined {
   if (view?.closed) return undefined;

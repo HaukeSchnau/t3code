@@ -1,8 +1,7 @@
-import { type ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts";
+import { type ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
-
 import { environmentSummaries } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";

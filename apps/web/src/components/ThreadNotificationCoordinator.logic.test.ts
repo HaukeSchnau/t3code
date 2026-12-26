@@ -1,9 +1,9 @@
-import type { NeedsYouSubject } from "@t3tools/contracts";
-import { NEEDS_YOU_WS_METHODS, RunId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
-
+import type { NeedsYouSubject } from "@t3tools/contracts/needsYou";
+import { NEEDS_YOU_WS_METHODS } from "@t3tools/contracts/needsYou";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   claimedNeedsYouSubject,
   claimNeedsYouSubject,

@@ -1,10 +1,8 @@
 import { useCallback, useMemo } from "react";
-
-import type { JjAction, JjRunActionResult } from "@t3tools/contracts";
+import type { JjAction, JjRunActionResult } from "@t3tools/contracts/jj";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part, useMessages } from "gt-react-native";
-
 import { appAtomRegistry } from "./atom-registry";
 import { useAtomCommand } from "./use-atom-command";
 import { setPendingConnectionError } from "./use-remote-environment-registry";

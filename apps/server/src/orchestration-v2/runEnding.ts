@@ -4,14 +4,12 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
-  type RunId,
-  type ThreadId,
   RUN_STOPPED_BY_PROVIDER_REASON,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isCodexOverloadFailure } from "@t3tools/shared/codexTurnContinuation";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Effect from "effect/Effect";
-
 import type {
   ProjectionRecordField,
   ProjectionRecordFilter,

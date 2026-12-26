@@ -1,19 +1,18 @@
 import { msg } from "gt-i18n";
-import { type MarkedText, translatableDetail } from "../errors/translatable.ts";
+import { translatableDetail, type MarkedText } from "../errors/translatable.ts";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import { WsSubscribeServerConfigRpc, WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
   applyUsageLimitSourceCheckStamps,
   expandSnapshotUnchangedConfig,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
   serverConfigSnapshotDigest,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
-  type UsageLimitSourceSnapshot,
-  WsSubscribeServerConfigRpc,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
@@ -45,7 +44,6 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
-
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
@@ -668,8 +666,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         retryTransientErrors: false,
         retryPolicy: Schedule.recurs(0),
       }).pipe(
-        // Teardown sends an interrupt per open stream, and a write to a closed
-        // socket waits out the client's 1s interrupt timeout before reconnecting.
+        // Teardown sends an interrupt per open stream, and a write to a socket that
+        // is closed or not open yet waits out the client's 1s interrupt timeout
+        // before reconnecting. A request canceled before the open was never sent.
         // Requests still go through, so they fail with the protocol error.
         Effect.map((protocol) => ({
           ...protocol,
@@ -713,6 +712,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 const id = String(request.requestId);
                 byteWindowedRequests.delete(id);
                 ackedChunksByRequest.delete(id);
+                if (!Deferred.isDoneUnsafe(connected)) {
+                  return Effect.void;
+                }
               }
               if (Deferred.isDoneUnsafe(disconnected)) {
                 return Effect.void;

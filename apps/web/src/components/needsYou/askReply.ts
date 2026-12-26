@@ -1,20 +1,16 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { askStillOpen } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  AuthOrchestrationOperateScope,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-  type ThreadOpenAsk,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import { getMessages, type M, msg } from "gt-react";
-
 import { enqueueComposerSend } from "~/durableCommandOutbox";
 import { newMessageId } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSummaries } from "~/state/presentation";
 import { readEnvironmentScope } from "~/state/session";
-
 import { toastManager } from "../ui/toast";
 
 type ReplyThread = Pick<

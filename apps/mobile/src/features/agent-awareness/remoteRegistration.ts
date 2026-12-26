@@ -11,20 +11,19 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AppState, Platform } from "react-native";
 import { getMessages, msg } from "gt-react-native";
-import type {
-  AgentAwarenessDeviceRegistrationInput,
-  AgentAwarenessLiveActivityRegistrationInput,
-  AgentAwarenessRegistrationResult,
-  AgentAwarenessSnapshot,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   settleAsyncResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-
+import type {
+  AgentAwarenessDeviceRegistrationInput,
+  AgentAwarenessLiveActivityRegistrationInput,
+  AgentAwarenessRegistrationResult,
+  AgentAwarenessSnapshot,
+} from "@t3tools/contracts/agentAwareness";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -44,8 +43,8 @@ import {
 } from "./agentLiveActivity";
 import { supportsAgentAwarenessPush } from "./capabilities";
 import {
-  makeAgentAwarenessDeviceRegistrationInput,
   resolveApsEnvironment,
+  makeAgentAwarenessDeviceRegistrationInput,
 } from "./registrationPayload";
 
 const REMOTE_ACTIVITY_REGISTRATION_RETRY_MS = 15_000;

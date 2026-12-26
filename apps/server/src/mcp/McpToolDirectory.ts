@@ -2,8 +2,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Tool } from "effect/ai";
-import type { McpServer } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import type * as McpServer from "effect/ai/McpServer";
 
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
 

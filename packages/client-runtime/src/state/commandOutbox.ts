@@ -1,7 +1,6 @@
-import type { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 

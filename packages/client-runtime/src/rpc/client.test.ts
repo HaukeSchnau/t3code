@@ -1,20 +1,17 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RelayClientInstallProgressEvent } from "@t3tools/contracts/relayClient";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig, ServerLifecycleStreamEvent } from "@t3tools/contracts/server";
 import {
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
-  ThreadId,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
-  type RelayClientInstallProgressEvent,
-  type ServerConfig,
-  type ServerLifecycleStreamEvent,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -23,8 +20,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { RpcClientError } from "effect/rpc";
-
+import * as RpcClientError from "effect/rpc/RpcClientError";
+import * as Exit from "effect/Exit";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -34,7 +31,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { refreshVcsBranch, runStream, subscribe, subscribeDynamicWithSession } from "./client.ts";
+import { runStream, subscribe, refreshVcsBranch, subscribeDynamicWithSession } from "./client.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),

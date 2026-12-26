@@ -1,7 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
-import { NEEDS_YOU_WS_METHODS, type NeedsYouSubject, type ThreadId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { NEEDS_YOU_WS_METHODS, type NeedsYouSubject } from "@t3tools/contracts/needsYou";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 /** A subject published longer ago than this is history, such as one sent while no tab was open. */
 export const WEB_ALERT_FRESH_MS = 10 * 60_000;

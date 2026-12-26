@@ -1,11 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { PeerFanOut } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect } from "react";
-
 import { runSignInRecovery } from "./connection/onboarding";
 import { environmentSummaries } from "./state/presentation";
 import { useAtomCommand } from "./state/use-atom-command";

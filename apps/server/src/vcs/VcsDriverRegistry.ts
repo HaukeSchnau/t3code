@@ -6,16 +6,19 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-
-import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@t3tools/contracts";
-import { VcsUnsupportedOperationError } from "@t3tools/contracts";
+import {
+  type VcsDriverKind,
+  type VcsError,
+  type VcsRepositoryIdentity,
+  VcsUnsupportedOperationError,
+} from "@t3tools/contracts/vcs";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
-import * as JjCli from "./JjCli.ts";
-import * as JjVcsDriver from "./JjVcsDriver.ts";
-import { findRepositoryMarker } from "./RepositoryMarker.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
+import * as JjCli from "./JjCli.ts";
+import * as JjVcsDriver from "./JjVcsDriver.ts";
+import { findRepositoryMarker } from "./RepositoryMarker.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
 // Cached hits still stat disk, so the TTL bounds only undetectable changes.
@@ -164,16 +167,38 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
+  // T3 unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
+  // a .git entry here or above Git finds nothing. Paths that cannot be read count as unknown.
+  const hasNoGitEntry = Effect.fn("VcsDriverRegistry.hasNoGitEntry")(
+    function* (cwd: string) {
+      let folder = yield* fileSystem.realPath(cwd);
+      while (!(yield* fileSystem.exists(path.join(folder, ".git")))) {
+        const parent = path.dirname(folder);
+        if (parent === folder) return true;
+        folder = parent;
+      }
+      return false;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  // A null handle is a cached "not a repository"; a null entry is one that must not be cached.
   const detectionCache = yield* Cache.makeWith<
     string,
-    { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> } | null,
+    | { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> }
+    | { readonly handle: null }
+    | null,
     VcsError
   >(
     (key) =>
       Effect.gen(function* () {
         const input = parseDetectionCacheKey(key);
         const handle = yield* detectResolvedKind(input);
-        if (handle === null) return null;
+        // Only Git needs a .git entry; a jj repository can appear without one.
+        if (handle === null)
+          return input.requestedKind === "git" && (yield* hasNoGitEntry(input.cwd))
+            ? { handle }
+            : null;
         const disk = yield* readDiskState(input.cwd, handle.repository);
         return { handle, gitEntries: disk?.gitEntries ?? [] };
       }),
@@ -198,13 +223,17 @@ const make = Effect.gen(function* () {
       const key = detectionCacheKey(input.cwd, kind);
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
-      const disk = yield* readDiskState(input.cwd, cached.handle.repository);
-      if (
-        disk?.repositoryOnDisk &&
-        disk.gitEntries.length === cached.gitEntries.length &&
-        disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
-      ) {
-        return cached.handle;
+      if (cached.handle === null) {
+        if (yield* hasNoGitEntry(input.cwd)) return null;
+      } else {
+        const disk = yield* readDiskState(input.cwd, cached.handle.repository);
+        if (
+          disk?.repositoryOnDisk &&
+          disk.gitEntries.length === cached.gitEntries.length &&
+          disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
+        ) {
+          return cached.handle;
+        }
       }
       yield* Cache.invalidate(detectionCache, key);
       return (yield* Cache.get(detectionCache, key))?.handle ?? null;

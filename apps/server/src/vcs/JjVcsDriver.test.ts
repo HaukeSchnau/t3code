@@ -6,8 +6,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
-
-import { CheckpointRef, type VcsError } from "@t3tools/contracts";
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import { type VcsError } from "@t3tools/contracts/vcs";
 import { parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import * as JjCli from "./JjCli.ts";
 import * as JjVcsDriver from "./JjVcsDriver.ts";

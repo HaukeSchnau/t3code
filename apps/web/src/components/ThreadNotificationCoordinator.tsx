@@ -1,25 +1,28 @@
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentThreadShell,
+  presentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
-import { threadsNeedingYou } from "@t3tools/client-runtime/state/thread-inbox";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, NeedsYouSubject, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
   MessageCircleQuestionIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
-
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform } from "../lib/utils";
-import { needsYouSubjectsAtom } from "../state/needsYou";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
@@ -31,8 +34,6 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import { resolveSidebarThreadStatus } from "./Sidebar.logic";
 import {
   claimedNeedsYouSubject,
   claimNeedsYouSubject,
@@ -52,6 +53,10 @@ import {
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import { threadsNeedingYou } from "@t3tools/client-runtime/state/thread-inbox";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import type { NeedsYouSubject } from "@t3tools/contracts/needsYou";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScope,
@@ -59,6 +64,8 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { needsYouSubjectsAtom } from "../state/needsYou";
+import { resolveSidebarThreadStatus } from "./Sidebar.logic";
 
 /** Threads in Needs you across every environment, which the tab title and badges show. */
 export const needsYouCountAtom = Atom.make(0).pipe(
@@ -178,9 +185,23 @@ export function startThreadNotifications(
       environmentId?: EnvironmentId;
       threadId?: ThreadId;
     };
-  const closeOpenedThreadNotifications = () => {
+  /** The thread in the open tab of the route thread's panel. */
+  const activePanelThreadId = (byThreadKey = useRightPanelStore.getState().byThreadKey) => {
     const { environmentId, threadId } = activeThread();
-    if (environmentId === undefined || threadId === undefined) return;
+    if (environmentId === undefined || threadId === undefined) return null;
+    const activeRef = { environmentId, threadId };
+    if (isThreadPoppedOut(activeRef)) return null;
+    const surface = selectActiveRightPanelSurface(byThreadKey, activeRef);
+    return surface?.kind === "thread" ? surface.threadId : null;
+  };
+  /** Whether the main window shows the thread: on its own route, or a side chat as the open panel tab. */
+  const isOnScreen = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const active = activeThread();
+    if (active.environmentId !== environmentId || active.threadId === undefined) return false;
+    if (active.threadId === thread.id) return true;
+    return thread.lineage.sideChat === true && activePanelThreadId() === thread.id;
+  };
+  const closeThreadNotifications = (environmentId: EnvironmentId, threadId: ThreadId) => {
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
     for (const [tag, entry] of pending) {
@@ -188,6 +209,18 @@ export function startThreadNotifications(
       entry.notification.close();
       pending.delete(tag);
     }
+  };
+  const closePanelThreadNotifications = () => {
+    const { environmentId } = activeThread();
+    const threadId = activePanelThreadId();
+    if (environmentId === undefined || threadId === null) return;
+    closeThreadNotifications(environmentId, threadId);
+  };
+  const closeOpenedThreadNotifications = () => {
+    const { environmentId, threadId } = activeThread();
+    if (environmentId === undefined || threadId === undefined) return;
+    closeThreadNotifications(environmentId, threadId);
+    closePanelThreadNotifications();
   };
   // A notification shown before the tag filter turned on must not stay on screen. While hiding,
   // one whose thread left the live list (archived) cannot be judged, so it closes too.
@@ -336,7 +369,7 @@ export function startThreadNotifications(
     const navigate = () =>
       void router.navigate({
         to: "/$environmentId/$threadId",
-        params: { environmentId, threadId: thread.id },
+        params: resolveThreadOpenRoute(threadRef, thread, false),
       });
     const open = () => {
       if (!revealThreadPopout(threadRef)) navigate();
@@ -448,7 +481,6 @@ export function startThreadNotifications(
       const m = await getMessages().catch(() => mSource);
       const storage = needsYouStorage();
       const nowMs = Date.now();
-      const active = activeThread();
       for (const subject of subjects()) {
         // A newer version, such as its resolution, waits behind this lock and decides it.
         if (subject.version < (newest.get(subject.id) ?? 0)) continue;
@@ -478,9 +510,7 @@ export function startThreadNotifications(
           scheduled: subject.source === "reminder" || subject.source === "digest",
           viewing:
             popoutFocused ||
-            (active.environmentId === environmentId &&
-              active.threadId === subject.threadId &&
-              !isThreadPoppedOut(threadRef)),
+            (isOnScreen(environmentId, target.thread) && !isThreadPoppedOut(threadRef)),
         };
         const channel = presentationChannel(tab);
         if (channel === null) {
@@ -770,6 +800,12 @@ export function startThreadNotifications(
     registry.subscribe(environmentThreadShells.threadRefsAtom, closeHiddenPending),
   ];
   const unsubscribeRoute = router.subscribe("onResolved", closeOpenedThreadNotifications);
+  const unsubscribePanel = useRightPanelStore.subscribe((state, previous) => {
+    if (state.byThreadKey === previous.byThreadKey) return;
+    if (activePanelThreadId() !== activePanelThreadId(previous.byThreadKey)) {
+      closePanelThreadNotifications();
+    }
+  });
   onSettings();
 
   return () => {
@@ -779,6 +815,7 @@ export function startThreadNotifications(
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();
+    unsubscribePanel();
     for (const unsubscribe of unsubscribeNeedsYou) unsubscribe();
     clearInterval(countInterval);
     window.removeEventListener("focus", retryDeferred);

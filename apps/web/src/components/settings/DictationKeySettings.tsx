@@ -1,11 +1,7 @@
-import type {
-  DesktopDictationBridge,
-  DesktopDictationStatus,
-  DictationKey,
-} from "@t3tools/contracts";
+import type { DesktopDictationBridge, DesktopDictationStatus } from "@t3tools/contracts/ipc";
+import type { DictationKey } from "@t3tools/contracts/settings";
 import { useEffect, useState } from "react";
 import { T, useGT } from "gt-react";
-
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { isMacPlatform } from "../../lib/utils";
 import { Button } from "../ui/button";

@@ -1,6 +1,6 @@
-import { EnvironmentId, type PlacementPreview } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PlacementPreview } from "@t3tools/contracts/placement";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   newTaskLaunchesHere,
   newTaskPlacementLabel,

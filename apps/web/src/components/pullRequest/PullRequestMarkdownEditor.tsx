@@ -1,21 +1,17 @@
 import { T, useGT } from "gt-react";
-import { useRef, useState } from "react";
-import {
-  AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-
+import { useState, useRef } from "react";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { cn } from "~/lib/utils";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
 import {
   DictatedFieldMic,
   TextFieldDictationCover,
   useDictatedField,
 } from "~/speech/useTextFieldSpeech";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";

@@ -4,9 +4,8 @@ import {
   HTML_RENDER_SEEN_AFTER_MS,
   type HtmlRenderSeenTarget,
 } from "@t3tools/client-runtime/state/html-render";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { use, useEffect } from "react";
-
 import { useAppActive } from "../../lib/appState";
 import { htmlRenderEnvironment, htmlRenderSeenMarker } from "../../state/htmlRender";
 import { HtmlRenderInViewContext } from "./pagePresentation";

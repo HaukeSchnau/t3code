@@ -2,13 +2,15 @@ import {
   CommandId,
   MessageId,
   type NodeId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2ThreadShell,
-  type RunId,
-  type ThreadId,
-  type ThreadRoomWait,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type ThreadRoomWait } from "@t3tools/contracts/placement";
 import { roomWaitOf } from "@t3tools/shared/placement";
 
 /** A delegated turn that has waited this long for room wakes the thread that delegated it. */

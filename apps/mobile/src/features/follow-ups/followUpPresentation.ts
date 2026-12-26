@@ -5,9 +5,8 @@ import type {
   FollowUpLane,
   FollowUpPriority,
   FollowUpStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/followUps";
 import { mSource, msg, type Msg } from "gt-react-native";
-
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import type { MessageResolver } from "../../i18n/messages";
 

@@ -3,22 +3,18 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Notifications from "expo-notifications";
-import { Platform } from "react-native";
-
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import type {
   AgentAwarenessRegistrationResult,
   AgentAwarenessSnapshot,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
+} from "@t3tools/contracts/agentAwareness";
 import {
   loadAgentAwarenessDeviceId,
-  loadOrCreateAgentAwarenessDeviceId,
-  saveAgentAwarenessRegistrationRecord,
   loadAgentAwarenessRegistrationRecord,
+  loadOrCreateAgentAwarenessDeviceId,
   loadPreferences,
+  saveAgentAwarenessRegistrationRecord,
 } from "../../persistence/imperative";
 import {
   MobilePreferencesLoadError,
@@ -27,30 +23,30 @@ import {
 } from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
-import { runtime } from "../../lib/runtime";
-import type {
-  AgentAwarenessEnvironmentTransport,
-  AgentAwarenessRegistrationServices,
-} from "./remoteRegistration";
 import {
   __resetAgentAwarenessRemoteRegistrationForTest,
-  AgentAwarenessDeliveryUnavailableError,
   agentAwarenessNotificationsReady,
-  armAgentAwarenessLiveActivityForLocalWork,
   getAgentAwarenessRegistrationStatus,
-  mergeAgentAwarenessRegistrationPreferences,
   refreshActiveLiveActivityRemoteRegistration,
   registerLiveActivityPushToken,
+  type AgentAwarenessRegistrationServices,
+  type AgentAwarenessEnvironmentTransport,
+  AgentAwarenessDeliveryUnavailableError,
+  armAgentAwarenessLiveActivityForLocalWork,
+  mergeAgentAwarenessRegistrationPreferences,
   releaseAgentAwarenessEnvironmentTransport,
   retryAgentAwarenessRegistration,
   setAgentAwarenessEnvironmentTransport,
   unregisterAgentAwarenessDeviceFromEnvironment,
   updateAgentAwarenessRegistrationPreferences,
 } from "./remoteRegistration";
+import { runtime } from "../../lib/runtime";
 import {
   configureAndroidAgentNotifications,
   clearAndroidAgentNotifications,
 } from "./androidNotifications";
+import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
 
 const activityMocks = vi.hoisted(() => ({
   dismissEnded: vi.fn(),

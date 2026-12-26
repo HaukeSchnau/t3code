@@ -1,5 +1,7 @@
-import { DesktopOidcSignInInputSchema, DesktopOidcSignInResultSchema } from "@t3tools/contracts";
-
+import {
+  DesktopOidcSignInInputSchema,
+  DesktopOidcSignInResultSchema,
+} from "@t3tools/contracts/ipc";
 import * as DesktopOidcSignIn from "../../app/DesktopOidcSignIn.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";

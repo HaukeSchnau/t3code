@@ -1,7 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type ReactNode, useEffect, useMemo } from "react";
-
 import {
   getAgentAwarenessSnapshot,
   registerAgentAwarenessDevice,

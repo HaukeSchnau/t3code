@@ -1,4 +1,4 @@
-import { FollowUpMap } from "@t3tools/contracts";
+import { FollowUpMap } from "@t3tools/contracts/followUps";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";

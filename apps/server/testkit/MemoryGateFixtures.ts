@@ -1,7 +1,7 @@
-import { PlacementError, type RunId } from "@t3tools/contracts";
+import { PlacementError } from "@t3tools/contracts/placement";
+import { type RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
 import * as LocalPlacement from "../src/placement/LocalPlacement.ts";
 
 /**

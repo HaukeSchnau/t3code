@@ -3,6 +3,9 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
+  type DictationKey,
+} from "@t3tools/contracts/settings";
+import {
   type DesktopDictationDeliverRequest,
   type DesktopDictationDelivery,
   type DesktopDictationEvent,
@@ -10,8 +13,7 @@ import {
   type DesktopDictationPrepareRequest,
   type DesktopDictationStatus,
   type DesktopDictationTarget,
-  type DictationKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +22,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Electron from "electron";
-
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";

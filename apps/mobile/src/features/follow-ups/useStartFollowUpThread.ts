@@ -10,18 +10,14 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  AuthOrchestrationOperateScope,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_SERVER_SETTINGS,
-  ThreadId,
-  type EnvironmentId,
-  type FollowUp,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type FollowUp } from "@t3tools/contracts/followUps";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
-
 import * as Dialog from "../../components/ui/Dialog";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";

@@ -1,4 +1,4 @@
-import type { DesktopOidcSignInResult } from "@t3tools/contracts";
+import type { DesktopOidcSignInResult } from "@t3tools/contracts/ipc";
 import { buildOidcSignInUrl, readOidcSignInResult } from "@t3tools/shared/remote";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";

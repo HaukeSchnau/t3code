@@ -4,10 +4,10 @@ import {
   type FollowUpHome,
   followUpHomes,
 } from "@t3tools/client-runtime/state/follow-ups";
-import type { EnvironmentId, FollowUpsSubscribeInput } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FollowUpsSubscribeInput } from "@t3tools/contracts/followUps";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
-
+import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSummaries } from "./presentation";

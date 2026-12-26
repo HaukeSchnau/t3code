@@ -1,6 +1,5 @@
-import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import { useGT, useMessages } from "gt-react";
-
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";

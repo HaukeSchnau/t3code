@@ -4,10 +4,9 @@ import {
   askReplyOutcome,
   type PendingAskReply,
 } from "@t3tools/client-runtime/state/needs-you-triage";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { getMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
-
 import * as Dialog from "../../components/ui/Dialog";
 import { pendingAskReplies } from "../../state/ask-replies";
 import { environmentThreadDetails } from "../../state/threads";

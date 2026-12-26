@@ -1,7 +1,6 @@
 import { threadMoveLine } from "@t3tools/client-runtime/state/thread-moves";
-import type { ThreadMove } from "@t3tools/contracts";
+import type { ThreadMove } from "@t3tools/contracts/capsules";
 import { useMessages } from "gt-react";
-
 import { formatBytes } from "../../lib/formatBytes";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

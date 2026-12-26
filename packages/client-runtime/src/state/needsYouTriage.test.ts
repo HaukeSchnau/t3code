@@ -1,17 +1,16 @@
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
-  ComposerContextId,
   EnvironmentId,
   MessageId,
   RunId,
   RuntimeRequestId,
   ThreadAskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   EMPTY_NEEDS_YOU_DECK,
   makeNeedsYouDraftStore,

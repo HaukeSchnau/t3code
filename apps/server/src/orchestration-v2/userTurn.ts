@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import { isMessageFreeTurn } from "@t3tools/shared/codexTurnContinuation";
 

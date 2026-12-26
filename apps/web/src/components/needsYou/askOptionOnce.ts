@@ -1,4 +1,4 @@
-import type { ThreadAskId } from "@t3tools/contracts";
+import type { ThreadAskId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * The asks whose option went out with this one, or null when it already had: a second click while

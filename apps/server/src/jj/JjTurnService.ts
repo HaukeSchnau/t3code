@@ -12,16 +12,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-
+import { type CheckpointRef, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type CheckpointRef,
   JJ_THREAD_TRAILER,
   JJ_TURN_TRAILER,
   JjActionError,
   type JjAssignPathsInput,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/jj";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";

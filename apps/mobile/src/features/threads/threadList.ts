@@ -1,6 +1,3 @@
-import { placementWaitOf } from "@t3tools/client-runtime/state/placement-wait";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ThreadListRowItem as SharedThreadListRowItem,
@@ -10,6 +7,11 @@ import {
   resolveSnoozePresets,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import { placementWaitOf } from "@t3tools/client-runtime/state/placement-wait";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   resolveThreadListRowStatus as resolveSharedThreadListRowStatus,
   resolveThreadListStatus as resolveSharedThreadListStatus,
@@ -17,10 +19,7 @@ import {
   type ThreadListStatus as SharedThreadListStatus,
   type ThreadListStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { mSource, msg, part as gtPart, plural } from "gt-react-native";
-
 import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 

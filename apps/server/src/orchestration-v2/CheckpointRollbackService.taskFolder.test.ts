@@ -4,28 +4,24 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
-  JJ_THREAD_TRAILER,
-  JJ_TURN_TRAILER,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
-import type * as Digest from "effect/crypto/Digest";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-
+import type * as Digest from "effect/crypto/Digest";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -41,6 +37,19 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
+import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
+import * as CheckpointService from "./CheckpointService.ts";
+import * as EventSink from "./EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { JJ_THREAD_TRAILER, JJ_TURN_TRAILER } from "@t3tools/contracts/jj";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeProviderThread, makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { makeRollbackAdapter, makeRootTurnNode } from "../../testkit/CheckpointFixtures.ts";
 import * as JjCommitWriter from "../jj/JjCommitWriter.ts";
 import * as JjThreadLayer from "../jj/JjThreadLayer.ts";
 import * as JjTurnService from "../jj/JjTurnService.ts";
@@ -51,19 +60,7 @@ import { abandonUndoneTurns } from "../world/worldTurnHooks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import type { WorldCheckout } from "../world/worldStatus.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
-import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
-import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
-import * as CheckpointService from "./CheckpointService.ts";
-import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectStore from "./ProjectStore.ts";
-import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { VcsTurnHooks } from "./VcsTurnHooks.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { makeProviderThread, makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
-import { makeRollbackAdapter, makeRootTurnNode } from "../../testkit/CheckpointFixtures.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");

@@ -8,18 +8,19 @@ import {
   type CommandId,
   type MessageId,
   type ProjectId,
-  type ProjectScript,
   type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { type ProjectScript } from "@t3tools/contracts/project";
+import {
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
   type WorktreeMcpSetupScriptStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import type * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
@@ -48,7 +49,7 @@ export const managedWorkspaceHandoff = Effect.fn("ManagedWorkspaceHandoff.handof
       readonly commandId: CommandId;
       readonly continuationMessageId: MessageId;
     };
-    /** The caller's run, which the next turn resumes when the handoff names no prompt. */
+    /** The caller's run, which the next turn resumes. */
     readonly resumeRunId: RunId | null;
   },
   services: {
@@ -105,21 +106,14 @@ export const managedWorkspaceHandoff = Effect.fn("ManagedWorkspaceHandoff.handof
             worktreePath,
             expectedWorktreePath: null,
             // Binding detaches the session and ends the caller; a later send could lose the race.
-            ...(handoff.continuationPrompt !== undefined
-              ? {
+            ...(input.resumeRunId === null
+              ? {}
+              : {
                   continuation: {
                     messageId: input.ids.continuationMessageId,
-                    text: handoff.continuationPrompt,
+                    resumeRunId: input.resumeRunId,
                   },
-                }
-              : input.resumeRunId === null
-                ? {}
-                : {
-                    continuation: {
-                      messageId: input.ids.continuationMessageId,
-                      resumeRunId: input.resumeRunId,
-                    },
-                  }),
+                }),
           })
           .pipe(
             Effect.catchCause((cause) => {

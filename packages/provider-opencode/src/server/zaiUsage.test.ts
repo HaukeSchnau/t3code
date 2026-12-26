@@ -1,8 +1,9 @@
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   applyUsageLimitsUpdate,
   makeUnavailableUsageLimits,

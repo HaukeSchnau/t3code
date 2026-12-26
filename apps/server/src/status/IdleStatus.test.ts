@@ -1,8 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ThreadId } from "@t3tools/contracts";
-
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatForcedRestart, formatIdleStatus } from "../cli/status.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { getRunningToolCalls, getServerIdleStatus } from "./IdleStatus.ts";
