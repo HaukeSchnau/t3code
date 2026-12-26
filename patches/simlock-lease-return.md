@@ -24,7 +24,11 @@ ended that lease. `SimlockDeviceHost` therefore closes the session first, which 
 names no lease, and then returns whatever lease the record still names over HTTP. It does so after
 a failed open, on `device_close`, at the lease's maximum age, and when a renewal finds T3's lease
 gone but the record names another. A failed open whose lease could not be returned says so. A lease
-stays listed until it is back, so a close or a stopping host meanwhile finishes the return.
+stays listed until T3 has tried to return it, so a close or a stopping host meanwhile finishes the
+return. When Simlock refuses the return, T3 only logs it, and the lease ends at its TTL.
+
+A renewal's 404 counts only when it stays one for 40 seconds: a gateway that just restarted knows no
+lease until its workers reported in.
 
 `DeviceService.open` returns the device too when it fails after the grant, such as when the catalog
 can't be read again after a long boot. Without a session no `device_close` would find that lease, and
