@@ -97,6 +97,10 @@ four per-platform hashes. A pnpm that differs from `packageManager` tries to dow
 which fails in the sandbox. Drop `nixpkgs-node` once the main pin ships Node 26.12.1 and nixpkgs' `pnpm_12`
 reaches the pinned release.
 
+`fetchPnpmDeps` runs a helper whose npm hook holds a copy of Node's source (`srcOnly`), which the public cache
+lacks for this Node. On macOS the copy inherits Node's `sandboxProfile`, and Nix refuses a build with a profile
+where `sandbox = true`, so `flake.nix` clears it. Drop the override once nixpkgs' `srcOnly` clears it itself.
+
 The build environment sets `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` to nixpkgs' `cacert` bundle. Vite+'s
 Rust-side build tooling initializes an HTTP client during `vp build`; without an explicit CA bundle, sandboxed
 Nix builds can inherit `/no-cert-file.crt` and abort before the web bundle is produced.

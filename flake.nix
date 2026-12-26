@@ -53,7 +53,13 @@
       mkNodeToolchain =
         system:
         let
-          nodePkgs = nixpkgs-node.legacyPackages.${system};
+          # fetchPnpmDeps builds a copy of Node's source. On macOS that copy inherits Node's sandbox
+          # profile, and Nix refuses a build with a profile where `sandbox = true`.
+          nodePkgs = nixpkgs-node.legacyPackages.${system}.extend (
+            _final: prev: {
+              srcOnly = attrs: (prev.srcOnly attrs).overrideAttrs { sandboxProfile = ""; };
+            }
+          );
         in
         {
           nodejs = nodePkgs.nodejs_26;
