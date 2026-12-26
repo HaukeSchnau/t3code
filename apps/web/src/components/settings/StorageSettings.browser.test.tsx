@@ -231,16 +231,21 @@ it("saves an untouched first age when focus leaves the row, not when the window 
   await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
 });
 
-it("turns a rule back off when its first age is cleared and focus leaves", async () => {
-  setup();
-  await using screen = await render(panel());
-  await chooseRetention(screen, "Custom");
-  await expect.element(daysInput(screen)).toHaveFocus();
-  await userEvent.fill(daysInput(screen), "");
-  await userEvent.click(screen.getByRole("heading", { name: rule }));
-  await expect.element(ruleSelect(screen)).toHaveTextContent("Off");
-  expect(state.update).not.toHaveBeenCalled();
-});
+it.each(["", "{Enter}"])(
+  "turns a rule back off when its first age is cleared, %s, and focus leaves",
+  async (keys) => {
+    setup();
+    await using screen = await render(panel());
+    await chooseRetention(screen, "Custom");
+    await expect.element(daysInput(screen)).toHaveFocus();
+    await userEvent.fill(daysInput(screen), "");
+    // Enter must not leave the default age behind for the next blur to save.
+    if (keys) await userEvent.keyboard(keys);
+    await userEvent.click(screen.getByRole("heading", { name: rule }));
+    await expect.element(ruleSelect(screen)).toHaveTextContent("Off");
+    expect(state.update).not.toHaveBeenCalled();
+  },
+);
 
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
   // The redesign's retention field is a number input: its value reads as a number, and it

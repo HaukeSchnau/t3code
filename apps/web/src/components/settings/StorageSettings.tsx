@@ -204,6 +204,10 @@ function RetentionControl({
     setDraft(String(currentValue ?? DEFAULT_RETENTION_DAYS));
     return false;
   };
+  // Text that is no age must not leave the default to be saved by the next blur.
+  const commitOrTurnOff = () => {
+    if (!commit() && value === null) setCustomRequested(false);
+  };
   return (
     <div
       ref={row}
@@ -214,8 +218,7 @@ function RetentionControl({
         // Another window taking focus leaves the field active, and is not a choice of the shown age.
         if (untouched && event.target === event.target.ownerDocument.activeElement) return;
         if (!edited.current && !untouched) return;
-        // Text that is no age must not leave the default to be saved by the next blur.
-        if (!commit() && value === null) setCustomRequested(false);
+        commitOrTurnOff();
       }}
       onKeyDown={(event) => {
         if (
@@ -317,7 +320,7 @@ function RetentionControl({
               }
               if (event.key === "Enter") {
                 event.preventDefault();
-                commit();
+                commitOrTurnOff();
               }
             }}
           />

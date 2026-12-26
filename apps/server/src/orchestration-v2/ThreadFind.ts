@@ -12,7 +12,11 @@ import {
 } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
-import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  htmlRenderUpdateFromToolItem,
+  mcpAppFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -622,15 +626,25 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             ),
         );
         if (fileSystem && config && data.visuals?.length) {
-          for (const visual of data.visuals) {
-            const page = htmlRenderFromToolItem({
+          const calls = data.visuals.map((visual) => ({
+            visual,
+            call: {
               toolName: visual.toolName,
               output: Option.getOrUndefined(decodeOutput(visual.output)),
-            });
+            },
+          }));
+          // An updated page shows its newest version in the row of its first one.
+          const newest = new Map<string, string>();
+          for (const { call } of calls) {
+            const update = htmlRenderUpdateFromToolItem(call);
+            if (update) newest.set(update.renderId, update.attachmentId);
+          }
+          for (const { visual, call } of calls) {
+            const page = htmlRenderFromToolItem(call);
             if (!page) continue;
             const path = resolveAttachmentPathById({
               attachmentsDir: config.attachmentsDir,
-              attachmentId: page.attachmentId,
+              attachmentId: newest.get(page.attachmentId) ?? page.attachmentId,
             });
             if (!path?.endsWith(".html")) continue;
             const text = yield* fileSystem

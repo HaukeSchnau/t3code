@@ -461,6 +461,55 @@ describe("V2 thread find", () => {
     ),
   );
 
+  it.effect("searches the version of an updated page that the timeline shows", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const page = Effect.fn("test.page")(function* (text: string) {
+        const attachmentId = createAttachmentId(threadId, "html")!;
+        const path = `${config.attachmentsDir}/${attachmentId}.html`;
+        yield* fs.writeFileString(path, "<p>page</p>");
+        yield* fs.writeFileString(extractedTextPath(path), text);
+        return attachmentId;
+      });
+      const renderId = yield* page("the draft wording");
+      const updated = yield* page("the updated wording");
+      const republished = yield* page("the current wording");
+      const tool = (id: string, ordinal: number, toolName: string, output: unknown) => ({
+        ...item(id, ordinal, ""),
+        type: "dynamic_tool" as const,
+        toolName: `mcp__t3-code__${toolName}`,
+        input: {},
+        output,
+      });
+      yield* putItems([
+        tool("page", 1, "html_render", {
+          htmlRender: { attachmentId: renderId, title: "Report", height: 140 },
+        }),
+        tool("update", 2, "html_render_update", {
+          htmlRenderUpdate: { renderId, attachmentId: updated },
+        }),
+        // The front page's next version comes from html_render itself.
+        tool("republished", 3, "html_render", {
+          htmlRender: { renderId, attachmentId: republished, title: "Report", height: 140 },
+        }),
+      ]);
+      const find = (query: string) => projection.searchThread({ threadId, query });
+      assert.equal((yield* find("draft wording")).totalMatches, 0);
+      assert.equal((yield* find("updated wording")).totalMatches, 0);
+      const current = yield* find("current wording");
+      assert.deepEqual([current.totalMatches, current.match?.entryId], [1, "page"]);
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
