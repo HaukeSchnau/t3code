@@ -59,6 +59,10 @@ const openCode2Runtime = {
   connectToOpenCodeServer: () => reachedServer("connect"),
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 
+// The latest-version lookup runs `npm view` with this process's environment. Without a network, as
+// in CI, npm retries for over a minute, and the test clock never reaches the lookup's own timeout.
+process.env.npm_config_offline = "true";
+
 const noHttp = HttpClient.make(() => Effect.die("A local binary must not be probed over HTTP"));
 
 const layer = Layer.mergeAll(

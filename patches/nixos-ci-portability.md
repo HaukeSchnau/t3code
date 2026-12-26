@@ -36,6 +36,9 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `DesktopExitChildren.test.ts`: its titled helpers run Node instead of `sleep`, for the same reason.
 - `packages/provider-acp/src/server/clientTerminals.test.ts`: the Devin shell test passes PATH in the session
   environment, which replaces the inherited one.
+- `packages/provider-opencode/src/server/driver.test.ts`: `npm view`, which looks up the latest version,
+  runs with `npm_config_offline`, because npm retries for over a minute in Calder's job sandbox, which has no
+  network.
 - `packages/provider-opencode/src/server/OpenCodeServerLedger.test.ts` and
   `apps/server/src/cloud/RelayClientLedger.test.ts`: Linux runs the macOS `ps` path only
   where `/bin/ps` exists.
