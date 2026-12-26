@@ -644,12 +644,22 @@ const pipeline = Project.standard({
  */
 const forRelease = (step: Step.Any) => step.kind === "build" || step === desktopLaunch;
 
+/**
+ * m1's release. Every project shares the one Apple builder, and the push builds this release before
+ * anything deploys, so pull requests leave it out.
+ */
+const isAppleRelease = (step: Step.Any) => step.name === "release-aarch64-darwin";
+
 export default {
   ...pipeline,
   rules: pipeline.rules.flatMap((rule) =>
     rule.trigger._tag === "PullRequest"
       ? [
-          { ...rule, trigger: { ...rule.trigger, notInto: "main" } },
+          {
+            ...rule,
+            trigger: { ...rule.trigger, notInto: "main" },
+            targets: rule.targets.filter((step) => !isAppleRelease(step)),
+          },
           { ...rule, targets: rule.targets.filter((step) => !forRelease(step)) },
         ]
       : [rule],
