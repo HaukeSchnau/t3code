@@ -13680,7 +13680,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       FROM orchestration_v2_projection_messages message
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
+        AND json_valid(message.payload_json)
         AND json_extract(message.payload_json, '$.createdBy') = 'user'
+        AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
         AND NOT ${isIdleCompactionMessage("message")}
         AND NOT ${isAskBoundMessage("message")}
       ORDER BY message.updated_at DESC, message.message_id DESC

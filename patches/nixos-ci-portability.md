@@ -90,8 +90,10 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   bash takes itself for an SSH session, sources `/etc/bashrc` and resets PATH to the system profile, which
   lacks the CI shell's `jq`.
 - `scripts/aur-release.test.ts`: the fake `gh` starts with `#!/usr/bin/env bash` instead of `#!/bin/bash`.
-- `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command is `/bin/sh` instead of
-  `/bin/true`, which NixOS does not have.
+- `apps/server/src/serviceLauncher.test.ts`: the fake `cp` hands over to the next `cp` on PATH instead of
+  `/bin/cp`, which NixOS does not have.
+- `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command and the copied
+  binary are `/bin/sh` instead of `/bin/true`, which NixOS does not have.
 - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: the watcher that stops a Claude CLI's
   process group looks for `sleep` in `/usr/bin:/bin:/run/current-system/sw/bin` before the inherited
   PATH. Upstream lists only `/usr/bin:/bin`, so on NixOS the lookup fell through to the inherited PATH,

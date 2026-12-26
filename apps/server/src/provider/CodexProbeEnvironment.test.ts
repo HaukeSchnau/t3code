@@ -28,6 +28,7 @@ it.effect("lists workspace skills without requesting project setup", () =>
         if (request.method === "initialize") result = {
           codexHome: process.env.CODEX_HOME, platformFamily: "unix", platformOs: "linux", userAgent: "codex/test"
         };
+        else if (request.method === "plugin/installed") result = { marketplaces: [], marketplaceLoadErrors: [] };
         else if (request.method === "skills/list") {
           fs.writeFileSync("requested-cwd", request.params.cwds[0]);
           result = { data: [] };

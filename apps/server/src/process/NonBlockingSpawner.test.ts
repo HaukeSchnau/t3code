@@ -262,7 +262,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
       const binary = `${root}/bin/true`;
       yield* fileSystem.makeDirectory(`${root}/bin`);
-      yield* fileSystem.copyFile("/bin/true", binary);
+      yield* fileSystem.copyFile("/bin/sh", binary);
       yield* fileSystem.chmod(binary, 0o755);
       const stale = `${root}/stale/true`;
       yield* fileSystem.makeDirectory(`${root}/stale`);
@@ -282,7 +282,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         }
         return defaultAccess(target, mode);
       };
-      const command = ChildProcess.make("true", [], {
+      const command = ChildProcess.make("true", ["-c", ":"], {
         cwd: root,
         env: { PATH: `${root}/stale:${root}/bin` },
       });

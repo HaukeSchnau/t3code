@@ -2100,7 +2100,7 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
       yield* fs.makeDirectory(bin, { recursive: true });
       yield* fs.writeFileString(
         path.join(bin, "cp"),
-        '#!/bin/sh\ncase "$*" in *.restore-*) exit 1 ;; esac\nexec /bin/cp "$@"\n',
+        '#!/bin/sh\ncase "$*" in *.restore-*) exit 1 ;; esac\nPATH=${PATH#*:}\nexec cp "$@"\n',
       );
       yield* fs.chmod(path.join(bin, "cp"), 0o755);
       vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);

@@ -409,7 +409,10 @@ describe("Regressions: Provider turn startup", () => {
           ? Story.turnStarts(thread, /Earlier constraints[\s\S]*Continue here/)
           : [
               ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
-              Story.runs(thread, ["failed"]),
+              // The fork resumes a failed run once by itself (patches/run-endings.md).
+              ...resume,
+              ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
+              Story.runs(thread, ["failed", "failed"]),
               Story.projection(thread, ({ providerThreads }) => {
                 assert.deepEqual(
                   providerThreads.map((item) => [item.status, item.nativeThreadRef]),

@@ -239,15 +239,15 @@ describe("Spec: Selection Restart & Account Switches", () => {
         (call) =>
           new ProviderAdapterProtocolError({ driver: call.driver, detail: "thread not closed" }),
       ),
-      Story.runs(t1, ["failed"]),
 
-      Story.when(Thread.send(t1, "third", { modelSelection: shadowSelection })),
+      // The fork resumes a failed run once by itself (patches/run-endings.md); upstream waits for the
+      // user's next message.
       Story.call(primary.unloadThread, { threadId: t1 }),
       Story.succeed(primary.unloadThread),
       Story.call(shadow.resumeThread, { threadId: t1 }),
       Story.succeed(shadow.resumeThread),
-      // The failed run's message never reached a provider, so it goes along with this one.
-      Story.turnStarts(t1, /second[\s\S]*third/, { provider: shadow }),
+      // The failed run's message never reached a provider, so it goes along with the resume.
+      Story.turnStarts(t1, /second[\s\S]*did not release this conversation/, { provider: shadow }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["failed", "completed"]),
       Story.projection(t1, (p) => {

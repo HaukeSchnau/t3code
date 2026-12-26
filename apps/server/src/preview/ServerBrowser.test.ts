@@ -3406,7 +3406,7 @@ it.live.each([
   Effect.scoped(
     Effect.gen(function* () {
       const chromiumBrowser = yield* Effect.acquireRelease(
-        Effect.promise(() => chromium.launch({ headless: true })),
+        Effect.promise(() => chromium.launch(testChromiumLaunch)),
         (launched) => Effect.promise(() => launched.close()),
       );
       const context = yield* Effect.promise(() => chromiumBrowser.newContext());
@@ -3443,7 +3443,7 @@ it.live("opening a new tab returns when its page opens a dialog", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const chromiumBrowser = yield* Effect.acquireRelease(
-        Effect.promise(() => chromium.launch({ headless: true })),
+        Effect.promise(() => chromium.launch(testChromiumLaunch)),
         (launched) => Effect.promise(() => launched.close()),
       );
       const context = yield* Effect.promise(() => chromiumBrowser.newContext());
