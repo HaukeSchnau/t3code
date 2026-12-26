@@ -76,7 +76,9 @@
         responseHeaders = {
           "Access-Control-Allow-Private-Network" = "true";
         };
-        streamCloseDelaySec = 300;
+        # How long WebSockets outlive a reload of the host's Caddy, which on srv-2 comes several times an hour. A
+        # restarted T3 closes its own at once.
+        streamCloseDelaySec = 14400;
       };
     };
   };
