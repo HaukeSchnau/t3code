@@ -41,6 +41,10 @@ import { ROOM_WAIT_MESSAGE_PREFIX } from "./delegatedTaskRoomWait.ts";
 export const steerFollowUpCommandId = (runId: RunId, messageId: MessageId) =>
   CommandId.make(`command:unread-steer:${runId}:${messageId}`);
 
+/** The command that starts a queued run, also one a restart put back in the queue. */
+export const startQueuedCommandId = (runId: RunId) =>
+  CommandId.make(`command:system:start-queued:${runId}`);
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
@@ -73,6 +77,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
+    /** When the run began to wait for memory, if a restart cut that wait. */
+    waitsSince: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
@@ -288,6 +294,20 @@ export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
 
 const isEffectOutboxError = Schema.is(EffectOutboxError);
 
+const MAX_CUT_STARTS = 4;
+
+/** Restarts cut the run after a worker claimed it so often that the run may be what ends the server. */
+export function startsKeepCrashing(starts: ReadonlyArray<OrchestrationEffectV2>): boolean {
+  return starts.filter((start) => start.attemptCount > 0).length >= MAX_CUT_STARTS;
+}
+
+/** When the run began to wait for a worker, unless one claimed the last of its `starts`. */
+export function turnWaitsSince(starts: ReadonlyArray<OrchestrationEffectV2>): string | undefined {
+  const last = starts.at(-1);
+  if (last?.request.type !== "provider-turn.start" || last.attemptCount > 0) return undefined;
+  return last.request.waitsSince ?? last.createdAt;
+}
+
 /**
  * Fork (patches/fleet-placement.md): whether the row aliased `message` is one the user typed, not a
  * schedule's prompt, a notification, a delegated task's completion or a send the server made in
@@ -351,6 +371,11 @@ export interface EffectOutboxV2Shape {
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
+  /** Fork: every start of the run, oldest first. A restart can make one run start again. */
+  readonly listTurnStarts: (
+    threadId: ThreadId,
+    runId: RunId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
   /** Each message's first steer effect: it records which runs were queued before the message. */
   readonly firstSteers: (
@@ -748,6 +773,22 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "list", cause }),
           ),
         ),
+      listTurnStarts: (threadId, runId) =>
+        sql<EffectRow>`
+          SELECT *
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId} AND effect_type = 'provider-turn.start'
+            AND json_extract(payload_json, '$.runId') = ${runId}
+          ORDER BY created_at ASC, rowid ASC
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.flatMap((rows) => decodeRows("list-turn-starts", rows)),
+          Effect.mapError((cause) =>
+            isEffectOutboxError(cause)
+              ? cause
+              : new EffectOutboxError({ operation: "list-turn-starts", cause }),
+          ),
+        ),
       firstSteers: (threadId, messageIds) =>
         (messageIds.length === 0
           ? Effect.succeed([])
@@ -1048,7 +1089,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           readonly buffered: number;
           readonly reports_wait: number;
           readonly holds_wake: number;
-          readonly created_at: string;
+          readonly waits_since: string;
           readonly attempt_count: number;
         }>`
           SELECT
@@ -1087,12 +1128,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND json_extract(message.payload_json, '$.createdBy') = 'agent'
                 AND json_extract(message.payload_json, '$.creationSource') = 'provider'
             ) AS holds_wake,
-            candidate.created_at,
+            COALESCE(
+              json_extract(candidate.payload_json, '$.waitsSince'), candidate.created_at
+            ) AS waits_since,
             candidate.attempt_count
           FROM orchestration_v2_effect_outbox AS candidate
           WHERE ${claimableCandidatePredicate(nowIso)}
             AND candidate.effect_type = 'provider-turn.start'
-          ORDER BY typed DESC, candidate.created_at ASC, candidate.effect_id ASC
+          ORDER BY typed DESC, waits_since ASC, candidate.effect_id ASC
         `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
         return rows.map((row): WaitingTurnStart => ({
           threadId: ThreadId.make(row.thread_id),
@@ -1101,7 +1144,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           buffered: row.buffered === 1,
           reportsWait: row.reports_wait === 1,
           holdsWake: row.holds_wake === 1,
-          since: DateTime.makeUnsafe(row.created_at),
+          since: DateTime.makeUnsafe(row.waits_since),
           untried: row.attempt_count === 0,
         }));
       }).pipe(
@@ -1207,6 +1250,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
         );
         // Live continuations retain their preceding intent's cumulative crash budget.
+        // Queued runs retain their starts, which say whether they keep ending the server.
         // Separate batch statements release the write lock between batches.
         const deleteBatch = sql<{ readonly effect_id: string }>`
           DELETE FROM orchestration_v2_effect_outbox
@@ -1223,6 +1267,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     AND recovery_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') =
                       json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                )
+              )
+              AND NOT (
+                effect_type = 'provider-turn.start'
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS queued_run
+                  WHERE queued_run.run_id =
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId')
+                    AND queued_run.status = 'queued'
                 )
               )
             LIMIT ${PRUNE_BATCH_SIZE}

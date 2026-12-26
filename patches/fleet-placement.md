@@ -343,10 +343,9 @@ the project, and never waits for room.
   need its own wait before the interrupt; a start held between the interrupt and the new prompt
   is the state patches/release-lease.md calls unrecoverable.
 - A turn the user typed that waits for memory when the server stops is held for Resume after the
-  restart, as any unstarted message of the user is, unless the release lease stopped it. A waiting
-  notification wake, such as a watch's last one, is not sent again, as under the release lease.
-  A release never restarts a host while a start waits, since the idle check counts it as busy;
-  a crash or a forced restart can.
+  restart, as any unstarted message of the user is, unless the release lease stopped it. Other
+  starts go back to the head of their queue and wait again after the restart, in their old place in
+  line, if they are still wanted (patches/restart-queue-resume.md).
 - A delegated task placed on a peer works in that machine's checkout, without the parent's
   uncommitted edits, as an explicit remote delegation does. A `worktree` task there gets a worktree
   of the parent's commit, which the peer fetches by id from its primary remote (Git, or `jj git

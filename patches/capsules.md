@@ -67,8 +67,9 @@ with a card the user accepts, while capsules let an agent move its own world thr
 - **A move gives way to its waiting turn** (`checkStays`, every 3 seconds until the flip). Once
   admission gives that turn room here, or the user picks Start anyway, the move is undone and the
   turn starts here, so moving never makes a turn wait longer than staying would. Once the user stops
-  that turn, the move is undone too. Any undo leaves a queue the user's Stop held as it is, and
-  resumes one that only the move held (`queueHeldByUser`). Neither end leaves an error on
+  that turn, the move is undone too. A message sent while the thread moves is marked `heldByMove`,
+  and a Stop, a failure or a restart that holds it for a person drops the mark. Undo and arrival
+  release only marked messages. Neither end leaves an error on
   the thread, and both count as `stayed`. This holds for any move, one the user asked for too.
 - **What can't move** is listed in the note the first turn on the new host reads
   (`moveNote.ts`, read at turn start next to the restart note). A move waits while a turn,
@@ -108,9 +109,10 @@ with a card the user accepts, while capsules let an agent move its own world thr
   - One automatic move, of either kind, is on its way from a host at a time.
   - The offer says `needsRoom`: the target refuses it without room for one more agent, and counts the
     turn as a launch in flight until the thread arrives, for an hour at most, in case the source is
-    gone. That room then goes to the arrived turn, ahead of turns that began to wait there meanwhile,
+    gone. A turn that arrives later waits like any other here. That room then goes to the arrived turn, ahead of turns that began to wait there meanwhile,
     unless memory ran short on the way. A target that filled up refuses before anything stops, which
     counts as `stayed`. The thread may move at the next check, but not to that host for ten minutes.
+    The offer carries the `waiting` trigger too, which a T3 from before it refuses.
     A host says in its placement report that it keeps this room (`keepsRoomForArrivals`). One on an
     older T3 doesn't, and would accept and then leave the turn waiting there, so no waiting turn
     moves to it by itself.

@@ -107,13 +107,7 @@ import {
 } from "../world/TaskWorlds.ts";
 import { branchClashRefusal, carriedBranches } from "./branchClash.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecords } from "./CapsuleRecord.ts";
-import {
-  moveBlocker,
-  moveTargetNote,
-  queueHeldByUser,
-  threadRunsWork,
-  transferBlocker,
-} from "./moveGate.ts";
+import { moveBlocker, moveTargetNote, threadRunsWork, transferBlocker } from "./moveGate.ts";
 import {
   AFTER_MOVE_MS,
   AFTER_REFUSAL_MS,
@@ -264,6 +258,8 @@ export class ThreadMoves extends Context.Service<
       readonly record: CapsuleRecord;
       readonly records?: ReadonlyArray<CapsuleRecord> | undefined;
       readonly closedTerminals?: number | undefined;
+      /** Its messages say which of them the move held; an older source's don't. */
+      readonly marksMoveHolds?: boolean | undefined;
       readonly attachments?: ReadonlyArray<CapsuleAttachment> | undefined;
     }) => Effect.Effect<CapsuleStepResult>;
     readonly discard: (moveId: string) => Effect.Effect<CapsuleStepResult>;
@@ -338,15 +334,17 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Resumes the queue once a move ended, without what the user stopped or a failure holds. */
   const resumeQueue = Effect.fn("ThreadMoves.resumeQueue")(
-    function* (threadId: ThreadId) {
+    function* (threadId: ThreadId, moveHoldsOnly = true) {
       yield* threads.dispatch({
         type: "queue.resume",
         commandId: CommandId.make(yield* randomUuidV4),
         threadId,
+        moveHoldsOnly,
       });
     },
-    (effect, threadId) =>
+    (effect, threadId, _moveHoldsOnly?: boolean) =>
       effect.pipe(
         Effect.catchCause((cause) =>
           Effect.logDebug("A moved thread had no queue to resume", { threadId, cause }),
@@ -787,7 +785,7 @@ const make = Effect.gen(function* () {
               at,
             },
       );
-      if (!queueHeldByUser((yield* records(tid)).runs)) yield* resumeQueue(tid);
+      yield* resumeQueue(tid);
     }
     // The turns it held may start here again.
     yield* outbox.notifyAvailable(["turns"], rowThreadIds(row).length);
@@ -853,8 +851,9 @@ const make = Effect.gen(function* () {
         worldPath: world.settings.path,
         source: { environmentId, label: environmentLabel },
         ...(reason === undefined ? {} : { reason }),
-        // A target from before `needsRoom` drops it, but would refuse a trigger it doesn't know.
-        ...(trigger === "waiting" ? { needsRoom: true } : trigger === undefined ? {} : { trigger }),
+        // An older target drops `needsRoom`, but refuses a trigger it doesn't know.
+        ...(trigger === undefined ? {} : { trigger }),
+        ...(trigger === "waiting" ? { needsRoom: true } : {}),
       } satisfies CapsuleOfferRequest,
       CapsuleOfferResult,
     );
@@ -1030,6 +1029,7 @@ const make = Effect.gen(function* () {
         record: exportedRecords[0]!,
         ...(exportedRecords.length > 1 ? { records: exportedRecords } : {}),
         closedTerminals,
+        marksMoveHolds: true,
         attachments: yield* lateAttachments(row),
       },
       CapsuleStepResultSchema,
@@ -1338,6 +1338,7 @@ const make = Effect.gen(function* () {
 
   const offer: ThreadMoves["Service"]["offer"] = Effect.fn("ThreadMoves.offer")(function* (input) {
     const refuse = (reason: string) => ({ accepted: false, reason });
+    const needsRoom = input.needsRoom === true || input.trigger === "waiting";
     const settings = yield* settingsService.getSettings.pipe(Effect.option);
     if (Option.isNone(settings)) return refuse("this host's settings can't be read");
     const world = settings.value.worlds[input.world as WorldId];
@@ -1437,7 +1438,7 @@ const make = Effect.gen(function* () {
               }
             : {}),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
-          ...(input.needsRoom === true
+          ...(needsRoom
             ? { trigger: "waiting" as const }
             : input.trigger === undefined
               ? {}
@@ -1451,10 +1452,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.catchDefect(() => Effect.void),
       );
-      const full =
-        input.needsRoom === true
-          ? yield* local.admitArrival(project.value, claim)
-          : yield* Effect.as(claim, null);
+      const full = needsRoom
+        ? yield* local.admitArrival(project.value, claim)
+        : yield* Effect.as(claim, null);
       if (full !== null) return { ...refuse(`${environmentLabel} ${full}`), full: true };
       if (!claimed) {
         const replayed = yield* readRow(input.moveId, "target");
@@ -1649,7 +1649,7 @@ const make = Effect.gen(function* () {
       if (row.state === "active") {
         // A restart may have cut off the end of the activation that got here.
         for (const tid of expectedThreadIds) {
-          yield* resumeQueue(tid);
+          yield* resumeQueue(tid, input.marksMoveHolds === true);
         }
         yield* removeIncoming(row.move_id);
         return { state: "done" };
@@ -1768,7 +1768,9 @@ const make = Effect.gen(function* () {
       }
       yield* writeAttachments(expectedThreadIds, input.attachments ?? []);
       // Before the row stops holding the room, or a turn waiting here would take it.
-      if (detail.trigger === "waiting") yield* local.startArrival(row.thread_id as ThreadId);
+      if (detail.trigger === "waiting") {
+        yield* local.startArrival(row.thread_id as ThreadId, row.move_id);
+      }
       yield* setRowState(row.move_id, "target", "active");
       if (isTaskRow(row)) {
         yield* Effect.sync(() => clearTaskWorldMoveOwner(row.root));
@@ -1776,7 +1778,7 @@ const make = Effect.gen(function* () {
       // The event that tells clients the threads are here; the rows above already hold them.
       for (const tid of expectedThreadIds) {
         yield* setMove(tid, arrived);
-        yield* resumeQueue(tid);
+        yield* resumeQueue(tid, input.marksMoveHolds === true);
       }
       yield* removeIncoming(row.move_id);
       yield* Effect.logInfo("A thread moved here", {
@@ -2468,7 +2470,9 @@ export const layerRebalance = Layer.effectDiscard(
         return preview !== null &&
           !preview.wait &&
           preview.environmentId !== self &&
-          targets.targets.some((target) => target.environmentId === preview.environmentId)
+          targets.targets.some(
+            (target) => target.admissible && target.environmentId === preview.environmentId,
+          )
           ? preview
           : undefined;
       },
