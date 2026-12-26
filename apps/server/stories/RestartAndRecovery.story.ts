@@ -3,8 +3,10 @@ import { EnvironmentId, MessageId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { WorldThreadHooks } from "../src/world/WorldThreadHooks.ts";
+import * as MemoryGateFixtures from "../testkit/MemoryGateFixtures.ts";
 import * as ReleaseLeaseFixtures from "../testkit/ReleaseLeaseFixtures.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
   const autoContinueStory = Story.make({
@@ -554,4 +556,513 @@ describe("Fork: Placement Waits Across Restarts", () => {
       Story.runs(t1, ["preparing"]),
     );
   });
+});
+
+describe("Fork: Starts Waiting for Memory Across Restarts", () => {
+  type ThreadRef = ReturnType<typeof Thread.ref>;
+
+  const gatedStory = (name: string) => {
+    const gate = MemoryGateFixtures.make();
+    const admitted = (threadId: ThreadRef) => [
+      Story.projection(threadId, (p) => {
+        for (const run of p.runs) if (run.status === "starting") gate.admit(run.id);
+      }),
+      Story.advance("3 seconds"),
+    ];
+    return {
+      story: Story.make({
+        name,
+        continueThreadsAfterServerUpdate: true,
+        services: gate.layer,
+      }),
+      admitted,
+      startsOnceAdmitted: (threadId: ThreadRef, text?: string | RegExp) => [
+        ...admitted(threadId),
+        ...Story.turnStarts(threadId, text),
+      ],
+    };
+  };
+  const restart = [
+    Story.reconcile("shutdown"),
+    Story.advance("1 second"),
+    Story.reconcile("startup"),
+  ];
+  const wake = (threadId: ThreadRef, text: string, creationSource: "server" | "provider") =>
+    Thread.queue(threadId, text, {
+      createdBy: "agent",
+      creationSource,
+      notification: { source: { kind: "monitor" }, outcome: "updated", summary: text },
+    });
+
+  /** The wakes the transcript shows; one still waits, or was dropped, when it is not among them. */
+  const showsWakes = (threadId: ThreadRef, expected: ReadonlyArray<string>) =>
+    Story.projection(threadId, (p) => {
+      assert.deepEqual(
+        p.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "notification"
+            ? [item.summary]
+            : item.type === "user_message" && item.createdBy === "agent"
+              ? [item.text]
+              : [],
+        ),
+        expected,
+      );
+    });
+
+  /** What `DelegatedTaskQuestionReactor` sends a parent while its child waits for an answer. */
+  const questionWake = (parent: ThreadRef, requestId: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `question wake (${requestId})`,
+    threadId: parent,
+    build: Effect.fn("questionWake")(function* (ctx, threadId) {
+      const { subagents } = yield* ctx.orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.orDie);
+      return {
+        type: "message.dispatch",
+        commandId: ctx.nextCommandId("question"),
+        threadId,
+        messageId: MessageId.make(`message:delegated-task-question:${threadId}:${requestId}`),
+        text: "Your delegated task asks which one",
+        notification: {
+          source: { kind: "delegated_task", taskIds: subagents.map((task) => task.id) },
+          outcome: "updated",
+          summary: "Delegated task has a question",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      };
+    }),
+  });
+
+  it.effect("starts a watch's wake after the restart, then the queue behind it", () => {
+    const { story, startsOnceAdmitted } = gatedStory("wake-memory-restart");
+    const t1 = Thread.ref("wake-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "open two pull requests")),
+      startsOnceAdmitted(t1, "open two pull requests"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "make", status: "running" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(wake(t1, "#1 merged", "server")),
+      Story.when(wake(t1, "#2 checks failed", "server")),
+      Story.when(Thread.queue(t1, "then write the summary")),
+      Story.runs(t1, ["completed", "starting", "queued", "queued"]),
+
+      restart,
+      Story.runs(t1, ["completed", "starting", "queued", "queued"]),
+      // It also tells the agent of the background work the restart cut.
+      startsOnceAdmitted(t1, /T3 server restarted[^]*make[^]*#1 merged/),
+      Story.emit(Provider.turnCompleted(t1)),
+      startsOnceAdmitted(t1, "#2 checks failed"),
+      Story.emit(Provider.turnCompleted(t1)),
+      startsOnceAdmitted(t1, "then write the summary"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect.each([
+    ["a wake in a snoozed thread", "server", true],
+    ["a workflow step's prompt", "system", false],
+    ["a workflow step's prompt in a snoozed thread", "system", true],
+    ["another agent's message in a snoozed thread", "mcp", true],
+  ] as const)("starts %s after the restart", ([kind, sender, snoozed]) => {
+    const name = kind.replaceAll(/[^a-z]+/g, "-");
+    const { story, startsOnceAdmitted } = gatedStory(name);
+    const t1 = Thread.ref(name);
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(
+        sender === "server"
+          ? wake(t1, "go on", "server")
+          : Thread.send(
+              t1,
+              "go on",
+              sender === "mcp"
+                ? { createdBy: "agent", creationSource: "mcp" }
+                : { createdBy: "system", creationSource: "server" },
+            ),
+      ),
+      ...(snoozed ? [Story.when(Thread.snooze(t1))] : []),
+      Story.advance("1 second"),
+      Story.when(wake(t1, "#1 merged", "server")),
+      restart,
+      startsOnceAdmitted(t1, /go on/),
+      Story.emit(Provider.turnCompleted(t1)),
+      startsOnceAdmitted(t1, "#1 merged"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+    );
+  });
+
+  it.effect.each(["kept across a restart", "that waits"] as const)(
+    "a wake %s leaves with its moving thread",
+    (kind) => {
+      const name = `move-${kind.replaceAll(" ", "-")}`;
+      const { story } = gatedStory(name);
+      const t1 = Thread.ref(name);
+      const restarted = kind === "kept across a restart";
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(wake(t1, "#1 merged", "server")),
+        Story.when(wake(t1, "#2 checks failed", "server")),
+        Story.when(Thread.move(t1, "moving")),
+        ...(restarted ? restart : []),
+        Story.runs(t1, [restarted ? "queued" : "starting", "queued"]),
+        Story.when(Thread.move(t1, "moved")),
+        Story.runs(t1, ["queued", "queued"]),
+        showsWakes(t1, []),
+      );
+    },
+  );
+
+  it.effect("tells a parent once of a delegate that finished before the restart", () => {
+    const { story, startsOnceAdmitted } = gatedStory("delegate-memory-restart");
+    const parent = Thread.ref("delegate-memory-parent");
+    const child = Thread.ref("delegate-memory-child");
+    return story(
+      Story.when(Thread.create(parent)),
+      Story.when(Thread.send(parent, "delegate a review")),
+      startsOnceAdmitted(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "child job", { as: child })),
+      startsOnceAdmitted(child, /child job/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.when(Thread.queue(parent, "then write the summary")),
+      Story.runs(parent, ["completed", "starting", "queued"]),
+
+      restart,
+      startsOnceAdmitted(parent, /^Delegated task/),
+      Story.emit(Provider.turnCompleted(parent)),
+      startsOnceAdmitted(parent, "then write the summary"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("starts a wake though an earlier turn's background agent waits for an approval", () => {
+    const { story, startsOnceAdmitted } = gatedStory("approval-memory-restart");
+    const t1 = Thread.ref("approval-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "clean up in the background")),
+      startsOnceAdmitted(t1, "clean up in the background"),
+      Story.emit(Provider.approvalRequest(t1, { id: "background", background: true })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(wake(t1, "#1 merged", "server")),
+      Story.runs(t1, ["completed", "starting"]),
+
+      restart,
+      startsOnceAdmitted(t1, /#1 merged/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+    );
+  });
+
+  // Alone, it is worth its cost only until the prompt cache expires. A queued turn reads the whole
+  // context anyway. A follower that ends with the restart is no reason to compact.
+  it.effect.each(["nothing", "a wake", "output that died with its process", "stale news"] as const)(
+    "compacts a thread after the restart only for a turn that follows: %s",
+    (follower) => {
+      const name = `compaction-${follower.replaceAll(" ", "-")}`;
+      const { story, startsOnceAdmitted, admitted } = gatedStory(name);
+      const t1 = Thread.ref(name);
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        startsOnceAdmitted(t1, "first"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.watchPr(t1, 7)),
+        Story.when(Thread.send(t1, "/compact", { createdBy: "agent", creationSource: "server" })),
+        Story.advance("1 second"),
+        follower === "nothing"
+          ? []
+          : follower === "stale news"
+            ? [
+                Story.when(Thread.watchRead(t1, 7, { headSha: "aaaaaaaaaa", failed: "#7 failed" })),
+                Story.when(Thread.unwatchPr(t1, 7)),
+              ]
+            : [Story.when(wake(t1, "#1 merged", follower === "a wake" ? "server" : "provider"))],
+        // A clean shutdown would have ended the provider's output already.
+        follower === "output that died with its process" ? Story.reconcile("startup") : restart,
+        ...(follower === "a wake"
+          ? [
+              admitted(t1),
+              Story.call(Provider.compactThread, { threadId: t1, text: "/compact" }),
+              Story.succeed(Provider.compactThread),
+              Story.emit(Provider.turnRunning(t1)),
+              Story.emit(Provider.turnCompleted(t1)),
+              startsOnceAdmitted(t1, "#1 merged"),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["completed", "completed", "completed"]),
+            ]
+          : [
+              Story.runs(t1, [
+                "completed",
+                "cancelled",
+                ...(follower === "nothing" ? [] : (["cancelled"] as const)),
+              ]),
+            ]),
+      );
+    },
+  );
+
+  it.effect("replaces a wake whose output died with its process by a restart continuation", () => {
+    const { story, startsOnceAdmitted } = gatedStory("buffered-memory-restart");
+    const t1 = Thread.ref("buffered-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "run the build")),
+      startsOnceAdmitted(t1, "run the build"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "make", status: "running" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(wake(t1, "build finished", "provider")),
+      Story.runs(t1, ["completed", "starting"]),
+
+      Story.reconcile("startup"),
+      startsOnceAdmitted(t1, /make/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "cancelled", "completed"]),
+    );
+  });
+
+  it.effect.each(["acknowledged", "disposed", "one of two acknowledged"] as const)(
+    "starts no wake for a delegate's result the parent is done with: %s",
+    (kind) => {
+      const name = `result-${kind.replaceAll(" ", "-")}`;
+      const { story, startsOnceAdmitted } = gatedStory(name);
+      const parent = Thread.ref(`${name}-parent`);
+      const seen = Thread.ref(`${name}-seen`);
+      const open = Thread.ref(`${name}-open`);
+      const partial = kind === "one of two acknowledged";
+      const children = partial ? [seen, open] : [seen];
+      return story(
+        Story.when(Thread.create(parent)),
+        Story.when(Thread.send(parent, "delegate")),
+        startsOnceAdmitted(parent, "delegate"),
+        ...children.flatMap((child, index) => [
+          Story.when(Thread.delegate(parent, `job ${index}`, { as: child })),
+          ...startsOnceAdmitted(child, /job/),
+        ]),
+        Story.emit(Provider.turnCompleted(parent)),
+        // Results that arrive behind another turn share one wake.
+        Story.when(wake(parent, "#1 merged", "server")),
+        ...children.flatMap((child, index) => [
+          Story.emit(Provider.assistantMessage(child, `RESULT_${index}`)),
+          Story.emit(Provider.turnCompleted(child)),
+        ]),
+        startsOnceAdmitted(parent, "#1 merged"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.queue(parent, "then write the summary")),
+        Story.runs(parent, ["completed", "completed", "starting", "queued"]),
+        Story.when(
+          kind === "disposed"
+            ? Thread.disposeDelegated(parent, seen)
+            : Thread.acknowledgeDelegated(parent, seen),
+        ),
+
+        restart,
+        ...(partial
+          ? [
+              ...startsOnceAdmitted(parent, /^(?![^]*RESULT_0)[^]*RESULT_1/),
+              Story.emit(Provider.turnCompleted(parent)),
+            ]
+          : []),
+        startsOnceAdmitted(parent, "then write the summary"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, [
+          "completed",
+          "completed",
+          partial ? "completed" : "cancelled",
+          "completed",
+        ]),
+      );
+    },
+  );
+
+  it.effect.each(["unwatched", "pushed to", "answered"] as const)(
+    "drops a wake whose news is over, and starts the queue behind it: %s",
+    (kind) => {
+      const name = `over-${kind.replaceAll(" ", "-")}`;
+      const { story, startsOnceAdmitted } = gatedStory(name);
+      const t1 = Thread.ref(name);
+      const child = Thread.ref(`${name}-child`);
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        startsOnceAdmitted(t1, "first"),
+        ...(kind === "answered"
+          ? [
+              Story.when(Thread.delegate(t1, "child job", { as: child })),
+              startsOnceAdmitted(child, /child job/),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.emit(Provider.userInputRequest(child, { id: "which-one" })),
+              // The restart cancels the question with the child's turn.
+              Story.when(questionWake(t1, "which-one")),
+            ]
+          : [
+              Story.when(Thread.watchPr(t1, 7)),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.when(
+                Thread.watchRead(t1, 7, { headSha: "aaaaaaaaaa", failed: "#7 failed on aaaa" }),
+              ),
+            ]),
+        Story.when(Thread.queue(t1, "then write the summary")),
+        Story.runs(t1, ["completed", "starting", "queued"]),
+        ...(kind === "unwatched"
+          ? [Story.when(Thread.unwatchPr(t1, 7))]
+          : kind === "pushed to"
+            ? [Story.when(Thread.watchRead(t1, 7, { headSha: "bbbbbbbbbb" }))]
+            : []),
+
+        restart,
+        startsOnceAdmitted(t1, "then write the summary"),
+        Story.projection(t1, (p) => assert.equal(p.runs[1]?.status, "cancelled")),
+        showsWakes(t1, []),
+      );
+    },
+  );
+
+  it.effect("keeps a wake queued through restarts until its provider's usage limit clears", () => {
+    const { story, startsOnceAdmitted } = gatedStory("limit-memory-restart");
+    const t1 = Thread.ref("limit-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      startsOnceAdmitted(t1, "first"),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.when(wake(t1, "#1 merged", "server")),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "then write the summary")),
+      Story.runs(t1, ["failed", "starting", "queued"]),
+
+      showsWakes(t1, ["#1 merged"]),
+
+      restart,
+      Story.runs(t1, ["failed", "queued", "queued"]),
+      showsWakes(t1, []),
+      restart,
+      Story.runs(t1, ["failed", "queued", "queued"]),
+
+      Story.advance("61 minutes"),
+      restart,
+      startsOnceAdmitted(t1, "#1 merged"),
+      showsWakes(t1, ["#1 merged"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      startsOnceAdmitted(t1, "then write the summary"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed", "completed"]),
+    );
+  });
+
+  // Only the user, or the limit worker, continues the turn it was written for.
+  it.effect("starts no follow-up of a limited turn after the reset", () => {
+    const { story, startsOnceAdmitted } = gatedStory("limit-follow-up");
+    const t1 = Thread.ref("limit-follow-up");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "fix the bug")),
+      startsOnceAdmitted(t1, "fix the bug"),
+      Story.when(Thread.queue(t1, "commit and push")),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.advance("61 minutes"),
+      restart,
+      Story.runs(t1, ["failed", "queued"]),
+    );
+  });
+
+  it.effect("starts a wake again though a limit without a reset time ended the turn before", () => {
+    const { story, startsOnceAdmitted } = gatedStory("limit-unknown-reset");
+    const t1 = Thread.ref("limit-unknown-reset");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      startsOnceAdmitted(t1, "first"),
+      Story.emit(
+        Provider.turnFailed(t1, { message: "429 Too Many Requests", class: "usage_limit" }),
+      ),
+      Story.when(wake(t1, "#1 merged", "server")),
+      restart,
+      startsOnceAdmitted(t1, "#1 merged"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed"]),
+    );
+  });
+
+  it.effect("starts the queue behind a wake whose output died with its process", () => {
+    const { story, startsOnceAdmitted } = gatedStory("buffered-queue-restart");
+    const t1 = Thread.ref("buffered-queue-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      startsOnceAdmitted(t1, "first"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(wake(t1, "build finished", "provider")),
+      Story.when(wake(t1, "#1 merged", "server")),
+      Story.when(Thread.queue(t1, "then write the summary")),
+
+      restart,
+      startsOnceAdmitted(t1, "#1 merged"),
+      Story.emit(Provider.turnCompleted(t1)),
+      startsOnceAdmitted(t1, "then write the summary"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "cancelled", "completed", "completed"]),
+    );
+  });
+
+  it.effect.each(["a watch's wake", "a delegate's result"] as const)(
+    "stops starting %s that crashes the server every time",
+    (kind) => {
+      const name = `crash-loop-${kind.replaceAll(/[^a-z]+/g, "-")}`;
+      const { story, startsOnceAdmitted } = gatedStory(name);
+      const t1 = Thread.ref(name);
+      const child = Thread.ref(`${name}-child`);
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        startsOnceAdmitted(t1, "first"),
+        ...(kind === "a watch's wake"
+          ? [Story.emit(Provider.turnCompleted(t1)), Story.when(wake(t1, "RESULT", "server"))]
+          : [
+              Story.when(Thread.delegate(t1, "child job", { as: child })),
+              ...startsOnceAdmitted(child, /child job/),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.emit(Provider.assistantMessage(child, "RESULT")),
+              Story.emit(Provider.turnCompleted(child)),
+            ]),
+        Story.advance("1 second"),
+        Story.when(Thread.queue(t1, "then write the summary")),
+        ...[1, 2, 3, 4].flatMap(() => [
+          ...startsOnceAdmitted(t1, /RESULT/).slice(0, 3),
+          Story.advance("1 second"),
+          Story.reconcile("startup", { abortInFlightCalls: true }),
+        ]),
+        startsOnceAdmitted(t1, "then write the summary"),
+        Story.emit(Provider.turnCompleted(t1)),
+        // Cancelling the result would only reserve a new wake for it.
+        Story.runs(t1, [
+          "completed",
+          kind === "a watch's wake" ? "cancelled" : "queued:held",
+          "completed",
+        ]),
+      );
+    },
+  );
 });

@@ -184,6 +184,113 @@ it.effect("a turn that waits to start moves back to the head of the queue with i
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a wake that waits to start goes back to the queue with its thread", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const wake = projections.getThreadProjection(threadId).pipe(
+      Effect.map(({ runs, turnItems }) => {
+        const run = runs.at(-1);
+        const items = turnItems.filter((item) => item.runId === run?.id);
+        return [run?.status, ...items.map((item) => [item.type, item.status])];
+      }),
+    );
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("wake"),
+      threadId,
+      messageId: MessageId.make("wake"),
+      text: "The build ended.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: { kind: "background_task" },
+        outcome: "updated",
+        summary: "The build ended",
+      },
+    });
+    assert.strictEqual((yield* wake)[0], "starting");
+    for (const state of ["moving", "moved"] as const) {
+      yield* orchestrator.dispatch({
+        type: "thread.move.set",
+        commandId: CommandId.make(`move:${state}`),
+        threadId,
+        move: {
+          state,
+          moveId: "move-1",
+          environmentId: roomy,
+          label: "srv-2",
+          at: DateTime.formatIso(yield* DateTime.now),
+        },
+      });
+    }
+    assert.deepEqual(yield* wake, ["queued", ["user_message", "pending"]]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a move that ends releases what it held, but not what the user stopped meanwhile", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const setMove = (id: string, state: "moving" | null) =>
+      DateTime.now.pipe(
+        Effect.flatMap((now) =>
+          orchestrator.dispatch({
+            type: "thread.move.set",
+            commandId: CommandId.make(`move:${id}`),
+            threadId,
+            move: state && { state, moveId: id, at: DateTime.formatIso(now) },
+          }),
+        ),
+      );
+    const endMove = (id: string) =>
+      setMove(`${id}-ended`, null).pipe(
+        Effect.andThen(
+          orchestrator.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make(`resume:${id}`),
+            threadId,
+            moveHoldsOnly: true,
+          }),
+        ),
+      );
+    const later = projections
+      .getThreadProjection(threadId)
+      .pipe(
+        Effect.map(({ runs }) =>
+          runs.slice(1).map((run) => [run.userMessageId, run.status, run.queueHeld === true]),
+        ),
+      );
+
+    yield* setMove("one", "moving");
+    yield* send("stopped", "start_immediately");
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop"),
+      threadId,
+    });
+    yield* endMove("one");
+    assert.deepEqual(yield* later, [["stopped", "queued", true]]);
+
+    // The user's next message takes the stopped one along, as it does in a thread that stays.
+    yield* setMove("two", "moving");
+    yield* send("sent", "start_immediately");
+    assert.deepEqual(yield* later, [
+      ["stopped", "queued", false],
+      ["sent", "queued", true],
+    ]);
+    yield* endMove("two");
+    assert.deepEqual(yield* later, [
+      ["stopped", "starting", false],
+      ["sent", "queued", false],
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a move nobody asked for leaves a thread whose queue the user held", () =>
   Effect.gen(function* () {
     yield* setup;
