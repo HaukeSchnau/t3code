@@ -373,7 +373,7 @@ describe("agentMemoryNote", () => {
       "has 6.2 GiB free for agents, 7.4 per thread",
     );
     expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(0), launchesInFlight: 1 })).toBe(
-      "has 6.2 GiB free for agents, 7.4 per thread",
+      "has 6.2 GiB free for agents, 7.4 needed by other starts, 7.4 per thread",
     );
     expect(
       agentMemoryNote({

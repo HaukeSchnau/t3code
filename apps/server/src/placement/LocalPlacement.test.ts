@@ -310,12 +310,33 @@ it.effect("starts a parent told that its task waits before the task itself", () 
   ),
 );
 
+it.effect("starts several turns at once where each leaves room for one agent's peak", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, {
+        ...idle,
+        availableMemoryBytes: 17.7 * GiB,
+        agents: { running: 1, memoryCurrentBytes: 1 * GiB, threadPeakBytes: 10.7 * GiB },
+      });
+      yield* insertRun("thread-busy", 1, "running");
+      const starts: Array<RunId> = [];
+      for (const thread of ["thread-1", "thread-2", "thread-3", "thread-4"]) {
+        starts.push(yield* queueStart(thread, wakeMessage));
+        yield* TestClock.adjust("1 millis");
+      }
+      assert.deepEqual(yield* placement.admitStarts, starts.slice(0, 3));
+    }),
+  ),
+);
+
 it.effect("shows a waiting turn why, and starts it anyway on request", () =>
   withPlacement({ waitingSince: null }, (placement, { host, commands }) =>
     Effect.gen(function* () {
       yield* Ref.set(host, memoryFor(0));
       const wake = yield* queueStart("thread-wake", wakeMessage);
-      yield* TestClock.adjust("3 seconds");
+      yield* TestClock.adjust("1 second");
+      const later = yield* queueStart("thread-later", wakeMessage);
+      yield* TestClock.adjust("2 seconds");
       const shown = (yield* Ref.get(commands)).flatMap((command) =>
         command.type === "thread.metadata.update" && command.roomWait != null
           ? [command.roomWait]
@@ -324,7 +345,10 @@ it.effect("shows a waiting turn why, and starts it anyway on request", () =>
       // The mock never records it, so every check writes it again.
       assert.deepEqual(
         [...new Set(shown.map(({ runId, label, reason }) => `${runId} ${label} ${reason}`))],
-        [`${wake} here has 0.2 GiB free for agents, 1.4 per thread`],
+        [
+          `${wake} here has 0.2 GiB free for agents, 1.4 per thread`,
+          `${later} here 1 ahead in line; has 0.2 GiB free for agents, 1.4 per thread`,
+        ],
       );
       yield* placement.startNow(ThreadId.make("thread-wake"));
       assert.deepEqual(yield* placement.admitStarts, [wake]);

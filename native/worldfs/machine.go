@@ -40,6 +40,8 @@ type threadRepo struct {
 	// index to, until both are written.
 	Advancing string `json:"advancing,omitempty"`
 
+	idleAfter time.Time // when closeIdle looks at the checkout again
+
 	mu      sync.Mutex    // serializes checkout, close and refresh of this repo
 	jjReady chan struct{} // closed once the checkout's jj repo exists
 }
