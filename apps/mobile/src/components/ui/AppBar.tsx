@@ -185,7 +185,7 @@ export function AppBar(props: AppBarProps) {
       ? iosThreadMenuTitle(
           props.title,
           props.subtitle ?? "",
-          props.titleMenu.paneWidth - (props.viewSwitch?.width ?? 0),
+          props.titleMenu.paneWidth,
           actions.length + visibleMenus.length,
           fontScale,
         )
@@ -294,14 +294,10 @@ export function AppBar(props: AppBarProps) {
       ) : null}
       {actions.length ||
       visibleMenus.length ||
-      props.viewSwitch ||
       props.trailing ||
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
-          {props.viewSwitch ? (
-            <Toolbar.Custom withoutBackground>{props.viewSwitch.element}</Toolbar.Custom>
-          ) : null}
           {actions.map(({ loading, ...action }) =>
             loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>

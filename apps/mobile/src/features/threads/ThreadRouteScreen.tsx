@@ -170,7 +170,6 @@ import {
   threadUnavailableReason,
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
-import { ThreadViewSwitch } from "./ThreadFrontPage";
 import { ThreadHeader } from "./ThreadHeader";
 import { useThreadView } from "./useThreadView";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
@@ -1007,7 +1006,8 @@ function ThreadRouteContent(
     setFind((current) => (current.open ? { ...current, open: false } : current));
   };
   const threadView = useThreadView(selectedThread, find.open);
-  const shownFrontPage = threadView.view === "page" ? (selectedThread?.frontPage ?? null) : null;
+  const offersViewSwitch = props.inspectorPresentation === undefined;
+  const frontPage = offersViewSwitch ? (selectedThread?.frontPage ?? null) : null;
   const showThreadView = (view: ThreadView) => {
     closeFind();
     threadView.showView(view);
@@ -1820,15 +1820,6 @@ function ThreadRouteContent(
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
               onOpenFind={openFind}
-              viewSwitch={
-                selectedThread.frontPage ? (
-                  <ThreadViewSwitch
-                    frontPage={selectedThread.frontPage}
-                    view={shownFrontPage === null ? "chat" : "page"}
-                    onViewChange={showThreadView}
-                  />
-                ) : null
-              }
             />
           )
         }
@@ -1916,7 +1907,9 @@ function ThreadRouteContent(
         codexContinuation={codexContinuation}
         missingWorkspace={missingWorkspace}
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
-        frontPage={shownFrontPage}
+        frontPage={frontPage}
+        view={frontPage === null ? "chat" : threadView.view}
+        onViewChange={showThreadView}
         onSendMessage={async (...args) => {
           const messageId = await composer.onSendMessage(...args);
           if (messageId !== null) threadView.showView("chat");

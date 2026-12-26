@@ -10,11 +10,10 @@ import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import {
   type ColorValue,
-  Platform,
+  Pressable,
   ScrollView,
   type ScrollViewInstance,
   TextInput,
-  useWindowDimensions,
   View,
 } from "react-native";
 import {
@@ -22,16 +21,17 @@ import {
   KeyboardEvents,
   useKeyboardState,
 } from "react-native-keyboard-controller";
+import Animated, { type SharedValue, useAnimatedStyle } from "react-native-reanimated";
 
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { HtmlRenderInViewContext } from "../pages/pagePresentation";
 import { ThreadHtmlRender } from "./HtmlRenderWebView";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 
-/** What the iOS title gives up for the switch. Its sums already leave slack for the bar's buttons. */
-export const VIEW_SWITCH_WIDTH = 108;
+const VIEW_TAB_HIT_SLOP = { top: 6, bottom: 6 };
 const TOP_GAP = 12;
 const FOCUS_MARGIN = 16;
 const KEYBOARD_WAIT_MS = 1_000;
@@ -43,30 +43,42 @@ export function ThreadViewSwitch(props: {
   readonly onViewChange: (view: ThreadView) => void;
 }) {
   const gt = useGT();
-  const { fontScale } = useWindowDimensions();
   const isNew = props.view !== "page" && frontPageIsNew(props.frontPage);
+  const tab = (view: ThreadView, label: string) => (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityLabel={
+        view === "page" && isNew ? gt`Page, changed since you last looked` : undefined
+      }
+      accessibilityState={{ selected: props.view === view }}
+      hitSlop={VIEW_TAB_HIT_SLOP}
+      onPress={() => props.onViewChange(view)}
+      className={cn(
+        "h-8 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-70",
+        props.view === view && "bg-foreground/10",
+      )}
+    >
+      <Text
+        className={cn(
+          "font-t3-medium text-xs",
+          props.view === view ? "text-foreground" : "text-foreground-secondary",
+        )}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
+      {view === "page" && isNew ? <View className="size-1.5 rounded-full bg-primary" /> : null}
+    </Pressable>
+  );
   return (
-    // Android's labels are wider and grow with the system's text size; UIKit's keep theirs.
-    <View style={{ width: Platform.OS === "ios" ? 112 : 128 * Math.max(1, fontScale) }}>
-      <SegmentedControl
-        size="compact"
-        role="tab"
-        selected={props.view}
-        onSelect={props.onViewChange}
-        options={[
-          {
-            value: "page",
-            label: gt({ context: "the page a thread's agent keeps current" })`Page`,
-            ...(isNew
-              ? { accessibilityLabel: gt`Page, changed since you last looked`, badge: true }
-              : {}),
-          },
-          { value: "chat", label: gt({ context: "a thread's conversation" })`Chat` },
-        ]}
-      />
+    <View accessibilityRole="tablist" className="h-11 flex-row items-center px-1.5">
+      {tab("page", gt({ context: "the page a thread's agent keeps current" })`Page`)}
+      {tab("chat", gt({ context: "a thread's conversation" })`Chat`)}
     </View>
   );
 }
+
+const readerPlaces = new Map<string, number>();
 
 /**
  * The page a thread's agent keeps current, in place of the conversation. A new version loads behind
@@ -80,8 +92,7 @@ export function ThreadFrontPage(props: {
   readonly usesAutomaticContentInsets: boolean;
   /** How far the bar lies over the top of the page. */
   readonly topInset: number;
-  /** Room for the composer, which lies over the end of the page. */
-  readonly bottomInset: number;
+  readonly bottomInset: SharedValue<number>;
   readonly horizontalPadding: number;
   readonly maxWidth: number | undefined;
   readonly iconColor: ColorValue;
@@ -102,6 +113,9 @@ export function ThreadFrontPage(props: {
     height: 0,
   });
   const pageTop = useRef(0);
+  const endSpace = useAnimatedStyle(() => ({ height: props.bottomInset.value }));
+  const threadKey = scopedThreadKey(environmentId, threadId);
+  const movedByReader = useRef(false);
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
 
   const revealField = (rect: { readonly top: number; readonly bottom: number }) => {
@@ -112,7 +126,8 @@ export function ThreadFrontPage(props: {
       const top = pageTop.current + rect.top - FOCUS_MARGIN;
       const bottom = pageTop.current + rect.bottom + FOCUS_MARGIN;
       const visibleTop = offset + props.topInset;
-      const visibleBottom = offset + height - props.bottomInset - KeyboardController.state().height;
+      const visibleBottom =
+        offset + height - props.bottomInset.get() - KeyboardController.state().height;
       const by =
         bottom > visibleBottom
           ? Math.min(bottom - visibleBottom, top - visibleTop)
@@ -145,7 +160,16 @@ export function ThreadFrontPage(props: {
       onLayout={({ nativeEvent }) => {
         scrolled.current = { ...scrolled.current, height: nativeEvent.layout.height };
       }}
+      onScrollBeginDrag={() => {
+        movedByReader.current = true;
+      }}
+      onContentSizeChange={() => {
+        const place = readerPlaces.get(threadKey);
+        if (place === undefined || movedByReader.current) return;
+        scroller.current?.scrollTo({ y: place, animated: false });
+      }}
       onScroll={({ nativeEvent }) => {
+        if (movedByReader.current) readerPlaces.set(threadKey, nativeEvent.contentOffset.y);
         scrolled.current = {
           offset: nativeEvent.contentOffset.y,
           height: nativeEvent.layoutMeasurement.height,
@@ -153,7 +177,7 @@ export function ThreadFrontPage(props: {
       }}
       contentContainerStyle={{
         paddingTop: TOP_GAP + (props.usesAutomaticContentInsets ? 0 : props.topInset),
-        paddingBottom: props.bottomInset + keyboardHeight,
+        paddingBottom: keyboardHeight,
         paddingHorizontal: props.horizontalPadding,
       }}
     >
@@ -230,6 +254,7 @@ export function ThreadFrontPage(props: {
               })}
         </View>
       </View>
+      <Animated.View style={endSpace} />
     </ScrollView>
   );
 }

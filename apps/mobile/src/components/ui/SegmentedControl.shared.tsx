@@ -181,9 +181,6 @@ export function SegmentedControl<Value extends string | number>(
               >
                 {option.label}
               </AppText>
-              {option.badge ? (
-                <View className="absolute end-1.5 top-1 h-1.5 w-1.5 rounded-full bg-primary" />
-              ) : null}
             </Pressable>
           );
         })}

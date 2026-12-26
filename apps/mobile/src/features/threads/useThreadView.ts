@@ -31,6 +31,8 @@ export function useThreadView(thread: EnvironmentThreadShell | null, findOpen: b
   return {
     view: choice?.threadKey === threadKey ? (choice?.view ?? "chat") : "chat",
     showView: (view: ThreadView) =>
-      setChoice((current) => (current === null ? current : { ...current, view, settled: true })),
+      setChoice((current) =>
+        current?.threadKey === threadKey ? { ...current, view, settled: true } : current,
+      ),
   };
 }

@@ -44,6 +44,7 @@ import {
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
@@ -226,7 +227,7 @@ import {
 } from "./pending-thread-feed";
 import { PageSelectionBar } from "./PageSelectionBar";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { ThreadFrontPage } from "./ThreadFrontPage";
+import { ThreadFrontPage, ThreadViewSwitch } from "./ThreadFrontPage";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -295,8 +296,9 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
-  /** The page the thread's agent keeps current, while it shows in place of the conversation. */
   readonly frontPage?: FrontPage | null;
+  readonly view?: ThreadView;
+  readonly onViewChange?: (view: ThreadView) => void;
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
@@ -661,14 +663,16 @@ function ThreadDetailBody(
       threadId: props.selectedThread.id,
     }),
   );
-  const { frontPage } = props;
+  const { onViewChange, view = "chat" } = props;
+  const frontPage = view === "page" ? props.frontPage : null;
+  const viewSwitch =
+    props.frontPage && onViewChange ? (
+      <ThreadViewSwitch frontPage={props.frontPage} view={view} onViewChange={onViewChange} />
+    ) : null;
   const [asksOnPage, setAsksOnPage] = useState<ReadonlyArray<string>>([]);
+  const onlyFrontPage = pageCount === 1 && viewSwitch !== null;
   const pagesSegment =
-    props.draftMode ||
-    pageCount === null ||
-    pageCount === 0 ||
-    // The header already leads to the front page.
-    (pageCount === 1 && props.selectedThread.frontPage)
+    props.draftMode || pageCount === null || pageCount === 0 || onlyFrontPage
       ? null
       : {
           label: threadPagesLabel(pageCount),
@@ -1207,7 +1211,11 @@ function ThreadDetailBody(
   })();
   const showWorkingControl = floatingStatus !== null;
   const showFloatingStatus =
-    showWorkingControl || queuedCount > 0 || pagesSegment !== null || agentsSegment !== null;
+    showWorkingControl ||
+    queuedCount > 0 ||
+    pagesSegment !== null ||
+    agentsSegment !== null ||
+    viewSwitch !== null;
   const selectedThreadFeed = props.selectedThreadFeed;
   const quietVisibleTurnItems = useQuietVisibleTurnItems(
     selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
@@ -1945,10 +1953,6 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
-  const contentBottomInset = questionInFlow
-    ? 0
-    : estimatedOverlayHeight +
-      (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP);
   const feedProps = {
     toolCallVisibility,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
@@ -2001,7 +2005,10 @@ function ThreadDetailBody(
     keyboardOffset: composerKeyboardOffset,
     sendingWithKeyboard,
     fitShortFeedToViewport: questionInFlow && !isKeyboardVisible,
-    contentBottomInset,
+    contentBottomInset: questionInFlow
+      ? 0
+      : estimatedOverlayHeight +
+        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP),
     contentMaxWidth,
     historyControls: props.historyControls,
     contentSideInsets: deriveContentSideInsets(nativeMetrics),
@@ -2073,7 +2080,7 @@ function ThreadDetailBody(
                         props.usesAutomaticContentInsets === true && Platform.OS === "ios"
                       }
                       topInset={navigationHeaderHeight}
-                      bottomInset={contentBottomInset}
+                      bottomInset={combinedContentInsetEndAdjustment}
                       horizontalPadding={isSplitLayout ? 20 : 16}
                       maxWidth={contentMaxWidth}
                       iconColor={themeVariables["--color-icon-subtle"]}
@@ -2183,6 +2190,7 @@ function ThreadDetailBody(
                     lift={floatingControlLift}
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    viewSwitch={viewSwitch}
                     pages={pagesSegment}
                     agents={agentsSegment}
                     onOpenAgents={() => {

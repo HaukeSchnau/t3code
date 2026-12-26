@@ -138,11 +138,7 @@ function convertToolbarChild(
 
   const typeName = elementTypeName(child);
   if (typeName === "NativeHeaderToolbarCustom" && isValidElement(child.props.children)) {
-    return {
-      type: "custom",
-      element: child.props.children,
-      hidesSharedBackground: Boolean(child.props.withoutBackground),
-    };
+    return { type: "custom", element: child.props.children };
   }
   if (typeName === "NativeHeaderToolbarSearchBarSlot") {
     return { type: "searchBarPlacement" };
@@ -336,11 +332,7 @@ function NativeHeaderToolbarMenuAction(_props: {
 }
 NativeHeaderToolbarMenuAction.displayName = "NativeHeaderToolbarMenuAction";
 
-function NativeHeaderToolbarCustom(_props: {
-  readonly children: ReactElement;
-  /** The view brings its own background, so it gets none from the bar and stands apart. */
-  readonly withoutBackground?: boolean;
-}) {
+function NativeHeaderToolbarCustom(_props: { readonly children: ReactElement }) {
   return null;
 }
 NativeHeaderToolbarCustom.displayName = "NativeHeaderToolbarCustom";
