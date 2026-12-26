@@ -192,10 +192,10 @@ describe("SidebarUpdatePill install", () => {
       downloadedVersion: "0.0.50-nightly.2",
     });
     await using screen = await render(
-      <>
+      <SidebarProvider>
         <SidebarUpdatePill />
         <ConfirmDialogHost />
-      </>,
+      </SidebarProvider>,
     );
     // Already loaded in the running app, where the dialog takes focus right after the press.
     await getMessages();

@@ -20,6 +20,7 @@ import {
   RuntimeRequestId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   ThreadAskId,
@@ -15992,7 +15993,12 @@ it.effect(
           linkStatus: "pending",
         },
       });
-      const reply = (id: string, minute: number, context?: OrchestrationMessageContext) =>
+      const reply = (
+        id: string,
+        minute: number,
+        context?: OrchestrationMessageContext,
+        scheduledTaskId?: ScheduledTaskId,
+      ) =>
         store.apply({
           id: EventId.make(`event:link-card:${id}`),
           type: "message.updated",
@@ -16010,6 +16016,7 @@ it.effect(
             createdBy: "user",
             creationSource: "mobile",
             ...(context === undefined ? {} : { context }),
+            ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
             createdAt: at(minute),
             updatedAt: at(minute),
           },
@@ -16056,7 +16063,10 @@ it.effect(
         },
       });
       assert.deepEqual(yield* waiting, [true, true]);
-      yield* reply("message:unbound", 3);
+      // A scheduled prompt is nobody's answer.
+      yield* reply("message:scheduled", 3, undefined, ScheduledTaskId.make("task:nightly"));
+      assert.deepEqual(yield* waiting, [true, true]);
+      yield* reply("message:unbound", 4);
       assert.deepEqual(yield* waiting, [false, false]);
     }).pipe(Effect.provide(layerTest)),
 );

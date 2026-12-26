@@ -462,7 +462,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const tabRulesAfterSync = Effect.gen(function* () {
         yield* keybindings.syncDefaultKeybindingsOnStartup;
         const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
-        return persisted.filter((rule) => rule.key.endsWith("+tab"));
+        // The redesign also saves tab.next and tab.previous on these keys.
+        return persisted.filter(
+          (rule) => rule.key.endsWith("+tab") && rule.command.startsWith("thread."),
+        );
       });
       const tabRulesAfterUpgrade = Effect.fnUntraced(function* (rules: readonly KeybindingRule[]) {
         yield* writeKeybindingsConfig(keybindingsConfigPath, rules);

@@ -98,7 +98,8 @@ const layerFirstGitCheckTimesOut = Layer.effect(
     let calls = 0;
     return {
       run: (input) =>
-        ++calls > 1
+        // The fork also asks for jj's version first, which is not a Git check.
+        input.command !== "git" || ++calls > 1
           ? real.run(input)
           : Effect.fail(
               new VcsProcessTimeoutError({
