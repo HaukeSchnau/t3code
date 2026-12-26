@@ -188,7 +188,8 @@ const githubScripts = Task.make("github-scripts", {
       ".github/scripts/check-nightly-release.test.cjs " +
       ".github/scripts/vercel-deployment-output.test.cjs " +
       ".github/scripts/thread-transfer-report.test.cjs " +
-      ".github/scripts/mobile-preview-comment.test.cjs",
+      ".github/scripts/publish-release.test.cjs " +
+      ".github/scripts/release-version.test.cjs",
   ),
 }).pipe(Step.timeout("10 minutes"));
 
@@ -421,7 +422,6 @@ const releaseSmoke = Task.make("release-smoke", {
     Files.imports([
       "scripts/release-smoke.ts",
       "scripts/update-release-package-versions.ts",
-      "scripts/resolve-nightly-release.ts",
       "scripts/merge-update-manifests.ts",
     ]),
   ),
