@@ -749,6 +749,48 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.effect("answers a close only once a cleanup under way returned the lease", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const service = yield* DeviceService.makeWithHosts(new Map([["pool", host]]));
+      const { threadId } = opener;
+      const { deviceId } = yield* service.open({
+        threadId,
+        hostId: "pool",
+        deviceId: DeviceId.make("simlock:android:Pixel 9"),
+        platform: "android",
+      });
+      const agent = yield* agentOn(pool, yield* host.ensureReady(() => Effect.void), deviceId);
+      yield* agent("close");
+      yield* agent("snapshot");
+      const hold = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      pool.holdCloses(hold);
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.await(hold.entered);
+      // A listing must not drop the session meanwhile: the close would find nothing to wait for.
+      yield* service.list;
+      const closing = yield* service
+        .close({ threadId, deviceId, shutdown: true })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(hold.proceed, undefined);
+      yield* Fiber.join(closing);
+      expect([...pool.held]).toEqual([]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodePlatformCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
+  );
+
   // The catalog T3 read before a boot of over a minute has expired after it.
   it.effect("returns the lease when the device can't be listed after the grant", () =>
     Effect.gen(function* () {
@@ -1151,7 +1193,14 @@ describe("Simlock device host", () => {
     Effect.gen(function* () {
       const pool = yield* fakePool();
       const scope = yield* Scope.make();
-      const host = yield* makeHost(pool, config(), scope);
+      const ended = yield* Deferred.make<void>();
+      const host = yield* makeHost(
+        pool,
+        config(),
+        scope,
+        undefined,
+        Deferred.succeed(ended, undefined),
+      );
       const ready = yield* host.ensureReady(() => Effect.void);
       const [iphone] = (yield* ready.devices.list).devices;
       const leaseId = yield* ready.devices.boot(iphone!, opener);
@@ -1164,6 +1213,7 @@ describe("Simlock device host", () => {
 
       pool.endLeases();
       yield* TestClock.adjust("2 minutes");
+      yield* Deferred.await(ended);
       expect((yield* ready.devices.list).devices.some((device) => device.id === leaseId)).toBe(
         false,
       );
