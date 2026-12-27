@@ -1023,12 +1023,12 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       }),
     );
     // An id stands for one label, so an answer on its way can't become another option's.
-    const [never, shipIt] = (yield* stored)![0]!.choices!;
+    const [never, shipIt] = (yield* stored)!.find(({ id }) => id === release.askId)!.choices!;
     expect(shipIt?.id).toBe(offered[0]?.id);
     expect(offered.map(({ id }) => id)).not.toContain(never?.id);
     expect(changed.openAsks.map(({ text }) => text)).toEqual([
-      "Release on Monday?",
       "Rotate the token?",
+      "Release on Monday?",
     ]);
     const withdrawn = raised(yield* ask({ ask: "", askId: release.askId }));
     expect(withdrawn.openAsks).toEqual([{ askId: token.askId, text: "Rotate the token?" }]);
@@ -1135,8 +1135,8 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       expect.stringContaining("report to the parent thread"),
     ]);
     expect((yield* stored)?.map(({ status }) => status)).toEqual([
-      "withdrawn",
       "dismissed",
+      "withdrawn",
       "answered",
       "answered",
       "open",

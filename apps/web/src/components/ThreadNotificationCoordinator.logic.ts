@@ -85,14 +85,26 @@ const claimKey = (environmentId: string, id: string) => `${environmentId}/${id}`
 const claimLive = (at: unknown, nowMs: number): boolean =>
   typeof at === "number" && nowMs - at < CLAIM_RETENTION_MS;
 
-/** Whether a tab of this browser presented the environment's subject in the last two days. */
+/** A claim's second entry, which older tabs of this browser pass over. */
+const textKey = (key: string, text: string) => `${key}\n${text}`;
+
+/**
+ * Whether a tab of this browser presented the environment's subject in the last two days, with this
+ * text when one is given: a question that changed under its id is a new one.
+ */
 export function claimedNeedsYouSubject(
   storage: Pick<Storage, "getItem"> | null,
   environmentId: string,
   id: string,
   nowMs: number,
+  text?: string,
 ): boolean {
-  return storage !== null && claimLive(readClaims(storage)[claimKey(environmentId, id)], nowMs);
+  if (storage === null) return false;
+  const claims = readClaims(storage);
+  const key = claimKey(environmentId, id);
+  if (!claimLive(claims[key], nowMs)) return false;
+  const texts = Object.keys(claims).filter((claim) => claim.startsWith(textKey(key, "")));
+  return text === undefined || texts.length === 0 || texts.includes(textKey(key, text));
 }
 
 /**
@@ -105,15 +117,21 @@ export function claimNeedsYouSubject(
   environmentId: string,
   id: string,
   nowMs: number,
+  text?: string,
 ): boolean {
   if (storage === null) return true;
+  if (claimedNeedsYouSubject(storage, environmentId, id, nowMs, text)) return false;
   const key = claimKey(environmentId, id);
-  const kept = Object.fromEntries(
-    Object.entries(readClaims(storage)).filter(([, at]) => claimLive(at, nowMs)),
+  const kept = Object.entries(readClaims(storage)).filter(
+    ([claim, at]) => claimLive(at, nowMs) && !claim.startsWith(textKey(key, "")),
   );
-  if (key in kept) return false;
+  const claims = {
+    ...Object.fromEntries(kept),
+    [key]: nowMs,
+    ...(text === undefined ? {} : { [textKey(key, text)]: nowMs }),
+  };
   try {
-    storage.setItem(CLAIMS_STORAGE_KEY, JSON.stringify({ ...kept, [key]: nowMs }));
+    storage.setItem(CLAIMS_STORAGE_KEY, JSON.stringify(claims));
   } catch {
     // Storage can be full or blocked; presenting twice beats never presenting.
   }

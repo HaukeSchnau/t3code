@@ -13,12 +13,12 @@ import {
   type RelayDeviceRegistrationRequest as RelayDeviceRegistrationRequestType,
 } from "@t3tools/contracts/relay";
 import {
-  handedOver,
   keepHours,
   nightSummary,
   summaryCovers,
   toldSummary,
-  type WaitingNeeds,
+  type NightSummary,
+  type WaitingThread,
 } from "@t3tools/shared/nightSummary";
 import { isQuietAt, quietHoursStartAfter } from "@t3tools/shared/quietHours";
 import * as Context from "effect/Context";
@@ -59,17 +59,20 @@ export interface NeedsYouPush {
    * gives a reply.
    */
   readonly subject?:
-    | { readonly id: string; readonly source: NeedsYouSubjectSource; readonly at: number }
+    | {
+        readonly id: string;
+        readonly source: NeedsYouSubjectSource;
+        readonly at: number;
+        readonly publishedAt: number;
+      }
     | undefined;
   /** It is about a secret or link card, which text cannot answer. */
   readonly card?: true;
 }
 
 /** A thread that needs the user, as the count and the summary after a night know it. */
-export interface WaitingThread extends WaitingNeeds {
+export interface NeedingThread extends Pick<WaitingThread, "title" | "needs"> {
   readonly id: ThreadId;
-  /** The linked environment it lives in; absent for this server's own. */
-  readonly environmentId?: EnvironmentId | undefined;
 }
 
 /** A device that wants an alert, and its push token, unless APNs dropped the last one. */
@@ -98,11 +101,6 @@ const TERMINAL_DISPLAY_TTL_MS = 15 * 60 * 1_000;
 const BADGE_COALESCE_MS = 3_000;
 /** A summary APNs did not take goes out again after this. */
 const SUMMARY_RETRY_MS = 60_000;
-/**
- * A linked server reads what waits here every 30 seconds. After this many minutes without a read
- * that names a device, this server tells the device itself what a night left.
- */
-const HANDOVER_MINUTES = 5;
 const RUNNING_STATE_TTL_MS = 2 * 60 * 60 * 1_000;
 const WAITING_STATE_TTL_MS = 24 * 60 * 60 * 1_000;
 const MAX_ACTIVITY_ROWS = 5;
@@ -387,26 +385,22 @@ export class LocalAgentAwareness extends Context.Service<
      * catch up any device whose last one failed.
      */
     readonly setNeedsYouThreads: (
-      threads: ReadonlyArray<WaitingThread>,
+      threads: ReadonlyArray<NeedingThread>,
     ) => Effect.Effect<void, never>;
-    /**
-     * This server's own threads that need the user, for a linked server that reads them; null until
-     * counted. The reader takes over telling the devices it says it reaches what a night left here.
-     */
-    readonly handOver: (
-      deviceIds: ReadonlyArray<string>,
-    ) => Effect.Effect<ReadonlyArray<WaitingThread> | null>;
-    /** The devices this server can push to, which it names when it reads a linked server's threads. */
-    readonly reachableDevices: Effect.Effect<ReadonlyArray<string>>;
+    /** This server's own threads that need the user, which linked environments read; null until counted. */
+    readonly ownNeedsYouThreads: Effect.Effect<ReadonlyArray<ThreadId> | null>;
     /** The linked environments' threads that need the user, which a server set to `sum` counts too. */
     readonly setLinkedNeedsYouThreads: (
-      threads: ReadonlyArray<WaitingThread>,
+      threadIds: ReadonlySet<ThreadId>,
     ) => Effect.Effect<void, never>;
     /**
-     * Sends each device that a night left owing a need one summary of all that waits, until APNs
-     * took it. A device another server took over (`handOver`) gets none from this one.
+     * Sends each device that a night left owing a need one summary of all that waits in this
+     * server's own threads, until APNs took it.
      */
-    readonly deliverSummaries: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    readonly deliverSummaries: (server: {
+      readonly environmentId: EnvironmentId;
+      readonly machine: Effect.Effect<string>;
+    }) => Effect.Effect<void>;
     /** Sends every device the count again, such as once another server stopped setting it. */
     readonly resendCount: Effect.Effect<void, never>;
     /** The devices that want this kind of alert, also while they have no push token. */
@@ -474,42 +468,26 @@ export const make = Effect.gen(function* () {
     ),
   );
   const statesRef = yield* Ref.make(new Map<string, RelayAgentActivityState>());
-  const needsYouRef = yield* Ref.make<ReadonlyArray<WaitingThread> | null>(null);
-  /** Null until the linked environments' last answers are loaded, on a server set to `sum`. */
-  const linkedNeedsYouRef = yield* Ref.make<ReadonlyArray<WaitingThread> | null>(null);
+  const needsYouRef = yield* Ref.make<ReadonlyArray<NeedingThread> | null>(null);
+  const linkedNeedsYouRef = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
   /** When each device's summary may be tried again after APNs did not take it. */
   const summaryRetryAt = new Map<string, number>();
   /** What deliveries taught this server since the last save that worked. */
   let unsaved = false;
-  // Counted by a timer, which stands still while the machine sleeps: a server that just woke gives
-  // the one that reads it time to ask.
-  let awakeMinutes = 0;
-  yield* Effect.sleep("1 minute").pipe(
-    Effect.andThen(Effect.sync(() => (awakeMinutes += 1))),
-    Effect.forever,
-    Effect.forkIn(scope),
-  );
-  /** When a linked server last said it reaches the device, in `awakeMinutes`. */
-  const claimedAt = new Map<string, number>();
-  // One set to `none` waits for that after a start too.
-  const isClaimed = (deviceId: string) =>
-    awakeMinutes - (claimedAt.get(deviceId) ?? (setsCount ? -Infinity : 0)) < HANDOVER_MINUTES;
   let flushScheduled = false;
 
+  const ownNeedsYouThreads = Ref.get(needsYouRef).pipe(
+    Effect.map((threads) => threads?.map(({ id }) => id) ?? null),
+  );
   /**
-   * The threads this server's pushes count: its own, and under `sum` the linked environments'
-   * too. A thread that moved between them is here once, as this server knows it.
+   * The count this server's pushes set: its own threads, and under `sum` the linked environments'
+   * too, each thread once.
    */
-  const countedThreads = Effect.gen(function* () {
-    const own = yield* Ref.get(needsYouRef);
-    if (own === null || badgeSetting !== "sum") return own;
-    const threads = new Map<ThreadId, WaitingThread>();
-    for (const thread of [...own, ...((yield* Ref.get(linkedNeedsYouRef)) ?? [])]) {
-      if (!threads.has(thread.id)) threads.set(thread.id, thread);
-    }
-    return [...threads.values()];
+  const badgeCount = Effect.gen(function* () {
+    const own = yield* ownNeedsYouThreads;
+    if (own === null || badgeSetting !== "sum") return own?.length ?? null;
+    return new Set([...own, ...(yield* Ref.get(linkedNeedsYouRef))]).size;
   });
-  const badgeCount = countedThreads.pipe(Effect.map((threads) => threads?.length ?? null));
 
   const persistDevices = Effect.fn("LocalAgentAwareness.persistDevices")(function* (
     devices: ReadonlyMap<string, StoredDevice>,
@@ -770,8 +748,8 @@ export const make = Effect.gen(function* () {
     recount(Ref.set(needsYouRef, threads));
 
   const setLinkedNeedsYouThreads: LocalAgentAwareness["Service"]["setLinkedNeedsYouThreads"] = (
-    threads,
-  ) => recount(Ref.set(linkedNeedsYouRef, threads));
+    threadIds,
+  ) => recount(Ref.set(linkedNeedsYouRef, threadIds));
 
   // A delivery under way writes back the count it started with, so the reset waits for it.
   const resendCount: LocalAgentAwareness["Service"]["resendCount"] = publicationLock
@@ -809,8 +787,8 @@ export const make = Effect.gen(function* () {
     readonly push: NeedsYouPush;
     readonly silent: boolean;
     readonly badge: number | undefined;
-    /** The needs a summary names, told once the device took it. */
-    readonly named?: ReadonlyArray<string> | undefined;
+    /** The summary it is, which a device that took it has been told. */
+    readonly summary?: NightSummary<WaitingThread> | undefined;
   }) {
     const { device, push, silent, badge } = input;
     const target = pushTargetOf(device);
@@ -862,8 +840,8 @@ export const make = Effect.gen(function* () {
             ? { registration: withPushToken(current.registration, undefined) }
             : {}),
           ...(result.ok && sameToken && badge !== undefined ? { lastBadge: badge } : {}),
-          ...(result.ok && input.named && current.night
-            ? { night: toldSummary(current.night, input.named, nowMs) }
+          ...(result.ok && input.summary && current.night
+            ? { night: toldSummary(current.night, input.summary, nowMs) }
             : {}),
         });
       });
@@ -894,7 +872,7 @@ export const make = Effect.gen(function* () {
           !silent &&
           push.subject !== undefined &&
           device.night !== undefined &&
-          summaryCovers(device.night, { ...push.subject, threadId: push.threadId }, nowMs);
+          summaryCovers(device.night, push.environmentId, push.subject, nowMs);
         if (covered || isQuiet(device, nowMs)) return "gone";
         const badge = setsCount ? ((yield* badgeCount) ?? undefined) : undefined;
         const outcome = yield* send({ device, push, silent, badge });
@@ -903,53 +881,24 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const isReachable = (device: StoredDevice) =>
-    apns.configured &&
-    device.registration.preferences.notificationsEnabled &&
-    pushTargetOf(device) !== null;
-
-  const handOver: LocalAgentAwareness["Service"]["handOver"] = Effect.fn(
-    "LocalAgentAwareness.handOver",
-  )(function* (deviceIds) {
-    const threads = yield* Ref.get(needsYouRef);
-    if (threads === null) return null;
-    const nowMs = (yield* DateTime.now).epochMilliseconds;
-    const taken = [...(yield* Ref.get(devicesRef)).values()].flatMap(({ registration, night }) => {
-      if (!deviceIds.includes(registration.deviceId)) return [];
-      claimedAt.set(registration.deviceId, awakeMinutes);
-      return night !== undefined && handedOver(night, threads, nowMs) !== night
-        ? [registration.deviceId]
-        : [];
-    });
-    if (taken.length > 0) {
-      yield* learn((devices) => {
-        for (const deviceId of taken) {
-          const device = devices.get(deviceId);
-          if (device?.night === undefined) continue;
-          devices.set(deviceId, { ...device, night: handedOver(device.night, threads, nowMs) });
-        }
-      });
-    }
-    return threads;
-  });
-
   const deliverSummaries: LocalAgentAwareness["Service"]["deliverSummaries"] = Effect.fn(
     "LocalAgentAwareness.deliverSummaries",
-  )(function* (environmentId) {
+  )(function* ({ environmentId, machine }) {
     if (!apns.configured) return;
     yield* publicationLock.withPermits(1)(
       Effect.gen(function* () {
         if (unsaved) yield* storageLock.withPermits(1)(saveDevices);
-        // Before that, a restart would name this server's alone and sound again for the others.
-        if (badgeSetting === "sum" && (yield* Ref.get(linkedNeedsYouRef)) === null) return;
-        const waiting = (yield* countedThreads) ?? [];
+        const waiting = ((yield* Ref.get(needsYouRef)) ?? []).map((thread) => ({
+          ...thread,
+          environmentId,
+        }));
         for (const device of (yield* Ref.get(devicesRef)).values()) {
           const { deviceId } = device.registration;
           const nowMs = (yield* DateTime.now).epochMilliseconds;
           if (
             device.night === undefined ||
-            !isReachable(device) ||
-            isClaimed(deviceId) ||
+            !device.registration.preferences.notificationsEnabled ||
+            pushTargetOf(device) === null ||
             (summaryRetryAt.get(deviceId) ?? 0) > nowMs
           ) {
             continue;
@@ -959,13 +908,17 @@ export const make = Effect.gen(function* () {
           const outcome = yield* send({
             device,
             push: {
-              ...summaryPush(summary, environmentId),
+              ...summaryPush(
+                summary,
+                environmentId,
+                device.registration.onlyServer === true ? null : yield* machine,
+              ),
               kind: "digest",
               collapseKey: `summary:${environmentId}`,
             },
             silent: false,
-            badge: setsCount ? waiting.length : undefined,
-            named: summary.named,
+            badge: setsCount ? ((yield* badgeCount) ?? undefined) : undefined,
+            summary,
           });
           if (outcome === "failed" || outcome === "rejected") {
             summaryRetryAt.set(deviceId, nowMs + SUMMARY_RETRY_MS);
@@ -1051,12 +1004,7 @@ export const make = Effect.gen(function* () {
     getSnapshot: currentAggregate.pipe(Effect.map((aggregate) => ({ aggregate }))),
     publish,
     setNeedsYouThreads,
-    handOver,
-    reachableDevices: Ref.get(devicesRef).pipe(
-      Effect.map((devices) =>
-        [...devices.values()].filter(isReachable).map(({ registration }) => registration.deviceId),
-      ),
-    ),
+    ownNeedsYouThreads,
     setLinkedNeedsYouThreads,
     resendCount,
     alertTargets,

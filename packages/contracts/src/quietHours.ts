@@ -18,7 +18,7 @@ export const NightRecord = Schema.Struct({
   since: Schema.Number,
   /** When the last night before `since` ended, also because the hours changed during it. */
   endedBefore: Schema.NullOr(Schema.Number),
-  /** When the device took a summary that named the need, by `needKey`, since the last night's end. */
+  /** When the device last took a server's summary, by environment id. */
   told: Schema.Record(Schema.String, Schema.Number),
 });
 export type NightRecord = typeof NightRecord.Type;

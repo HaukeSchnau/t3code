@@ -166,12 +166,17 @@ describe("decideThreadAskCommand", () => {
     ).toEqual(["a:dismissed", "b:open", "c:open"]);
   });
 
-  it("changes an open ask of the agent in place, and never one that ended", () => {
+  it("changes an open ask of the agent, and never one that ended", () => {
     const asked = open("a", turnEnd("run-2"), 11);
     const current = thread({ asks: [{ ...asked, options: ["Yes", "No"], why: "Blocked." }] });
+    const reworded = decide(current, raise("a", turnEnd("run-now"), asked.text, ["Ship", "Wait"]));
+    expect(reworded.asks).toMatchObject([{ options: ["Ship", "Wait"], raisedAt: asked.raisedAt }]);
+    expect(reworded.returnedAt).toBe(current.returnedAt);
+    // Another text is a new question under its old id.
     const changed = decide(current, raise("a", turnEnd("run-now"), "Ship on Monday?"));
-    expect(changed.asks).toEqual([{ ...asked, text: "Ship on Monday?" }]);
-    expect(changed.returnedAt).toBe(current.returnedAt);
+    const raisedAt = DateTime.formatIso(now);
+    expect(changed.asks).toEqual([{ ...asked, text: "Ship on Monday?", raisedAt }]);
+    expect(changed.returnedAt).toBe(raisedAt);
     // The answers on their way name an option by its id, so a retired one's goes to no other label,
     // and one from before labels made them stays with its own.
     const numbered = thread({ asks: [{ ...asked, choices: [{ id: "2", label: "Cards" }] }] });
@@ -217,10 +222,11 @@ describe("decideThreadAskCommand", () => {
       ["p", "open", byRun("run-3"), DateTime.formatIso(at(12))],
     ]);
     expect(decide(second, raise("p3", byRun("run-3"), "Pick a layout"))).toBe(second);
-    // A changed decision keeps the id; a reply that showed the earlier line answers that line.
+    // A changed decision keeps the id and waits from now on; a reply that showed the earlier line
+    // answers that line.
     const third = decide(second, raise("p4", byRun("run-4"), "Pick a color"));
-    expect(third.asks?.map((ask) => [ask.id, ask.status, ask.text])).toEqual([
-      ["p", "open", "Pick a color"],
+    expect(third.asks?.map((ask) => [ask.id, ask.status, ask.text, ask.raisedAt])).toEqual([
+      ["p", "open", "Pick a color", DateTime.formatIso(now)],
     ]);
   });
 
@@ -235,14 +241,14 @@ describe("decideThreadAskCommand", () => {
       decided.unsettledAt,
       decided.returnedAt,
     ]).toEqual([null, null, now, DateTime.formatIso(now)]);
-    // A page that repeats or changes its open decision keeps it waiting, so the thread does not
-    // return again; a page that asks once its ask ended does.
+    // A page that repeats its open decision keeps it waiting, so the thread does not return again; a
+    // page that asks something else, or once its ask ended, does.
     const earlier = { ...decided, returnedAt: "2026-01-01T00:00:00.000Z" };
     expect(decide(earlier, raise("p2", page("render-1"), "Ask p")).returnedAt).toBe(
       "2026-01-01T00:00:00.000Z",
     );
     expect(decide(earlier, raise("p3", page("render-1"), "Pick one")).returnedAt).toBe(
-      "2026-01-01T00:00:00.000Z",
+      DateTime.formatIso(now),
     );
     const dismissed = decide(earlier, {
       type: "thread.ask.dismiss",

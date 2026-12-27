@@ -26,6 +26,7 @@ export function makeAgentAwarenessDeviceRegistrationInput(
     readonly pushToken?: string;
     readonly pushToStartToken?: string;
     readonly notificationsEnabled: boolean;
+    readonly onlyServer: boolean;
     readonly preferences: Preferences;
   } & (
     | { readonly platform?: "ios"; readonly iosMajorVersion: number }
@@ -54,6 +55,7 @@ export function makeAgentAwarenessDeviceRegistrationInput(
     ...(input.apsEnvironment ? { apsEnvironment: input.apsEnvironment } : {}),
     ...(input.pushToken ? { pushToken: input.pushToken } : {}),
     ...(input.pushToStartToken ? { pushToStartToken: input.pushToStartToken } : {}),
+    onlyServer: input.onlyServer,
     preferences: {
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,

@@ -114,6 +114,12 @@ describe("claimNeedsYouSubject", () => {
     expect(claimNeedsYouSubject(storage, "one", "request:q", 1_000)).toBe(true);
     expect(claimNeedsYouSubject(storage, "two", "request:q", 1_000)).toBe(true);
     expect(claimedNeedsYouSubject(storage, "two", "run:r", 1_000)).toBe(false);
+    // A question that changed under its id is unclaimed, also once it asks the first text again.
+    for (const text of ["Staging?", "Production?", "Staging?"]) {
+      expect(claimedNeedsYouSubject(storage, "one", "ask:a", 1_000, text)).toBe(false);
+      expect(claimNeedsYouSubject(storage, "one", "ask:a", 1_000, text)).toBe(true);
+      expect(claimedNeedsYouSubject(storage, "one", "ask:a", 1_000, text)).toBe(true);
+    }
     // Claims expire after two days, also before another claim prunes them.
     const later = 3 * 24 * 60 * 60_000;
     expect(claimedNeedsYouSubject(storage, "one", "run:r", later)).toBe(false);

@@ -98,6 +98,10 @@ const SUBJECTS_INPUT = { keepsQuietHours: true };
 const SUMMARY_TAG = "t3-needs-you-digest";
 const needsYouTitle = (count: number) =>
   msg`${plural({ count }, { one: part`${{ count }} thread needs you`, other: part`${{ count }} threads need you` })}`;
+const moreWaits = (count: number) =>
+  msg({
+    context: "last line of a notification that lists questions and approvals",
+  })`and ${{ count }} more`;
 
 /** Runs `claim` while this tab alone holds the claims, so two tabs never claim the same subject. */
 function withClaimsLock(claim: () => Promise<void>): void {
@@ -577,7 +581,8 @@ export function startThreadNotifications(
         // Its ask takes its place: shown with a sound where this completion was not shown.
         if (subject.superseded) continue;
         if (Date.parse(subject.publishedAt) < nowMs - WEB_ALERT_FRESH_MS) continue;
-        if (claimedNeedsYouSubject(storage, environmentId, subject.id, nowMs)) continue;
+        if (claimedNeedsYouSubject(storage, environmentId, subject.id, nowMs, subject.text))
+          continue;
         const target = presentableThread(environmentId, subject);
         if (target === "waiting") {
           deferred.set(subject.id, subject);
@@ -588,7 +593,16 @@ export function startThreadNotifications(
         // A thread watched in its own focused window is seen there; the main window has only a
         // placeholder for a popped-out thread.
         const popoutFocused = isThreadPopoutFocused(threadRef);
-        const covered = summaryCovers(night, { ...subject, at: Date.parse(subject.at) }, nowMs);
+        const covered = summaryCovers(
+          night,
+          environmentId,
+          {
+            source: subject.source,
+            at: Date.parse(subject.at),
+            publishedAt: Date.parse(subject.publishedAt),
+          },
+          nowMs,
+        );
         const state = tabState(isFinishedTurn(subject), covered);
         const tab = {
           ...state,
@@ -622,7 +636,7 @@ export function startThreadNotifications(
           deferred.set(subject.id, subject);
           continue;
         }
-        claimNeedsYouSubject(storage, environmentId, subject.id, nowMs);
+        claimNeedsYouSubject(storage, environmentId, subject.id, nowMs, subject.text);
       }
       done();
     });
@@ -852,35 +866,37 @@ export function startThreadNotifications(
     const text = threadNeedKindLabel({ kind: "subagent", text: null, since: null }, m);
     const requests = threads.flatMap(({ id, lineage, pendingRuntimeRequest: request }) =>
       id !== thread.id && lineage.rootThreadId === thread.source.lineage.rootThreadId && request
-        ? [{ id: `request:${request.id}`, since: request.createdAt.epochMilliseconds, text }]
+        ? [{ since: request.createdAt.epochMilliseconds, text }]
         : [],
     );
     // One that waits on another server's thread.
     return requests.length === 0
-      ? [...own, { id: "subagent", since: Date.parse(thread.updatedAt), text }]
+      ? [...own, { since: Date.parse(thread.updatedAt), text }]
       : [...own, ...requests];
   };
   /**
-   * Once a night ended, one notification says what still waits in every environment this browser
-   * shows. It stays owed until a tab showed it, and changes when a need from the night joins, such
-   * as with a server that connects later. Runs under the claims lock.
+   * Once a night ended, one notification says what still waits in every environment that answers. It
+   * stays owed until a tab showed it, and changes when a server with a need from the night connects
+   * later. Runs under the claims lock.
    */
   const presentSummary = (m: MessageResolver) => {
     const night = keepNight();
     const nowMs = Date.now();
-    const waiting = threadsThatNeedYou().map((thread) => ({
-      id: thread.id,
-      title: thread.title,
-      needs: needsOf(thread, nowMs, m),
-      thread,
-    }));
     // Right after a machine wakes, a list is last night's until its server answers.
-    const live = waiting.filter(
-      ({ thread }) =>
-        registry.get(environmentShell.stateValueAtom(thread.environmentId)).status === "live",
+    const live = threadsThatNeedYou().filter(
+      ({ environmentId }) =>
+        registry.get(environmentShell.stateValueAtom(environmentId)).status === "live",
     );
-    const summary =
-      nightSummary(night, live, nowMs) === null ? null : nightSummary(night, waiting, nowMs);
+    const summary = nightSummary(
+      night,
+      live.map((thread) => ({
+        environmentId: thread.environmentId,
+        title: thread.title,
+        needs: needsOf(thread, nowMs, m),
+        thread,
+      })),
+      nowMs,
+    );
     if (summary === null) return;
     const tab = { ...tabState(false), scheduled: true, viewing: false };
     const channel = presentationChannel(tab);
@@ -896,7 +912,9 @@ export function startThreadNotifications(
       threadId: thread.id,
       at: now,
       publishedAt: now,
-      text: summary.body,
+      text: [...summary.lines, ...(summary.more === 0 ? [] : [m(moreWaits(summary.more))])].join(
+        "\n",
+      ),
       resolved: false,
       superseded: false,
     };
@@ -907,7 +925,7 @@ export function startThreadNotifications(
     const fallback =
       channel === "system" && tab.focused ? presentationChannel({ ...tab, system: false }) : null;
     if (show(channel) || (fallback !== null && show(fallback))) {
-      saveNight(toldSummary(night, summary.named, nowMs));
+      saveNight(toldSummary(night, summary, nowMs));
     }
   };
   const summarize = () =>

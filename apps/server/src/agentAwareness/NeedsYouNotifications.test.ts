@@ -404,8 +404,8 @@ const withDatabase = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 /**
- * One phone on its default quiet hours, behind the real delivery service of a server that counts
- * for its linked servers: what APNs accepted for it, with the time, across server restarts.
+ * One phone on its default quiet hours, behind the real delivery service of its only server: what
+ * APNs accepted for it, with the time, across server restarts.
  */
 const makePhone = Effect.gen(function* () {
   const shown: Array<string> = [];
@@ -453,9 +453,7 @@ const makePhone = Effect.gen(function* () {
           }),
       }),
     ),
-    Layer.provide(
-      ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_APP_ICON_BADGE: "sum" } })),
-    ),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
   );
   /** The delivery service of one server process, which reads what the one before it stored. */
   const start = Effect.map(Layer.build(layer), (context) =>
@@ -477,6 +475,7 @@ const makePhone = Effect.gen(function* () {
         bundleId: "app",
         apsEnvironment: "sandbox",
         pushToken: options.token ?? "phone",
+        onlyServer: true,
         preferences: {
           liveActivitiesEnabled: false,
           notificationsEnabled: true,
@@ -488,7 +487,6 @@ const makePhone = Effect.gen(function* () {
         },
       })
       .pipe(Effect.orDie);
-  yield* service.setLinkedNeedsYouThreads([]);
   yield* register();
   return {
     shown,
@@ -497,26 +495,9 @@ const makePhone = Effect.gen(function* () {
     disk,
     register,
     restart: start.pipe(
-      Effect.tap((next) => next.setLinkedNeedsYouThreads([])),
       Effect.map((next) => void (service = next)),
       Effect.orDie,
     ),
-    /** What linked servers say waits there. */
-    linked: (...threads: ReadonlyArray<{ readonly id: string; readonly needs: number[] }>) =>
-      Effect.suspend(() =>
-        service.setLinkedNeedsYouThreads(
-          threads.map(({ id, needs }) => ({
-            id: ThreadId.make(id),
-            environmentId: EnvironmentId.make("linked"),
-            title: `Linked ${id}`,
-            needs: needs.map((since) => ({
-              id: `request:${id}`,
-              since,
-              text: "Approval needed",
-            })),
-          })),
-        ),
-      ),
     awareness: Layer.effect(LocalAgentAwareness.LocalAgentAwareness)(Effect.sync(() => service)),
   };
 }).pipe(Effect.orDie);
@@ -2532,52 +2513,41 @@ describe("NeedsYouNotifications", () => {
     );
   const NIGHT_NEED = "1 thread needs you: Thread t: Approval needed";
 
-  it.effect(
-    "what the night left stays owed until APNs took it, also when it was down at 08:00",
-    () =>
-      afterNight(({ phone, until }) =>
-        Effect.gen(function* () {
-          phone.apns.up = false;
-          yield* until(11);
-          assert.deepEqual(phone.shown, []);
-          phone.apns.up = true;
-          yield* until(11, 30);
-          assert.deepEqual(phone.shown, [`11:01 ${NIGHT_NEED}`]);
-        }),
+  it.effect.each<readonly [string, string, Parameters<typeof afterNight>[0]]>([
+    [
+      "APNs is down until 11:00",
+      "11:01",
+      ({ phone, until }) =>
+        Effect.sync(() => void (phone.apns.up = false)).pipe(
+          Effect.andThen(until(11)),
+          Effect.andThen(Effect.sync(() => void (phone.apns.up = true))),
+        ),
+    ],
+    ["the server is down until 11:00", "11:00", ({ restartAt }) => restartAt(local(35))],
+    [
+      "APNs no longer knows the phone's token",
+      "11:01",
+      ({ phone, until }) =>
+        phone
+          .register({ token: "stale" })
+          .pipe(Effect.andThen(until(11)), Effect.andThen(phone.register({ token: "new" }))),
+    ],
+    [
+      "quiet hours are switched off at 07:40",
+      "07:41",
+      ({ phone, until }) =>
+        until(7, 40).pipe(
+          Effect.andThen(phone.register({ quietHours: { enabled: false, timeZone: LOCAL_ZONE } })),
+        ),
+    ],
+  ])("one summary says what the night left, when %s", ([, at, play]) =>
+    afterNight((night) =>
+      play(night).pipe(
+        Effect.andThen(night.until(11, 30)),
+        Effect.andThen(
+          Effect.sync(() => assert.deepEqual(night.phone.shown, [`${at} ${NIGHT_NEED}`])),
+        ),
       ),
-  );
-
-  it.effect("a server that was down from 07:30 to 11:00 still sums up the night", () =>
-    afterNight(({ phone, restartAt, until }) =>
-      Effect.gen(function* () {
-        yield* restartAt(local(35));
-        yield* until(11, 30);
-        assert.deepEqual(phone.shown, [`11:00 ${NIGHT_NEED}`]);
-      }),
-    ),
-  );
-
-  it.effect("a phone whose push token APNs no longer knew gets the summary on its new one", () =>
-    afterNight(({ phone, until }) =>
-      Effect.gen(function* () {
-        yield* phone.register({ token: "stale" });
-        yield* until(8, 20);
-        assert.deepEqual(phone.shown, []);
-        yield* phone.register({ token: "new" });
-        yield* until(8, 40);
-        assert.deepEqual(phone.shown, [`08:21 ${NIGHT_NEED}`]);
-      }),
-    ),
-  );
-
-  it.effect("quiet hours switched off at 07:40 owe the summary then, and none at 08:00", () =>
-    afterNight(({ phone, until }) =>
-      Effect.gen(function* () {
-        yield* until(7, 40);
-        yield* phone.register({ quietHours: { enabled: false, timeZone: LOCAL_ZONE } });
-        yield* until(8, 30);
-        assert.deepEqual(phone.shown, [`07:41 ${NIGHT_NEED}`]);
-      }),
     ),
   );
 
@@ -2594,32 +2564,6 @@ describe("NeedsYouNotifications", () => {
         assert.deepEqual(phone.shown, []);
       }),
     ),
-  );
-
-  it.effect(
-    "a linked server that answers after 08:00 changes the summary once, and only when it adds",
-    () =>
-      afterNight(({ phone, until }) =>
-        Effect.gen(function* () {
-          yield* phone.linked({ id: "a", needs: [local(26)] });
-          yield* until(8, 20);
-          yield* phone.linked({ id: "a", needs: [local(26)] }, { id: "b", needs: [local(27)] });
-          yield* until(8, 40);
-          // Its own server alerted what started after the night.
-          yield* phone.linked(
-            { id: "a", needs: [local(26)] },
-            { id: "b", needs: [local(27)] },
-            { id: "c", needs: [local(32, 30)] },
-          );
-          yield* until(9);
-          assert.deepEqual(phone.shown, [
-            "08:00 2 threads need you: Linked a: Approval needed\nThread t: Approval needed",
-            // What it adds comes first.
-            "08:21 3 threads need you: Linked b: Approval needed\nLinked a: Approval needed\nThread t: Approval needed",
-          ]);
-          assert.deepEqual(phone.badges, [2, 3]);
-        }),
-      ),
   );
 
   it.effect("what was answered before the summary could go out is owed no more", () =>
@@ -2689,6 +2633,83 @@ describe("NeedsYouNotifications", () => {
           assert.deepEqual(phone.shown, [
             "08:00 1 thread needs you: Thread t: Pick night?\nThread t: Pick evening?",
           ]);
+        }),
+      ),
+    ),
+  );
+
+  it.effect("a question whose text changed alerts and reminds anew, whatever its age", () =>
+    withDatabase(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const asked = local(13) - 8 * 24 * 60 * 60_000;
+          yield* TestClock.setTime(asked);
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          const phone = yield* makePhone;
+          const start = makeServer(w, { awareness: phone.awareness });
+          const ask = (text: string, at: number) =>
+            Effect.gen(function* () {
+              yield* emit(w, yield* asks(w, "t", [{ run: "q", text, raisedAt: iso(at) }]));
+            });
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* start;
+              yield* ask("Deploy to staging?", asked);
+              yield* server.minutes(61);
+            }),
+          );
+          assert.equal(phone.shown.splice(0).length, 2);
+          yield* TestClock.setTime(local(13));
+          const server = yield* start;
+          const changeAt = (text: string, at: number) =>
+            Effect.gen(function* () {
+              yield* TestClock.setTime(at);
+              yield* ask(text, at);
+              yield* server.settle;
+            });
+          // The same question again is no news.
+          yield* ask("Deploy to staging?", asked);
+          yield* server.settle;
+          yield* changeAt("Deploy to production?", local(13, 1));
+          yield* server.minutes(61);
+          // In the night it waits for the summary, and what a summary told alerts once it changed.
+          yield* changeAt("Deploy to both?", local(23));
+          yield* TestClock.setTime(local(31, 59));
+          yield* server.minutes(1);
+          yield* changeAt("Deploy to none?", local(32, 10));
+          assert.deepEqual(phone.shown, [
+            "13:01 Thread t: Deploy to production?",
+            "14:01 Thread t: Still waiting: Deploy to production?",
+            "08:00 1 thread needs you: Thread t: Deploy to both?",
+            "08:10 Thread t: Deploy to none?",
+          ]);
+        }),
+      ),
+    ),
+  );
+
+  it.effect("an attempt under way when its question changed settles nothing of the new one", () =>
+    withDatabase(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(13));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          const sending = yield* Deferred.make<void>();
+          const answer = yield* Deferred.make<"accepted">();
+          const server = yield* makeServer(w, {
+            deliver: () =>
+              Deferred.succeed(sending, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+          });
+          yield* emit(w, yield* asks(w, "t", [{ run: "q", text: "Staging?" }]));
+          yield* Deferred.await(sending);
+          yield* TestClock.setTime(local(13, 1));
+          yield* emit(w, yield* asks(w, "t", [{ run: "q", text: "Production?" }]));
+          yield* server.recorded;
+          yield* Deferred.succeed(answer, "accepted");
+          yield* server.settle;
+          assert.deepEqual(server.pushes, ["Thread t: Staging?", "Thread t: Production?"]);
         }),
       ),
     ),

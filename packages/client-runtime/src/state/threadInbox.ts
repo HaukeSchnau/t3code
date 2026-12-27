@@ -10,7 +10,7 @@ import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 import type { ThreadAsk, ThreadOpenAsk, ThreadAskOption } from "@t3tools/contracts/threadAsks";
 import type { ThreadAskId } from "@t3tools/contracts/baseSchemas";
 import { isOlderNeed, needWaitsSince, olderQuestionsAt } from "@t3tools/shared/needsYouAge";
-import { guestNeedId, type WaitingNeed } from "@t3tools/shared/nightSummary";
+import type { WaitingNeed } from "@t3tools/shared/nightSummary";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type M, type Msg, part, plural } from "gt-i18n";
 
@@ -219,8 +219,8 @@ const snoozeOf = (thread: NeedsYouAgeInput) => ({
 });
 
 /**
- * Each of the thread's own needs that still alerts, as the server's `waitingNeeds`: its id, since
- * when it waits, and what it asks. A subagent's request is in the subagent's shell.
+ * Each of the thread's own needs that still alerts, as the server's `waitingNeeds`: since when it
+ * waits, and what it asks. A subagent's request is in the subagent's shell.
  */
 export function threadWaitingNeeds(
   thread: NeedsYouAgeInput,
@@ -229,8 +229,7 @@ export function threadWaitingNeeds(
 ): ReadonlyArray<WaitingNeed> {
   const need = threadNeedsYou(thread);
   const request = thread.source?.pendingRuntimeRequest;
-  const guestAt =
-    (thread.pendingGuestMessageCount ?? 0) > 0 ? thread.source?.pendingGuestMessageAt : undefined;
+  const guestAt = Date.parse(thread.source?.pendingGuestMessageAt ?? "");
   return [
     ...(need === null ||
     request == null ||
@@ -238,22 +237,15 @@ export function threadWaitingNeeds(
       ? []
       : [
           {
-            id: `request:${request.id}`,
             since: DateTime.toEpochMillis(request.createdAt),
             text: threadNeedLabel(need, resolve),
           },
         ]),
-    ...(guestAt === undefined
-      ? []
-      : [
-          {
-            id: guestNeedId(Date.parse(guestAt)),
-            since: Date.parse(guestAt),
-            text: resolve(NEED_LABELS.guest),
-          },
-        ]),
+    ...Array.from({ length: thread.pendingGuestMessageCount ?? 0 }, () => ({
+      since: guestAt,
+      text: resolve(NEED_LABELS.guest),
+    })),
     ...(thread.openAsks ?? []).map((ask) => ({
-      id: `ask:${ask.id}`,
       since: Date.parse(ask.raisedAt),
       text: ask.text,
     })),

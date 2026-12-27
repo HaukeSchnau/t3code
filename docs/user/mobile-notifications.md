@@ -48,28 +48,28 @@ when the server restarts or you use several devices, and choosing **Skip** never
 back the "Done".
 
 If a question, a guest's message or an agent's ask still waits an hour after it started, you get one
-reminder for it, also when the server was restarting at that moment. After 7 days it no longer alerts. A snoozed thread reminds an hour after its
+reminder for it, also when the server was restarting at that moment. After 7 days it no longer
+alerts. When an agent changes what a question or a page asks, that is a new question: it alerts and
+reminds again, and its 7 days start over. A snoozed thread reminds an hour after its
 snooze ends, or an hour after you wake it.
 
 ### Quiet hours
 
 From 22:00 to 08:00 the phone gets no alerts at all, also not for an approval an agent is stopped
-on. At 08:00 one notification says what still
-waits for you. If the server or the phone's connection is down at that moment, it comes as soon as
-both are back. It changes, with a sound, when a server that was offline brings more from the night.
-Whatever was settled in the night is not in it, and neither are turns that only finished. With one thread it says what that thread
-needs, and a tap opens it. With several it has a line for each thing that waits, the newest first, and a tap opens
-**Needs you** with all of them, also those a filter hides from the list. If you switch quiet hours
-off before they end, it comes then.
+on. At 08:00 one notification from each server says what still waits for you there. It names the
+five newest things, one line each, and counts the rest: "and 2 more". If the server or the phone's
+connection is down at that moment, it comes as soon as both are back. Whatever was settled in the
+night is not in it, and neither are turns that only finished. When everything waits in one thread, a
+tap opens it. Otherwise a tap opens **Needs you** with all that waits, also what a filter hides from
+the list. If you switch quiet hours off before they end, it comes then.
+
+With several servers you get a notification from each one that has something for you, and its title
+starts with the server's name. A server that sleeps at 08:00 sends its own once it is awake.
 
 Switch quiet hours off in **Settings → Notifications**. They follow the
 phone's clock, also when you travel: open the app once in the new time zone. A server that is offline then
 keeps the old time zone until the app next connects to it. An app version without
 the setting is quiet from 22:00 to 08:00 on the server's clock.
-
-With several servers, the one set to `sum` sends the one notification for all of them. A server it
-does not reach, or whose alerts it cannot send to this phone, sends its own. If you set
-none to `sum`, each server sends its own.
 
 If the server stops being able to alert you, for example because it cannot read what its agents
 did, it tells you once with an **Alerts are stuck** notification after about ten minutes, and again

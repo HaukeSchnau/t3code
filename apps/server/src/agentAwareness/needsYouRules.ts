@@ -16,14 +16,14 @@ import {
   olderQuestionsAt,
   REMINDER_AFTER_MS,
 } from "@t3tools/shared/needsYouAge";
-import { guestNeedId, type NightSummary, type WaitingNeed } from "@t3tools/shared/nightSummary";
+import { cutForPush, type NightSummary, type WaitingNeed } from "@t3tools/shared/nightSummary";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
-import type { WaitingThread } from "./LocalAgentAwareness.ts";
+import type { NeedingThread } from "./LocalAgentAwareness.ts";
 import type { NewSubject } from "./NeedsYouLedger.ts";
 
 /** News, such as a Done, no longer alerts once it is older than this. A need does while it waits. */
@@ -32,6 +32,8 @@ export const NEEDS_YOU_ALERT_WINDOW_MS = 10 * 60_000;
 const REMINDER_LATEST_MS = 24 * 60 * 60_000;
 /** Opens Needs you in the app; one that does not know it opens the alert's thread. */
 const NEEDS_YOU_DEEP_LINK = "/triage";
+/** What a summary's title keeps of a machine's name, so its count shows on a phone. */
+const MACHINE_LENGTH = 24;
 const MAX_ANCESTOR_HOPS = 16;
 
 type Shell = OrchestrationV2ThreadShell;
@@ -167,16 +169,15 @@ const requestText = (kind: NeedsYouRequest["kind"]) =>
 
 /**
  * Each need of a listed thread that still alerts, for the summary after a night, with when it
- * started or its snooze ended. A guest's message stands for all of them, as in the shell.
+ * started or its snooze ended. The shell dates guests' messages by the first.
  */
 export function waitingNeeds(
   shell: Shell,
   childRequests: ReadonlyArray<NeedsYouRequest>,
   nowMs: number,
-): ReadonlyArray<WaitingNeed> {
+): ReadonlyArray<WaitingNeed & { readonly id: string }> {
   const request = ownNeedsYouRequest(shell);
-  const guestAt =
-    (shell.pendingGuestMessageCount ?? 0) > 0 ? millis(shell.pendingGuestMessageAt) : null;
+  const guestAt = millis(shell.pendingGuestMessageAt);
   const own = [
     ...(request === null
       ? []
@@ -189,9 +190,11 @@ export function waitingNeeds(
               : (shell.pendingRuntimeRequest?.question?.text ?? requestText(request.kind)),
           },
         ]),
-    ...(guestAt === null
-      ? []
-      : [{ id: guestNeedId(guestAt), since: guestAt, text: "Guest message" }]),
+    ...Array.from({ length: guestAt === null ? 0 : (shell.pendingGuestMessageCount ?? 0) }, () => ({
+      id: "guest",
+      since: guestAt!,
+      text: "Guest message",
+    })),
     ...(shell.openAsks ?? []).map((ask) => ({
       id: `ask:${ask.id}`,
       since: Date.parse(ask.raisedAt),
@@ -254,11 +257,9 @@ export function othersWaiting(
   nowMs: number,
 ): number {
   const needId = subjectId.replace(/^remind:/, "");
-  const guests = shell.pendingGuestMessageCount ?? 0;
-  const waiting = waitingNeeds(shell, childRequests, nowMs).reduce(
-    (count, { id }) => count + (id === needId ? 0 : id.startsWith("guest@") ? guests : 1),
-    0,
-  );
+  const waiting = waitingNeeds(shell, childRequests, nowMs).filter(
+    ({ id }) => id !== needId,
+  ).length;
   return needId.startsWith("guest:") ? Math.max(0, waiting - 1) : waiting;
 }
 
@@ -305,18 +306,23 @@ export function reminderDueAt(
   return needWaitsSince(since, shell) + REMINDER_AFTER_MS;
 }
 
-/** The push of the summary after a night. It opens the one thread it names, or Needs you. */
+/**
+ * The push of the summary after a night. It opens the one thread it counts, or Needs you, and names
+ * its machine on a phone that hears from several.
+ */
 export function summaryPush(
-  { threads, body }: NightSummary<WaitingThread>,
-  ownEnvironmentId: EnvironmentId,
+  { threads, lines, more }: NightSummary<NeedingThread>,
+  environmentId: EnvironmentId,
+  machine: string | null,
 ) {
-  const [{ id: threadId, environmentId = ownEnvironmentId }] = threads;
+  const [{ id: threadId }] = threads;
   const one = threads.length === 1;
+  const count = one ? "1 thread needs you" : `${threads.length} threads need you`;
   return {
     environmentId,
     threadId,
-    title: one ? "1 thread needs you" : `${threads.length} threads need you`,
-    body,
+    title: machine === null ? count : `${cutForPush(machine, MACHINE_LENGTH)}: ${count}`,
+    body: [...lines, ...(more === 0 ? [] : [`and ${more} more`])].join("\n"),
     deepLink: one ? threadDeepLink(environmentId, threadId) : NEEDS_YOU_DEEP_LINK,
   };
 }

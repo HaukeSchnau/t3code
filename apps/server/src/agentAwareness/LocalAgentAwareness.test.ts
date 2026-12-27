@@ -118,6 +118,8 @@ describe("local agent-awareness aggregation", () => {
       needs: [],
     }));
 
+  const ids = (count: number, from = 0) => new Set(threads(count, from).map(({ id }) => id));
+
   const makeAwareness = (
     apns: ApnsProvider.ApnsProvider["Service"],
     appIconBadge?: "own" | "sum" | "none",
@@ -594,7 +596,7 @@ describe("local agent-awareness aggregation", () => {
       yield* awareness.registerDevice(registration);
       yield* awareness.setNeedsYouThreads(threads(2));
       // Only a server set to sum counts what linked environments count.
-      yield* awareness.setLinkedNeedsYouThreads(threads(5, 10));
+      yield* awareness.setLinkedNeedsYouThreads(ids(5, 10));
       yield* TestClock.adjust("3 seconds");
       yield* awareness.deliverAlert(alertTo("device-1"));
       expect(yield* Ref.get(badges)).toEqual(["device-token:2"]);
@@ -609,13 +611,13 @@ describe("local agent-awareness aggregation", () => {
       yield* awareness.registerDevice(registration);
       yield* awareness.setNeedsYouThreads(threads(1));
       // thread-0 moved here from a linked environment that still lists it while it sleeps.
-      yield* awareness.setLinkedNeedsYouThreads(threads(3));
+      yield* awareness.setLinkedNeedsYouThreads(ids(3));
       yield* TestClock.adjust("3 seconds");
       expect(yield* Ref.get(badges)).toEqual(["device-token:3"]);
       expect((yield* awareness.getSnapshot).aggregate?.attentionCount).toBe(3);
       // Linked environments read this server's own threads.
-      expect(yield* awareness.handOver([])).toEqual(threads(1));
-      yield* awareness.setLinkedNeedsYouThreads(threads(1, 1));
+      expect(yield* awareness.ownNeedsYouThreads).toEqual(["thread-0"]);
+      yield* awareness.setLinkedNeedsYouThreads(ids(1, 1));
       yield* TestClock.adjust("3 seconds");
       yield* awareness.deliverAlert(alertTo("device-1"));
       expect(yield* Ref.get(badges)).toEqual(["device-token:3", "device-token:2"]);
@@ -623,95 +625,87 @@ describe("local agent-awareness aggregation", () => {
     }),
   );
 
-  it.effect(
-    "a phone's quiet hours let nothing arrive, and a server sums up unless another reaches the phone",
-    () =>
-      Effect.gen(function* () {
-        const quietHours = { enabled: true, timeZone: "Europe/Berlin" };
-        const phone = {
-          ...registration,
-          preferences: { ...registration.preferences, quietHours },
-        };
-        const at = (time: string) => Date.parse(`2026-12-28T${time}+01:00`);
-        for (const [setting, reachedBy] of [
-          ["sum", null],
-          ["none", "device-1"],
-          ["none", "another-phone"],
+  it.effect("nothing arrives in quiet hours, then each server sums up its own threads", () =>
+    Effect.gen(function* () {
+      const at = (time: string) => Date.parse(`2026-12-28T${time}+01:00`);
+      yield* TestClock.setTime(at("07:00:00"));
+      type Sent = Parameters<ApnsProvider.ApnsProvider["Service"]["sendNotification"]>[0];
+      const sent: Array<Sent> = [];
+      const { apns } = yield* recordingApns;
+      const recording: ApnsProvider.ApnsProvider["Service"] = {
+        ...apns,
+        sendNotification: (input) =>
+          Effect.sync(() => void sent.push(input)).pipe(Effect.as(delivered)),
+      };
+      const summing = yield* makeAwareness(recording, "sum");
+      const linked = yield* makeAwareness(recording, "none");
+      const quietHours = { enabled: true, timeZone: "Europe/Berlin" };
+      const phone = { ...registration, preferences: { ...registration.preferences, quietHours } };
+      yield* summing.registerDevice(phone);
+      yield* linked.registerDevice(phone);
+      yield* linked.registerDevice({
+        ...phone,
+        deviceId: "device-2",
+        pushToken: "only-token",
+        onlyServer: true,
+      });
+      const need = { since: at("07:30:00"), text: "Ship it?" };
+      yield* summing.setNeedsYouThreads([
+        { id: ThreadId.make("own"), title: "Release", needs: [need] },
+      ]);
+      // Quotes double in JSON and an emoji takes four bytes: the most a push can grow to.
+      const wide = {
+        title: '"\\\u{1F600}'.repeat(40),
+        needs: Array.from({ length: 7 }, () => ({ ...need, text: '"\u{1F600}\u0007'.repeat(100) })),
+      };
+      yield* linked.setNeedsYouThreads(threads(2).map((thread) => ({ ...thread, ...wide })));
+      yield* summing.setLinkedNeedsYouThreads(ids(2));
+      const send = (time: string, startedAt = time) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(at(time));
+          const { push } = yield* alertTo("device-1").prepare;
+          const about = { id: "ask:a", source: "ask", at: at(startedAt) } as const;
+          const subject = { ...about, publishedAt: at(time) };
+          return yield* summing.deliverAlert({
+            device: "device-1",
+            prepare: Effect.succeed({
+              push: { ...push, environmentId: "srv-1", subject },
+              silent: false,
+            }),
+          });
+        });
+      const sumUp = Effect.gen(function* () {
+        for (const [server, name] of [
+          [summing, "srv-1"],
+          [linked, "tower"],
         ] as const) {
-          yield* TestClock.setTime(at("07:00:00"));
-          const sent = yield* Ref.make<ReadonlyArray<readonly [string, number | undefined]>>([]);
-          const { apns } = yield* recordingApns;
-          const awareness = yield* makeAwareness(
-            {
-              ...apns,
-              sendNotification: ({ title, expiration }) =>
-                Ref.update(sent, (all) => [...all, [title, expiration] as const]).pipe(
-                  Effect.as(delivered),
-                ),
-            },
-            setting,
-          );
-          yield* awareness.registerDevice(phone);
-          yield* awareness.setNeedsYouThreads([
-            {
-              id: ThreadId.make("t"),
-              title: "Release",
-              needs: [{ id: "ask:ship", since: at("07:30:00"), text: "Ship it?" }],
-            },
-          ]);
-          // The server that counts reads this one, and says which phones it reaches.
-          const read = reachedBy === null ? Effect.void : awareness.handOver([reachedBy]);
-          const send = (time: string, happenedAt = time) =>
-            Effect.gen(function* () {
-              yield* TestClock.setTime(at(time));
-              const { push } = yield* alertTo("device-1").prepare;
-              const subject = { id: "ask:other", source: "ask", at: at(happenedAt) } as const;
-              return yield* awareness.deliverAlert({
-                device: "device-1",
-                prepare: Effect.succeed({ push: { ...push, subject }, silent: false }),
-              });
-            });
-          const alarm = () =>
-            awareness.deliverAlarm({
-              token: "device-token",
-              push: {
-                title: "Alerts are stuck",
-                body: "",
-                environmentId: "environment-1",
-                threadId: "",
-                deepLink: "/",
-                kind: "alarm",
-                collapseKey: "needs-you-stalled",
-              },
-            });
-          const sumUp = awareness.deliverSummaries(EnvironmentId.make("environment-1"));
-          yield* awareness.setLinkedNeedsYouThreads([]);
-          expect(yield* send("07:59:00")).toBe("gone");
-          expect(yield* alarm()).toBe("gone");
-          yield* TestClock.adjust("5 minutes");
-          yield* TestClock.setTime(at("07:59:00"));
-          yield* read;
-          yield* sumUp;
-          expect(yield* Ref.get(sent)).toEqual([]);
-          // Raised in the night and read after it: the summary's, not its own alert's.
-          expect(yield* send("08:00:30", "07:59:30")).toBe("gone");
-          yield* read;
-          yield* sumUp;
-          yield* sumUp;
-          expect(yield* alarm()).toBe("accepted");
-          // It took over what the night left, also when it stops asking later.
-          yield* TestClock.setTime(at("09:00:00"));
-          yield* sumUp;
-          expect(yield* send("21:59:00")).toBe("accepted");
-          // A phone that is offline gets none of them once its next quiet hours began.
-          const night = at("22:00:00") / 1_000;
-          expect(yield* Ref.get(sent)).toEqual([
-            ...(reachedBy === "device-1" ? [] : [["1 thread needs you", night]]),
-            ["Alerts are stuck", night],
-            ["Accountless notifications", night],
-          ]);
+          const machine = Effect.succeed(name);
+          yield* server.deliverSummaries({ environmentId: EnvironmentId.make(name), machine });
         }
-      }),
+      });
+      expect(yield* send("07:59:00")).toBe("gone");
+      yield* sumUp;
+      expect(sent).toEqual([]);
+      // Raised in the night and read right after it: the summary's, not its own alert's.
+      expect(yield* send("08:00:30", "07:59:30")).toBe("gone");
+      yield* sumUp;
+      yield* sumUp;
+      expect(sent.map(({ title, badge, target }) => [target.token, title, badge])).toEqual([
+        // Its own threads alone, with the count of every server's.
+        ["device-token", "srv-1: 1 thread needs you", 3],
+        ["device-token", "tower: 2 threads need you", undefined],
+        ["only-token", "2 threads need you", undefined],
+      ]);
+      expect(sent[0]!.body).toBe("Release: Ship it?");
+      expect(sent[1]!.body.split("\n").at(-1)).toBe("and 9 more");
+      expect(sent[0]!.collapseId).not.toBe(sent[1]!.collapseId);
+      const payload = JSON.stringify(ApnsProvider.makeNotificationPayload(sent[1]!));
+      expect(new TextEncoder().encode(payload).length).toBeLessThan(4_096);
+      // Read only once the summary was out, so nothing told it.
+      expect(yield* send("08:01:00", "07:59:59")).toBe("accepted");
+      // A phone that is offline gets it only until its next quiet hours begin.
+      expect(sent.at(-1)!.expiration).toBe(at("22:00:00") / 1_000);
+    }),
   );
 
   it.effect("sends the same count again once another server stopped setting it", () =>

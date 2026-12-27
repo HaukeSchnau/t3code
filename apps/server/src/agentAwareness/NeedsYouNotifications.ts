@@ -756,24 +756,23 @@ export const make = Effect.gen(function* () {
           Effect.map((decision) => ({ subject, decision })),
         ),
     );
-    // A thread back on a host it was on before brings needs recorded here then. Once for each
-    // arrival (the subject's `at` moves to it), each goes out again, quietly under the same
-    // collapse id, so the phone's notification opens the thread where it is now.
-    const rearrived = yield* Effect.forEach(
-      derived.subjects.filter((subject) => {
+    // Two things move a recorded need's time. A thread back on a host it was on before brings its
+    // needs: once for each arrival, each goes out again, quietly under the same collapse id, so the
+    // phone's notification opens the thread where it is now. And an ask whose text changed is a new
+    // question under its old id.
+    const restarted = yield* Effect.forEach(
+      derived.subjects.flatMap((subject) => {
         const stored = known.get(subject.id);
+        if (stored === undefined || stored.at >= subject.at) return [];
         const shell = batch.get(subject.threadId);
-        return (
-          stored !== undefined &&
-          stored.state !== "resolved" &&
-          shell != null &&
-          arrivedWith(subject, shell) &&
-          stored.at < subject.at
-        );
+        const changed = shell == null || !arrivedWith(subject, shell);
+        return (changed ? subject.source === "ask" : stored.state !== "resolved")
+          ? [{ subject, changed }]
+          : [];
       }),
-      (subject) =>
+      ({ subject, changed }) =>
         decide(subject, batch.get(subject.threadId)).pipe(
-          Effect.map((decision) => ({ subject, decision })),
+          Effect.map((decision) => ({ subject, decision, changed })),
         ),
     );
     const supersede = [
@@ -795,14 +794,16 @@ export const make = Effect.gen(function* () {
     // raised in this batch too is recorded below, and the reopen moves its time.
     const reopen = derived.subjects.flatMap((subject) => {
       const state = known.get(subject.id)?.state;
-      return subject.source === "ask" && (state === "resolved" || derived.reopened.has(subject.id))
+      return subject.source === "ask" &&
+        !restarted.some((entry) => entry.subject.id === subject.id) &&
+        (state === "resolved" || derived.reopened.has(subject.id))
         ? [{ id: subject.id, at: derived.openSeenAt.get(subject.id) ?? subject.at }]
         : [];
     });
     eventsSinceCursor += received.length;
     const relevant =
       decided.length > 0 ||
-      rearrived.length > 0 ||
+      restarted.length > 0 ||
       resolve.length > 0 ||
       supersede.length > 0 ||
       reopen.length > 0;
@@ -814,7 +815,7 @@ export const make = Effect.gen(function* () {
         supersede,
         resolve,
         reopen,
-        rearrive: rearrived,
+        restart: restarted,
       });
       eventsSinceCursor = 0;
       committed = last.sequence;
@@ -912,7 +913,7 @@ export const make = Effect.gen(function* () {
     );
 
   const pushFor = Effect.fn("NeedsYouNotifications.pushFor")(function* (
-    subject: NeedsYouLedger.StoredSubject,
+    subject: NeedsYouLedger.NeedsYouDelivery["subject"],
     shell: Shell,
     environmentId: EnvironmentId,
   ): Effect.fn.Return<LocalAgentAwareness.NeedsYouPush> {
@@ -929,6 +930,7 @@ export const make = Effect.gen(function* () {
         id: subject.id,
         source: subject.source,
         at: Math.max(subject.at, subject.heldUntil ?? 0),
+        publishedAt: subject.publishedAt,
       },
       ...(isCard(asker, needId.replace(/^request:/, "")) ? { card: true as const } : {}),
       ...(standsForFailure(subject) === true ? { standsForFailure: true as const } : {}),
@@ -975,11 +977,12 @@ export const make = Effect.gen(function* () {
    * One delivery at a time, each decided under the lock badge and Live Activity requests take,
    * right before it goes out. Without an APNs answer it goes out again a minute later: a missed
    * "your turn" costs more than a second buzz, and the collapse id folds the copies. The summary
-   * after a night goes first, since what it names needs no alert of its own.
+   * after a night goes first, since what it counts needs no alert of its own.
    */
   const deliverOpen = Effect.fn("NeedsYouNotifications.deliverOpen")(function* () {
     const environmentId = yield* serverEnvironment.getEnvironmentId;
-    yield* awareness.deliverSummaries(environmentId);
+    const machine = Effect.map(serverEnvironment.getDescriptor, ({ label }) => label);
+    yield* awareness.deliverSummaries({ environmentId, machine });
     while (true) {
       // One whose push token APNs dropped is owed its needs on the token it registers next.
       const unreachable = (yield* awareness.alertTargets("alarm")).flatMap(({ deviceId, token }) =>

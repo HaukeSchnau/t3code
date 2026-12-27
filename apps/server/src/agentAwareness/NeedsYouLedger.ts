@@ -123,7 +123,7 @@ export class NeedsYouLedger extends Context.Service<
     /**
      * Records new subjects as decided, marks completions and failures superseded, ends resolved
      * subjects (and their reminders) with their open deliveries, opens resolved asks again,
-     * publishes again what a thread brought back, and moves the cursor, in one transaction.
+     * publishes again what starts again, and moves the cursor, in one transaction.
      */
     readonly record: (input: {
       readonly cursor?: number | undefined;
@@ -137,11 +137,16 @@ export class NeedsYouLedger extends Context.Service<
       /** Asks open again after they ended, from `at` on, also ones `subjects` records. */
       readonly reopen?: ReadonlyArray<{ readonly id: string; readonly at: number }> | undefined;
       /**
-       * Recorded needs whose thread arrived here again, from the subject's `at` (the arrival) on:
-       * decided again, and a published one goes to the decision's devices once more.
+       * Recorded needs that start again from the subject's `at` on: their thread arrived here
+       * again, or the ask's text `changed`, which also gives it a new reminder. Each is decided
+       * again, and a published one goes to the decision's devices once more.
        */
-      readonly rearrive?:
-        | ReadonlyArray<{ readonly subject: NewSubject; readonly decision: SubjectDecision }>
+      readonly restart?:
+        | ReadonlyArray<{
+            readonly subject: NewSubject;
+            readonly decision: SubjectDecision;
+            readonly changed: boolean;
+          }>
         | undefined;
     }) => Effect.Effect<void, SqlError.SqlError>;
     /** Subjects waiting for background work to free them. */
@@ -385,7 +390,17 @@ const make = Effect.gen(function* () {
           WHERE id = ${id}
         `;
       }
-      for (const { subject, decision } of input.rearrive ?? []) {
+      for (const { subject, decision, changed: asksAnew } of input.restart ?? []) {
+        if (asksAnew) {
+          const reminder = `remind:${subject.id}`;
+          yield* sql`DELETE FROM needs_you_deliveries WHERE subject_id = ${reminder}`;
+          yield* sql`DELETE FROM needs_you_subjects WHERE id = ${reminder}`;
+          yield* cancelOpenDeliveries([subject.id]);
+          yield* sql`
+            UPDATE needs_you_subjects SET text = ${subject.text ?? null}, state = 'dropped'
+            WHERE id = ${subject.id}
+          `;
+        }
         if (decision.state !== "published") {
           yield* sql`UPDATE needs_you_subjects SET at = ${iso(subject.at)} WHERE id = ${subject.id}`;
           continue;
@@ -396,16 +411,18 @@ const make = Effect.gen(function* () {
             version = ${yield* nextVersion}
           WHERE id = ${subject.id}
         `;
-        // Quiet, as its thread brought it along. The new `attempted_at` also tells this delivery
-        // from an attempt picked before the return.
+        // The new `attempted_at` tells this delivery from an attempt picked before. Without an
+        // attempt it is quiet, as for a need its thread brought along.
+        const attempts = decision.quiet ? 0 : 1;
         yield* Effect.forEach(
           decision.devices,
           (device) =>
             sql`
-              INSERT INTO needs_you_deliveries (subject_id, token, status, attempted_at)
-              VALUES (${subject.id}, ${device}, 'pending', ${changedAt})
-              ON CONFLICT (subject_id, token)
-              DO UPDATE SET status = 'pending', attempts = 0, attempted_at = excluded.attempted_at
+              INSERT INTO needs_you_deliveries (subject_id, token, status, attempts, attempted_at)
+              VALUES (${subject.id}, ${device}, 'pending', ${attempts}, ${changedAt})
+              ON CONFLICT (subject_id, token) DO UPDATE SET
+                status = 'pending', attempts = excluded.attempts,
+                attempted_at = excluded.attempted_at
             `,
           { discard: true },
         );

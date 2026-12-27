@@ -403,9 +403,14 @@ it.each([
   },
 );
 
-const listed = (id: string, flags: Partial<typeof thread>, waitingSince = SHELL_NOW) => {
+const listed = (
+  id: string,
+  flags: Partial<typeof thread>,
+  waitingSince = SHELL_NOW,
+  environmentId = "one",
+) => {
   const raw = toV2ThreadShell({ ...thread, id, title: `Thread ${id}`, openAsks: [], ...flags });
-  return presentThreadShell(EnvironmentId.make("one"), {
+  return presentThreadShell(EnvironmentId.make(environmentId), {
     ...raw,
     pendingRuntimeRequest: raw.pendingRuntimeRequest && {
       ...raw.pendingRuntimeRequest,
@@ -704,8 +709,8 @@ function setupNight() {
   stack.use(fakeTimers({ now }));
   state.quietHours = true;
   state.mode = "notifications-and-sound";
-  const waits = (id: string, since: string) =>
-    listed(id, { hasPendingApprovals: true }, DateTime.makeUnsafe(at(since)));
+  const waits = (id: string, since: string, environmentId?: string) =>
+    listed(id, { hasPendingApprovals: true }, DateTime.makeUnsafe(at(since)), environmentId);
   const night = [waits("first", "05:40:00"), waits("later", "07:35:00")];
   registry.set(listedShellsAtom, night);
   return {
@@ -760,11 +765,14 @@ it("owes the summary until the browser showed it, and changes it when a server a
   await app.until("08:52:00");
   expect(app.shown()).toEqual([TWO]);
   // Another server connects with one from the night. What started since alerted on its own.
-  registry.set(listedShellsAtom, [...app.night, app.waits("third", "07:40:00")]);
+  registry.set(listedShellsAtom, [...app.night, app.waits("third", "07:40:00", "two")]);
+  await app.until("08:55:00");
+  expect(app.shown()).toEqual([TWO]);
+  state.shells.set("two", shell());
   await app.until("09:00:00");
   registry.set(listedShellsAtom, [
     ...app.night,
-    app.waits("third", "07:40:00"),
+    app.waits("third", "07:40:00", "two"),
     app.waits("fresh", "08:59:00"),
   ]);
   await app.until("09:10:00");

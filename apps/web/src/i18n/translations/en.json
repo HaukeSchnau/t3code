@@ -3171,6 +3171,7 @@
   "2f664754d005d9a7": "No active threads found.",
   "6095e59daf8ac2d6": "Linked",
   "7806019415edaa60": [["count", "plural", { "one": [["count"], " thread needs you"], "other": [["count"], " threads need you"] }]],
+  "6a9fd705c96a076d": ["and ", ["count"], " more"],
   "957f597e50409e51": "Thread completed",
   "641b628eee739c41": "Approval needed",
   "c49b9856256d0529": "Thread failed",

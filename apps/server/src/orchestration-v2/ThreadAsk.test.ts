@@ -221,7 +221,7 @@ it.effect("a page's send answers its ask only with the line its version showed",
     yield* version("other", "other", "Approve the other page?");
     yield* version("layouts", "v2");
     yield* version("layouts", "v3", "Pick a color");
-    assert.deepEqual(yield* openAskIds, ["page:layouts", "page:other"]);
+    assert.deepEqual(yield* openAskIds, ["page:other", "page:layouts"]);
 
     // What each client path sends: the page record with the version shown, and maybe an ask.
     const fromPage = (version: string, named?: { readonly id: string; readonly text: string }) => {
@@ -272,7 +272,7 @@ it.effect("a page's send answers its ask only with the line its version showed",
       "Pick a layout",
       "replaced",
     ]);
-    assert.deepEqual(yield* openAskIds, ["page:layouts", "page:other"]);
+    assert.deepEqual(yield* openAskIds, ["page:other", "page:layouts"]);
 
     // From v3, it answers the page's ask and leaves the other page's waiting.
     yield* send(orchestrator, "from-v3", fromPage("v3"));

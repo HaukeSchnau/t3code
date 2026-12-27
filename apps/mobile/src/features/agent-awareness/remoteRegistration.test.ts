@@ -486,13 +486,15 @@ describe("accountless agent awareness registration", () => {
     expect(registrationRecord.value).toEqual({ environments: { "env-b": expect.any(String) } });
     const remaining = fleet("env-b");
     setAgentAwarenessEnvironmentTransport(remaining);
-    await vi.waitFor(() => expect(getAgentAwarenessRegistrationStatus()).toBe("registered"));
-    expect(remaining.registerDevice).not.toHaveBeenCalled();
+    // It learns that it is the only one now, so its summary leaves its name out.
+    await vi.waitFor(() => expect(registeredWith(remaining)).toEqual(["env-b"]));
+    expect(vi.mocked(remaining.registerDevice).mock.calls[0]?.[1].onlyServer).toBe(true);
 
-    // Switching them back on registers both again.
+    // Switching them back on registers both again, and the third hears that it has company.
     const all = fleet("env-a", "env-b", "env-c");
     setAgentAwarenessEnvironmentTransport(all);
-    await vi.waitFor(() => expect(registeredWith(all)).toEqual(["env-a", "env-c"]));
+    await vi.waitFor(() => expect(registeredWith(all)).toEqual(["env-a", "env-b", "env-c"]));
+    expect(vi.mocked(all.registerDevice).mock.calls[1]?.[1].onlyServer).toBe(false);
   });
 
   it("registers the Live Activity with every server until one that drives the card took it", async () => {

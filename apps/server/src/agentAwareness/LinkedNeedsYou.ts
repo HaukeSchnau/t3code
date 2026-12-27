@@ -1,8 +1,7 @@
 import { AppIconBadge } from "@t3tools/contracts/environment";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PEER_LINK_NEEDS_YOU_ROUTE,
-  PEER_LINK_REACHES_DEVICES_HEADER,
   type PeerLinkError,
   PeerLinkNeedsYouThreads,
 } from "@t3tools/contracts/peerLink";
@@ -16,7 +15,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -31,7 +29,7 @@ const LINKED_NEEDS_YOU_POLL_INTERVAL = Duration.seconds(30);
 /** What each environment last said, so a restart here keeps the threads of one that sleeps. */
 const LAST_READS_SECRET = "needs-you-linked-threads-v1";
 const LastRead = Schema.Struct({
-  ...PeerLinkNeedsYouThreads.fields,
+  threadIds: Schema.Array(ThreadId),
   appIconBadge: Schema.optional(AppIconBadge),
 });
 type LastRead = typeof LastRead.Type;
@@ -48,20 +46,13 @@ export const route = HttpRouter.add(
     const session = yield* LinkThreadHttp.admitLinkSession;
     if (HttpServerResponse.isHttpServerResponse(session)) return session;
     const awareness = yield* LocalAgentAwareness.LocalAgentAwareness;
-    const { headers } = yield* HttpServerRequest.HttpServerRequest;
-    const threads = yield* awareness.handOver(
-      headers[PEER_LINK_REACHES_DEVICES_HEADER]?.split(",") ?? [],
-    );
+    const threadIds = yield* awareness.ownNeedsYouThreads;
     // Not counted yet after a start: the reader keeps what it had.
-    if (threads === null) return LinkThreadHttp.refusal(503, "not_counted");
+    if (threadIds === null) return LinkThreadHttp.refusal(503, "not_counted");
     return LinkThreadHttp.withLinkExpiry(
-      HttpServerResponse.jsonUnsafe(
-        {
-          threadIds: threads.map((thread) => thread.id),
-          threads: threads.map(({ id, title, needs }) => ({ id, title, needs })),
-        } satisfies PeerLinkNeedsYouThreads,
-        { headers: LinkThreadHttp.NO_STORE },
-      ),
+      HttpServerResponse.jsonUnsafe({ threadIds } satisfies PeerLinkNeedsYouThreads, {
+        headers: LinkThreadHttp.NO_STORE,
+      }),
       session.linkExpiresAt,
     );
   }),
@@ -97,16 +88,7 @@ export const makePoll = Effect.gen(function* () {
   const reads = new Map<string, LastRead>(Object.entries(stored));
   const publish = Effect.suspend(() =>
     awareness.setLinkedNeedsYouThreads(
-      [...reads].flatMap(([environmentId, entry]) => {
-        const known = new Map(entry.threads?.map((thread) => [thread.id, thread]));
-        return entry.threadIds.map((id) => ({
-          title: "",
-          needs: [],
-          ...known.get(id),
-          id,
-          environmentId: EnvironmentId.make(environmentId),
-        }));
-      }),
+      new Set([...reads.values()].flatMap((entry) => entry.threadIds)),
     ),
   );
   // Before the first read, which waits on environments that sleep.
@@ -118,10 +100,7 @@ export const makePoll = Effect.gen(function* () {
   );
 
   /** What the environment says now; `ended` once its link no longer reads it. */
-  const read = Effect.fn("LinkedNeedsYou.read")(function* (
-    environmentId: EnvironmentId,
-    reachable: ReadonlyArray<string>,
-  ) {
+  const read = Effect.fn("LinkedNeedsYou.read")(function* (environmentId: EnvironmentId) {
     const resolved = yield* links.resolve(environmentId, { keepAlive: false }).pipe(Effect.result);
     if (resolved._tag === "Failure") {
       return accessEnded(resolved.failure) ? ("ended" as const) : ("unknown" as const);
@@ -138,9 +117,6 @@ export const makePoll = Effect.gen(function* () {
             // A machine that suspends when idle, such as the fleet's tower, counts an open
             // connection as activity; a socket kept alive after each read would hold it awake.
             connection: "close",
-            ...(reachable.length === 0
-              ? {}
-              : { [PEER_LINK_REACHES_DEVICES_HEADER]: reachable.join(",") }),
           }),
         ),
       )
@@ -155,12 +131,11 @@ export const makePoll = Effect.gen(function* () {
     );
     if (Option.isSome(renewed)) yield* links.recordExpiry(environmentId, renewed.value);
     const body = yield* response.json.pipe(Effect.timeout(timeout), Effect.flatMap(decodeThreads));
-    return { ...body, appIconBadge: link.capabilities.appIconBadge };
+    return { threadIds: body.threadIds, appIconBadge: link.capabilities.appIconBadge };
   });
 
   return Effect.gen(function* () {
     const linked = links.disabled === undefined ? yield* links.stored : [];
-    const reachable = yield* awareness.reachableDevices;
     const before = new Map(reads);
     const current = new Set<string>(linked.map((link) => link.environmentId));
     for (const environmentId of reads.keys()) {
@@ -170,7 +145,7 @@ export const makePoll = Effect.gen(function* () {
     yield* Effect.forEach(
       linked,
       (link) =>
-        read(link.environmentId, reachable).pipe(
+        read(link.environmentId).pipe(
           Effect.orElseSucceed(() => "unknown" as const),
           Effect.tap((outcome) =>
             Effect.sync(() => {
@@ -197,8 +172,7 @@ export const makePoll = Effect.gen(function* () {
         return (
           previous === undefined ||
           previous.appIconBadge !== entry.appIconBadge ||
-          previous.threadIds.join("|") !== entry.threadIds.join("|") ||
-          JSON.stringify(previous.threads) !== JSON.stringify(entry.threads)
+          previous.threadIds.join("|") !== entry.threadIds.join("|")
         );
       });
     if (!changed) return;

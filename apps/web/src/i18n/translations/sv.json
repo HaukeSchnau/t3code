@@ -3423,6 +3423,7 @@
   "2f664754d005d9a7": "Inga aktiva trådar hittades.",
   "6095e59daf8ac2d6": "Länkad",
   "7806019415edaa60": [["count", "plural", { "one": [["count"], " tråd behöver dig"], "other": [["count"], " trådar behöver dig"] }]],
+  "6a9fd705c96a076d": ["och ", ["count"], " till"],
   "957f597e50409e51": "Tråden slutfördes",
   "641b628eee739c41": "Godkännande behövs",
   "c49b9856256d0529": "Tråden misslyckades",

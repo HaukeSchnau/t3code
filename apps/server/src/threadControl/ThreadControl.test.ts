@@ -361,17 +361,12 @@ it.effect("delivers a reply from each alert that took the thread's one notificat
       text: "Approve the npm release?",
     });
     // The phone names a reply by its notification, which all of a thread's alerts share.
-    const from = (subjectId: string) => {
-      const { askId: token } = ApnsProvider.makeNotificationPayload({
-        title: "",
-        body: "",
-        environmentId: "environment",
-        threadId,
-        deepLink: "/",
-        subjectId,
-      });
-      return { threadId, replyId: "thread-notification", text: "Go on", askId: token };
-    };
+    const from = (subjectId: string) => ({
+      threadId,
+      replyId: "thread-notification",
+      text: "Go on",
+      askId: `alert:${subjectId}`,
+    });
     for (const subjectId of ["run:one", "run:two", `remind:ask:${askId}`]) {
       assert.deepEqual(yield* control.reply(from(subjectId)), { outcome: "sent" });
       assert.deepEqual(yield* control.reply(from(subjectId)), { outcome: "already_delivered" });
@@ -401,14 +396,7 @@ it.effect("a reply from a notification never answers a question it was not about
     for (const [subjectId, ended] of cases) {
       const threadId = ThreadId.make(`thread:${subjectId}`);
       const current = yield* seedPendingRequest(threadId, { questions: [question("runner")] });
-      const { askId } = ApnsProvider.makeNotificationPayload({
-        title: "",
-        body: "",
-        environmentId: "environment",
-        threadId,
-        deepLink: "/",
-        subjectId,
-      });
+      const askId = `alert:${subjectId}`;
       const reply = { threadId, replyId: "thread-notification", text: "Vitest", askId };
       assert.deepEqual(yield* control.reply(reply), {
         outcome: "sent",

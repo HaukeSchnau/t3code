@@ -118,31 +118,7 @@ export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/ite
  * for the link's session of a server that counts every environment's for the app icon.
  */
 export const PEER_LINK_NEEDS_YOU_ROUTE = "/api/links/needs-you";
-/**
- * Request header of that read: the ids of the devices the reader can push to, comma-separated. It
- * owes them what it reads, and the server that answers leaves it to it.
- */
-export const PEER_LINK_REACHES_DEVICES_HEADER = "t3-reaches-devices";
-export const PeerLinkNeedsYouThreads = Schema.Struct({
-  threadIds: Schema.Array(ThreadId),
-  /** What each waits for, for the summary after a night. Absent on servers built before it. */
-  threads: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        id: ThreadId,
-        title: Schema.String,
-        needs: Schema.Array(
-          Schema.Struct({
-            id: Schema.String,
-            /** When it started, in epoch milliseconds. */
-            since: Schema.Number,
-            text: Schema.String,
-          }),
-        ),
-      }),
-    ),
-  ),
-});
+export const PeerLinkNeedsYouThreads = Schema.Struct({ threadIds: Schema.Array(ThreadId) });
 export type PeerLinkNeedsYouThreads = typeof PeerLinkNeedsYouThreads.Type;
 
 /** A thread on a linked environment, as a client of this environment names it. */

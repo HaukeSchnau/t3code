@@ -399,6 +399,7 @@ function registrationSignature(body: AgentAwarenessDeviceRegistrationInput): str
     body.preferences.notifyOnFailure,
     // Travelling to another time zone registers again, the next time the app comes to the front.
     JSON.stringify(body.preferences.quietHours),
+    body.onlyServer,
   ].join("|");
 }
 
@@ -899,6 +900,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
         : {}),
       ...(pushTokenRegistration.pushToken ? { pushToken: pushTokenRegistration.pushToken } : {}),
       notificationsEnabled: pushTokenRegistration.notificationsEnabled,
+      onlyServer: transport?.environmentIds.length === 1,
       preferences,
     }),
     expectedGeneration,
