@@ -35,6 +35,12 @@ const notUsed = () => Effect.die("not used");
 type Peer =
   | {
       readonly threadIds: ReadonlyArray<string>;
+      readonly threads?: ReadonlyArray<{
+        readonly id: string;
+        readonly title: string;
+        readonly text: string;
+        readonly since: number | null;
+      }>;
       readonly appIconBadge?: AppIconBadge;
       readonly status?: number;
       readonly renewedUntil?: string;
@@ -96,7 +102,7 @@ const makePeers = Effect.gen(function* () {
       return HttpClientResponse.fromWeb(
         request,
         Response.json(
-          { threadIds: peer.threadIds },
+          { threadIds: peer.threadIds, threads: peer.threads },
           {
             status: peer.status ?? 200,
             headers:
@@ -124,7 +130,7 @@ const sumServer = (secrets: ServerSecretStore.ServerSecretStore["Service"]) =>
     Effect.provide(
       ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_APP_ICON_BADGE: "sum" } })),
     ),
-    Effect.tap((awareness) => awareness.setNeedsYouThreads([ThreadId.make("own")])),
+    Effect.tap((awareness) => awareness.setNeedsYouThreads([{ id: ThreadId.make("own") }])),
   );
 
 const pollWith = (
@@ -151,11 +157,21 @@ describe("LinkedNeedsYou", () => {
       const poll = yield* pollWith(peers, awareness, secrets);
 
       yield* Ref.set(peers.peers, {
-        "srv-1": { threadIds: ["a"] },
+        "srv-1": {
+          threadIds: ["a"],
+          threads: [{ id: "a", title: "Fix login", text: "Which one?", since: 1 }],
+        },
         tower: { threadIds: ["b", "c"] },
       });
       yield* poll;
       expect(yield* appIconCount(awareness)).toBe(4);
+      // The morning summary names them; one from a server that sends only ids is counted.
+      expect(yield* awareness.waitingThreads).toEqual([
+        { id: "own" },
+        { id: "a", environmentId: "srv-1", title: "Fix login", text: "Which one?", since: 1 },
+        { id: "b", environmentId: "tower" },
+        { id: "c", environmentId: "tower" },
+      ]);
 
       // c moved from tower to srv-1, and tower went to sleep still listing it.
       yield* Ref.set(peers.peers, { "srv-1": { threadIds: ["a", "c"] } });

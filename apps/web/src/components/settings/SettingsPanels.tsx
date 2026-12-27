@@ -93,6 +93,7 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -414,6 +415,9 @@ function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
       ? [gt`Only when a thread needs you`]
       : []),
+    ...(!Equal.equals(settings.quietHours, DEFAULT_UNIFIED_SETTINGS.quietHours)
+      ? [gt`Quiet hours`]
+      : []),
     ...(isElectron && !settings.hostRequestNotificationsEnabled
       ? [gt`T3 Connect join requests`]
       : []),
@@ -628,6 +632,7 @@ function useSettingsRestore(onRestored?: () => void) {
       hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
+      quietHours: DEFAULT_UNIFIED_SETTINGS.quietHours,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
@@ -832,6 +837,44 @@ export function GeneralSettingsPanel() {
               }
               aria-label={gt`Only when a thread needs you`}
             />
+          }
+        />
+        <SettingsRow
+          {...setting("quiet-hours")}
+          description={
+            <T>
+              No sounds or system alerts. When they end, one alert says what still waits for you.
+            </T>
+          }
+          control={
+            <div className="flex flex-wrap items-center gap-2">
+              {(["start", "end"] as const).map((edge) => (
+                <Input
+                  key={edge}
+                  nativeInput
+                  size="settings"
+                  type="time"
+                  className="w-28"
+                  aria-label={edge === "start" ? gt`Quiet hours start` : gt`Quiet hours end`}
+                  disabled={!settings.quietHours.enabled}
+                  value={settings.quietHours[edge]}
+                  onChange={(event) => {
+                    if (/^\d{2}:\d{2}$/.test(event.target.value)) {
+                      updateSettings({
+                        quietHours: { ...settings.quietHours, [edge]: event.target.value },
+                      });
+                    }
+                  }}
+                />
+              ))}
+              <Switch
+                checked={settings.quietHours.enabled}
+                onCheckedChange={(enabled) =>
+                  updateSettings({ quietHours: { ...settings.quietHours, enabled } })
+                }
+                aria-label={gt`Quiet hours`}
+              />
+            </div>
           }
         />
         <SettingsRow

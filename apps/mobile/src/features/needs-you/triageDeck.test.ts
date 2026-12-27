@@ -46,7 +46,8 @@ describe("triageDeckThreads", () => {
             id: ThreadAskId.make(`turn_end:${owner.id}`),
             source: { type: "turn_end", runId: RunId.make(`run-${owner.id}`) },
             text: "Which one?",
-            raisedAt: "2026-06-01T10:00:00.000Z",
+            // One of them is in the list's folded "Older" group.
+            raisedAt: owner.isScratch ? "2026-06-01T10:00:00.000Z" : "2026-05-01T10:00:00.000Z",
           },
         ],
       }),

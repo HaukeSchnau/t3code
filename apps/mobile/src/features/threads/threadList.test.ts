@@ -46,6 +46,7 @@ import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
 import {
   buildThreadListItems,
   buildThreadListRowItems,
+  threadListLayoutTime,
   getThreadListOrderedSection,
   layoutThreadListRowMenuActions,
   resolveThreadListWokeAt,
@@ -499,6 +500,39 @@ describe("buildThreadListItems", () => {
       ),
     ).toEqual([
       "list-needs-you-section",
+      "settled-asks",
+      "working-asks",
+      "pinned-asks",
+      "list-needs-you-end",
+      "active",
+    ]);
+
+    // A week later they fold into Older, which the section keeps although nothing counts.
+    const rows = (olderShelfExpanded: boolean) => {
+      const later = "2026-06-10T12:00:00.000Z";
+      const threads = layout.items.map((item) => item.thread);
+      const old = buildThreadListItems({
+        threads,
+        environmentId: null,
+        needsYouSection: true,
+        olderShelfExpanded,
+        searchQuery: "",
+        now: threadListLayoutTime({ threads, now: later, searchQuery: "" }),
+      });
+      expect(old.needsYouCount).toBe(0);
+      return buildThreadListRowItems({ ...old, pendingTasks: [], olderShelfExpanded }).map((item) =>
+        item.type === "list-thread" ? item.item.thread.id : item.type,
+      );
+    };
+    expect(rows(false)).toEqual([
+      "list-needs-you-section",
+      "list-older-shelf",
+      "list-needs-you-end",
+      "active",
+    ]);
+    expect(rows(true)).toEqual([
+      "list-needs-you-section",
+      "list-older-shelf",
       "settled-asks",
       "working-asks",
       "pinned-asks",

@@ -3,6 +3,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import { QuietHours } from "@t3tools/contracts/quietHours";
 import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type SidebarProjectGroupingMode,
@@ -131,6 +132,7 @@ const ThreadProject = Schema.Struct({
   projectId: Schema.NonEmptyString,
 });
 const isThreadProject = Schema.is(ThreadProject);
+const isQuietHours = Schema.is(QuietHours);
 
 export interface Preferences {
   readonly readAloud?: ReadAloudSettings;
@@ -147,6 +149,8 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
+  /** When this phone gets no alerts, on its own clock; `DEFAULT_QUIET_HOURS` when never set. */
+  readonly quietHours?: QuietHours;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -214,6 +218,7 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
+  readonly threadListOlderShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
@@ -282,6 +287,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
+    quietHours?: QuietHours;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -333,6 +339,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
+    threadListOlderShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
@@ -385,6 +392,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
+  }
+  if (isQuietHours(parsed.quietHours)) {
+    preferences.quietHours = parsed.quietHours;
   }
   if (
     typeof parsed.themeId === "string" &&
@@ -579,6 +589,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
+  }
+  if (typeof parsed.threadListOlderShelfExpanded === "boolean") {
+    preferences.threadListOlderShelfExpanded = parsed.threadListOlderShelfExpanded;
   }
   const uniqueKeys = (keys: readonly unknown[]) => [
     ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),

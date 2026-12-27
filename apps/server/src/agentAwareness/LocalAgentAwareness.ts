@@ -3,7 +3,8 @@ import {
   type AgentAwarenessRegistrationResult,
 } from "@t3tools/contracts/agentAwareness";
 import { type NeedsYouSubjectKind } from "@t3tools/contracts/needsYou";
-import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_QUIET_HOURS } from "@t3tools/contracts/quietHours";
 import {
   RelayAgentActivityAggregateState,
   type RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateType,
@@ -11,6 +12,7 @@ import {
   RelayDeviceRegistrationRequest,
   type RelayDeviceRegistrationRequest as RelayDeviceRegistrationRequestType,
 } from "@t3tools/contracts/relay";
+import { isQuietAt, quietHoursHold, quietHoursSummaryDay } from "@t3tools/shared/quietHours";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,8 +33,7 @@ export interface NeedsYouPush {
   readonly environmentId: string;
   readonly threadId: string;
   readonly deepLink: string;
-  /** The ask it is about and its decision, so a reply from the notification answers that ask. */
-  readonly askId?: string | undefined;
+  /** The decision of the ask it is about, so a reply from the notification answers that ask. */
   readonly askText?: string | undefined;
   /**
    * Which switch in the app's notification settings governs it. An `alarm`, that alerts are
@@ -41,8 +42,26 @@ export interface NeedsYouPush {
   readonly kind: NeedsYouSubjectKind | "alarm";
   /** It takes the place of a failure's alert, so it also goes where failure alerts are on. */
   readonly standsForFailure?: true;
-  /** Alerts that take one another's place on the phone share it. */
+  /** Alerts that take one another's place on the phone share it, as a thread's alerts do. */
   readonly collapseKey: string;
+  /** When it happened. What happened in a device's quiet hours does not go to that device. */
+  readonly at?: number | undefined;
+  /**
+   * Names the alert, for a reply from it. A thread's alerts share one place on the phone, and so
+   * the id the phone gives a reply; this tells a second reply from a retry of the first.
+   */
+  readonly subjectId?: string | undefined;
+}
+
+/** A thread that needs the user, as the count and the morning summary know it. */
+export interface WaitingThread {
+  readonly id: ThreadId;
+  /** The linked environment it lives in; absent for this server's own. */
+  readonly environmentId?: EnvironmentId | undefined;
+  /** Absent for a thread on a linked server from before the summary, as are the rest. */
+  readonly title?: string | undefined;
+  readonly text?: string | undefined;
+  readonly since?: number | null | undefined;
 }
 
 /** A device that wants an alert, and the push token it has now. */
@@ -263,6 +282,15 @@ function preferenceAllows(
   }
 }
 
+/** An app from before quiet hours sends none: the default then, on this server's clock. */
+const quietHoursOf = (registration: RelayDeviceRegistrationRequestType) => {
+  const { timeZone, ...hours } = registration.preferences.quietHours ?? {
+    ...DEFAULT_QUIET_HOURS,
+    timeZone: undefined,
+  };
+  return { hours, timeZone };
+};
+
 // Questions and finished or failed work get a Reply action. Approvals stay tap-to-open.
 function notificationCategory(
   kind: NeedsYouPush["kind"],
@@ -333,17 +361,26 @@ export class LocalAgentAwareness extends Context.Service<
       readonly state: RelayAgentActivityState | null;
     }) => Effect.Effect<void, never>;
     /**
-     * The threads that need the user here; how many is the app icon badge and the Live
-     * Activity's count. Badge pushes coalesce for a few seconds and catch up any device whose
-     * last one failed.
+     * The threads that need the user here, which the morning summary names; how many is the app
+     * icon badge and the Live Activity's count. Badge pushes coalesce for a few seconds and catch
+     * up any device whose last one failed.
      */
-    readonly setNeedsYouThreads: (threadIds: ReadonlyArray<ThreadId>) => Effect.Effect<void, never>;
+    readonly setNeedsYouThreads: (
+      threads: ReadonlyArray<WaitingThread>,
+    ) => Effect.Effect<void, never>;
     /** This server's own threads that need the user, which linked environments read; null until counted. */
-    readonly ownNeedsYouThreads: Effect.Effect<ReadonlyArray<ThreadId> | null>;
+    readonly ownNeedsYouThreads: Effect.Effect<ReadonlyArray<WaitingThread> | null>;
     /** The linked environments' threads that need the user, which a server set to `sum` counts too. */
     readonly setLinkedNeedsYouThreads: (
-      threadIds: ReadonlySet<ThreadId>,
+      threads: ReadonlyArray<WaitingThread>,
     ) => Effect.Effect<void, never>;
+    /** The threads the count covers, each once. */
+    readonly waitingThreads: Effect.Effect<ReadonlyArray<WaitingThread>>;
+    /**
+     * The devices whose quiet hours ended lately, with the local date their summary is for. None
+     * on a server set to `none`: the server that counts for it also sums up for it.
+     */
+    readonly summaryTargets: Effect.Effect<ReadonlyArray<AlertTarget & { readonly day: string }>>;
     /** Sends every device the count again, such as once another server stopped setting it. */
     readonly resendCount: Effect.Effect<void, never>;
     /** The devices that want this kind of alert, with their push tokens. */
@@ -404,20 +441,24 @@ export const make = Effect.gen(function* () {
     ),
   );
   const statesRef = yield* Ref.make(new Map<string, RelayAgentActivityState>());
-  const needsYouRef = yield* Ref.make<ReadonlyArray<ThreadId> | null>(null);
-  const linkedNeedsYouRef = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+  const needsYouRef = yield* Ref.make<ReadonlyArray<WaitingThread> | null>(null);
+  const linkedNeedsYouRef = yield* Ref.make<ReadonlyArray<WaitingThread>>([]);
   let flushScheduled = false;
 
   /**
-   * The count this server's pushes set: its own threads, and under `sum` the linked
-   * environments' too. A thread that moved between them counts once.
+   * The threads this server's pushes count: its own, and under `sum` the linked environments'
+   * too. A thread that moved between them is here once, as this server knows it.
    */
-  const badgeCount = Effect.gen(function* () {
+  const countedThreads = Effect.gen(function* () {
     const own = yield* Ref.get(needsYouRef);
-    if (own === null) return null;
-    if (badgeSetting !== "sum") return own.length;
-    return new Set([...own, ...(yield* Ref.get(linkedNeedsYouRef))]).size;
+    if (own === null || badgeSetting !== "sum") return own;
+    const threads = new Map<ThreadId, WaitingThread>();
+    for (const thread of [...own, ...(yield* Ref.get(linkedNeedsYouRef))]) {
+      if (!threads.has(thread.id)) threads.set(thread.id, thread);
+    }
+    return [...threads.values()];
   });
+  const badgeCount = countedThreads.pipe(Effect.map((threads) => threads?.length ?? null));
 
   const persistDevices = Effect.fn("LocalAgentAwareness.persistDevices")(function* (
     devices: ReadonlyMap<string, StoredDevice>,
@@ -658,12 +699,12 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const setNeedsYouThreads: LocalAgentAwareness["Service"]["setNeedsYouThreads"] = (threadIds) =>
-    recount(Ref.set(needsYouRef, threadIds));
+  const setNeedsYouThreads: LocalAgentAwareness["Service"]["setNeedsYouThreads"] = (threads) =>
+    recount(Ref.set(needsYouRef, threads));
 
   const setLinkedNeedsYouThreads: LocalAgentAwareness["Service"]["setLinkedNeedsYouThreads"] = (
-    threadIds,
-  ) => recount(Ref.set(linkedNeedsYouRef, threadIds));
+    threads,
+  ) => recount(Ref.set(linkedNeedsYouRef, threads));
 
   // A delivery under way writes back the count it started with, so the reset waits for it.
   const resendCount: LocalAgentAwareness["Service"]["resendCount"] = publicationLock
@@ -698,6 +739,17 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const summaryTargets: LocalAgentAwareness["Service"]["summaryTargets"] = Effect.gen(function* () {
+    if (!setsCount) return [];
+    const devices = yield* Ref.get(devicesRef);
+    const nowMs = (yield* DateTime.now).epochMilliseconds;
+    return (yield* alertTargets("digest")).flatMap((target) => {
+      const { hours, timeZone } = quietHoursOf(devices.get(target.deviceId)!.registration);
+      const day = quietHoursSummaryDay(hours, nowMs, timeZone);
+      return day === null ? [] : [{ ...target, day }];
+    });
+  });
+
   /** One alert to the device with this push token, carrying `badge` when there is one. */
   const sendAlert = Effect.fnUntraced(function* (input: {
     readonly token: string;
@@ -718,6 +770,17 @@ export const make = Effect.gen(function* () {
     ) {
       return "gone" as const;
     }
+    // Held back for good: the summary at their end says what still waits. An alarm has no `at`
+    // and goes out then if alerts are still stuck.
+    const { hours, timeZone } = quietHoursOf(device.registration);
+    const nowMs = (yield* DateTime.now).epochMilliseconds;
+    if (
+      push.at === undefined
+        ? isQuietAt(hours, nowMs, timeZone)
+        : quietHoursHold(hours, push.at, nowMs, timeZone)
+    ) {
+      return "gone" as const;
+    }
     const urgent = (push.kind === "approval" || push.kind === "input") && !silent;
     const result = yield* apns
       .sendNotification({
@@ -727,7 +790,7 @@ export const make = Effect.gen(function* () {
         environmentId: push.environmentId,
         threadId: push.threadId,
         deepLink: push.deepLink,
-        askId: push.askId,
+        subjectId: push.subjectId,
         askText: push.askText,
         category: notificationCategory(push.kind),
         // A blocked agent is worth breaking through Focus for; finished work can wait.
@@ -852,6 +915,8 @@ export const make = Effect.gen(function* () {
     publish,
     setNeedsYouThreads,
     ownNeedsYouThreads: Ref.get(needsYouRef),
+    waitingThreads: countedThreads.pipe(Effect.map((threads) => threads ?? [])),
+    summaryTargets,
     setLinkedNeedsYouThreads,
     resendCount,
     alertTargets,

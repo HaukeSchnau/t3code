@@ -69,7 +69,7 @@ export type NeedsYouDeliveryOutcome =
   | "failed"
   /** APNs refused it for good, such as for an unregistered token. */
   | "rejected"
-  /** The device, its token or its wish for this kind of alert is gone. */
+  /** The device, its token or its wish for this kind of alert is gone, or its quiet hours hold it. */
   | "gone";
 
 export interface NeedsYouDelivery {
@@ -154,7 +154,11 @@ export class NeedsYouLedger extends Context.Service<
     readonly has: (id: string) => Effect.Effect<boolean, SqlError.SqlError>;
     /** Whether this device's APNs accepted the subject. */
     readonly accepted: (id: string, token: string) => Effect.Effect<boolean, SqlError.SqlError>;
-    /** The next delivery to try: pending, or failed a minute ago, of a subject published since. */
+    /**
+     * The next delivery to try: pending, or failed a minute ago, of a subject published since. A
+     * thread has one notification, so an older alert waits while a newer one of its thread that
+     * still stands has or takes that place on the device.
+     */
     readonly nextDelivery: (
       publishedSince: number,
     ) => Effect.Effect<NeedsYouDelivery | null, SqlError.SqlError>;
@@ -502,6 +506,14 @@ const make = Effect.gen(function* () {
           delivery.status = 'pending'
           OR (delivery.status = 'failed' AND delivery.attempted_at <= ${retryBefore})
         )
+        AND NOT EXISTS (
+          SELECT 1 FROM needs_you_deliveries placed
+          JOIN needs_you_subjects newer ON newer.id = placed.subject_id
+          WHERE placed.token = delivery.token
+            AND placed.status IN ('pending', 'failed', 'accepted')
+            AND newer.thread_id = subject.thread_id AND newer.version > subject.version
+            AND newer.state = 'published' AND newer.superseded = 0
+        )
       ORDER BY subject.version, delivery.token
       LIMIT 1
     `;
@@ -536,10 +548,11 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // A summary is one phone's; browsers make their own.
   const recent = Effect.fn("NeedsYouLedger.recent")(function* (since: number) {
     const rows = yield* sql<SubjectRow>`
       SELECT * FROM needs_you_subjects
-      WHERE version IS NOT NULL AND state IN ('published', 'resolved')
+      WHERE source != 'digest' AND version IS NOT NULL AND state IN ('published', 'resolved')
         AND changed_at >= ${iso(since)}
       ORDER BY version
     `;

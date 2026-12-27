@@ -963,7 +963,8 @@ describe("sidebar thread menu", () => {
           id: ThreadAskId.make("ask-1"),
           source: { type: "turn_end" as const, runId: RunId.make("run-1") },
           text: "Merge it?",
-          raisedAt: "2026-01-01T00:00:00.000Z",
+          // Never a week old, which would fold the row into Older.
+          raisedAt: "2099-01-01T00:00:00.000Z",
         },
       ],
     };

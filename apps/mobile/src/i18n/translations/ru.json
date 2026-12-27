@@ -9028,6 +9028,10 @@
   "47a0371586d4d8f4": "Couldn't finish enabling Live Activities",
   "83eb30a275cff000": "The paired server could not accept this device. Check its APNs provider configuration.",
   "c5fdd7974f6ebc08": ["Notification permission is controlled by the operating system. Open Settings to disable notifications for ", ["product"], "."],
+  "613af07c8a76e2ec": "Тихие часы",
+  "d129f9bd7d735060": "Без уведомлений. Когда они закончатся, одно уведомление сообщит, что ещё ждёт вас.",
+  "282539241f54b03b": "С",
+  "ccdb8645a955f7b6": "До",
   "afb8cec3c2a90a43": "Pick a date and time",
   "63e860bdcb99d18d": "A one-time task needs a date and time to run.",
   "9822e4486d1ca796": [["schedule"], " · ", ["paused"]],
@@ -9265,5 +9269,9 @@
   "c7e7a60e39f91c7d": "Удалить",
   "de85710c3563ef6c": "Не удалось загрузить последнюю версию этой страницы.",
   "9f51827352b625c7": "Мониторинг",
-  "0f70597e6d37f416": "Слит"
+  "0f70597e6d37f416": "Слит",
+  "55c8005560fa0856": "Давние",
+  "65e5bc2dc557480b": [["count", "plural", { "few": [["count"], " треда с давними вопросами"], "many": [["count"], " тредов с давними вопросами"], "one": [["count"], " тред с давними вопросами"], "other": [["count"], " треда с давними вопросами"] }]],
+  "23ec020ec5f6de0a": "Сворачивает давние вопросы.",
+  "5a6e84b897e87795": "Разворачивает давние вопросы."
 }

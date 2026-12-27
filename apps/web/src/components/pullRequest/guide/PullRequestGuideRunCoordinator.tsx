@@ -10,6 +10,7 @@ import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRe
 import {
   hasDesktopNotifications,
   hasNotificationSound,
+  activeNotificationMode,
   playNotificationSound,
 } from "~/threadNotifications";
 
@@ -113,7 +114,7 @@ function watchGuideRun(
         },
       });
     };
-    const mode = getClientSettings().notificationMode;
+    const mode = activeNotificationMode(getClientSettings(), Date.now());
     if (hasNotificationSound(mode)) {
       void playNotificationSound(failure === null ? "completion" : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),

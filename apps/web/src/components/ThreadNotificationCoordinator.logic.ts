@@ -41,7 +41,7 @@ export type PresentationChannel = "system" | "toast" | "sound" | "seen";
 
 /**
  * How this tab can present a subject right now, or null when it leaves it to another tab. The tab
- * claims a subject only through the channel it then presents it in. Reminders and the digest are
+ * claims a subject only through the channel it then presents it in. Reminders and the summary are
  * system notifications whenever those are on, even in a focused tab; other alerts become a toast
  * in a focused tab and a system notification in a background one.
  */
@@ -75,7 +75,7 @@ function readClaims(storage: Pick<Storage, "getItem">): Record<string, number> {
   }
 }
 
-// Subject ids are unique within an environment only: every server has a `digest:<date>`.
+// Subject ids are unique within an environment only.
 const claimKey = (environmentId: string, id: string) => `${environmentId}/${id}`;
 
 const claimLive = (at: unknown, nowMs: number): boolean =>

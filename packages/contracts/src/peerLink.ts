@@ -118,7 +118,21 @@ export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/ite
  * for the link's session of a server that counts every environment's for the app icon.
  */
 export const PEER_LINK_NEEDS_YOU_ROUTE = "/api/links/needs-you";
-export const PeerLinkNeedsYouThreads = Schema.Struct({ threadIds: Schema.Array(ThreadId) });
+export const PeerLinkNeedsYouThreads = Schema.Struct({
+  threadIds: Schema.Array(ThreadId),
+  /** What each waits for, for the morning summary. Absent on servers built before it. */
+  threads: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: ThreadId,
+        title: Schema.String,
+        text: Schema.String,
+        /** Epoch milliseconds. */
+        since: Schema.NullOr(Schema.Number),
+      }),
+    ),
+  ),
+});
 export type PeerLinkNeedsYouThreads = typeof PeerLinkNeedsYouThreads.Type;
 
 /** A thread on a linked environment, as a client of this environment names it. */

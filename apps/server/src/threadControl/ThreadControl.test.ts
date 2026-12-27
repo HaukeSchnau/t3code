@@ -35,6 +35,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ApnsProvider from "../agentAwareness/ApnsProvider.ts";
 import * as ThreadControl from "./ThreadControl.ts";
 
 const environmentId = EnvironmentId.make("environment:thread-control");
@@ -340,6 +341,49 @@ it.effect("sends a reply to an idle thread as its next message, once per reply i
       [["user", "Run the tests first", "mobile"]],
     );
     assert.equal(runs.length, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("delivers a reply from each alert that took the thread's one notification", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:one-notification");
+    yield* createThread(threadId);
+    const askId = ThreadAskId.make("page:render-1");
+    yield* orchestrator.dispatch({
+      type: "thread.ask.raise",
+      commandId: CommandId.make("raise"),
+      threadId,
+      askId,
+      source: { type: "page", renderId: "render-1" },
+      text: "Approve the npm release?",
+    });
+    // The phone names a reply by its notification, which all of a thread's alerts share.
+    const from = (subjectId: string) => {
+      const { askId: token } = ApnsProvider.makeNotificationPayload({
+        title: "",
+        body: "",
+        environmentId: "environment",
+        threadId,
+        deepLink: "/",
+        subjectId,
+      });
+      return { threadId, replyId: "thread-notification", text: "Go on", askId: token };
+    };
+    for (const subjectId of ["run:one", "run:two", `remind:ask:${askId}`]) {
+      assert.deepEqual(yield* control.reply(from(subjectId)), { outcome: "sent" });
+      assert.deepEqual(yield* control.reply(from(subjectId)), { outcome: "already_delivered" });
+    }
+    const { messages, thread } = yield* projection(threadId);
+    assert.sameDeepMembers(
+      messages.map((message) => (message.context?.records ?? []).map((record) => record.kind)),
+      [[], [], ["ask"]],
+    );
+    assert.deepEqual(
+      thread.asks?.map((ask) => ask.status),
+      ["answered"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

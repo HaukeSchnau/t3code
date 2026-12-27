@@ -1,7 +1,7 @@
 // Fork: notification replies and the Apple Watch. See patches/notification-replies.md and
 // patches/apple-watch.md.
 import { AskReplyContextRecord } from "@t3tools/contracts/composerContext";
-import { CommandId, MessageId, type ThreadAskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, ThreadAskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2UserInputQuestion,
@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { askOfAlertReply } from "../agentAwareness/ApnsProvider.ts";
 import { type NeedsYouThread, needsYouThreads } from "../agentAwareness/needsYouRules.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -67,8 +68,8 @@ export class ThreadControl extends Context.Service<
       readonly threadId: ThreadId;
       readonly replyId: string;
       readonly text: string;
-      /** The ask whose notification the reply came from, and the decision it showed. */
-      readonly askId?: ThreadAskId | undefined;
+      /** The alert the reply came from (`askOfAlertReply`), and the decision it showed. */
+      readonly askId?: string | undefined;
       readonly askText?: string | undefined;
     }) => Effect.Effect<ThreadReplyResult, DispatchError>;
     /** Stops the thread the way the app's Stop button does. */
@@ -113,9 +114,14 @@ function phaseRank(phase: Phase): number {
 const UNKNOWN_ASK_TEXT = "An earlier ask";
 const isAskReply = Schema.is(AskReplyContextRecord);
 
-/** Retries of one reply share these ids, which makes them idempotent. */
-const threadReplyCommandId = (replyId: string) => CommandId.make(`thread-reply:${replyId}`);
-const threadReplyMessageId = (replyId: string) => MessageId.make(`thread-reply:${replyId}`);
+/**
+ * Retries of one reply share this id, which makes them idempotent. The phone's `replyId` is its
+ * notification's, which all of a thread's alerts share, so the alert it came from is part of it.
+ */
+const threadReplyId = (input: { readonly replyId: string; readonly askId?: string | undefined }) =>
+  input.askId === undefined
+    ? `thread-reply:${input.replyId}`
+    : `thread-reply:${input.replyId}:${input.askId}`;
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -191,8 +197,10 @@ const make = Effect.gen(function* () {
 
   const reply: ThreadControl["Service"]["reply"] = Effect.fn("ThreadControl.reply")(
     function* (input) {
-      const commandId = threadReplyCommandId(input.replyId);
-      const messageId = threadReplyMessageId(input.replyId);
+      const commandId = CommandId.make(threadReplyId(input));
+      const messageId = MessageId.make(threadReplyId(input));
+      const answers = input.askId === undefined ? undefined : askOfAlertReply(input.askId);
+      const askId = answers === undefined ? undefined : ThreadAskId.make(answers);
       // A retry after a lost response finds the first attempt's receipt. This check comes first
       // because the answered question is gone by now, so planning again would decide differently.
       const receipt = yield* receipts.getByCommandId(commandId);
@@ -206,7 +214,7 @@ const make = Effect.gen(function* () {
       const shell = yield* readShell(input.threadId);
       // A reply from an ask's notification answers that ask, never a question or approval that
       // came up since. Older apps send no ask, and their replies are routed as before.
-      if (input.askId === undefined) {
+      if (askId === undefined) {
         const pending = yield* pendingReplyTarget(shell);
         if (pending.kind === "approval") {
           return { outcome: "rejected", reason: "approval_pending" } as const;
@@ -233,16 +241,16 @@ const make = Effect.gen(function* () {
       // The record quotes the decision the notification showed, so a reply to a page's ask whose
       // line changed since answers the earlier decision; older apps send no line.
       const asked =
-        input.askId === undefined
+        askId === undefined
           ? undefined
           : (yield* threads.getThreadRecords(shell.id, [])).thread.asks?.find(
-              (candidate) => candidate.id === input.askId,
+              (candidate) => candidate.id === askId,
             );
       const message =
-        input.askId === undefined
+        askId === undefined
           ? { text: input.text }
           : askReplyMessage(
-              { id: input.askId, text: input.askText ?? asked?.text ?? UNKNOWN_ASK_TEXT },
+              { id: askId, text: input.askText ?? asked?.text ?? UNKNOWN_ASK_TEXT },
               input.text,
             );
       // Queues behind a running turn, or starts one when the thread is idle.
@@ -350,7 +358,7 @@ export function buildThreadGlanceList(input: {
 }): ThreadGlanceList {
   const projectsById = new Map(input.projects.map((project) => [project.id, project]));
   // The app icon count's rule: child requests wait on their parent, guests' messages count, and
-  // a snoozed thread's wait shows again when the snooze ends.
+  // a snoozed thread's wait shows again when the snooze ends. One in Older is left out.
   const needs = new Map(
     needsYouThreads(input.threads, input.nowMs).map((entry) => [entry.shell.id, entry]),
   );
@@ -359,7 +367,7 @@ export function buildThreadGlanceList(input: {
     if (!project || thread.archivedAt !== null) return [];
     const state = projectThreadAwarenessV2({ environmentId: input.environmentId, project, thread });
     const entry = needs.get(thread.id);
-    if (entry?.need != null && entry.snoozed) return [];
+    if (entry?.need != null && (entry.snoozed || entry.older)) return [];
     const phase = needPhase(entry, state?.phase);
     if (phase === undefined) return [];
     if (

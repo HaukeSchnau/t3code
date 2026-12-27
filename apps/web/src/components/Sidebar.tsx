@@ -42,6 +42,8 @@ import {
   isThreadWorking,
   sortThreadsByNeed,
   threadNeedLabel,
+  needsYouIsOlder,
+  splitOlderNeeds,
   threadNeedsYou,
   shownAsk,
 } from "@t3tools/client-runtime/state/thread-inbox";
@@ -235,6 +237,7 @@ import {
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarThreadKeyAtY,
+  isNeedsYouSection,
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
@@ -460,6 +463,7 @@ const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const NEEDS_YOU_SHELF_EXPANDED_KEY = "t3code:sidebar:needs-you-expanded";
+const OLDER_SHELF_EXPANDED_KEY = "t3code:sidebar:older-expanded";
 
 const inboxReturns = createInboxReturnTracker();
 const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
@@ -631,6 +635,11 @@ function useSidebarThreads(input: {
     true,
     Schema.Boolean,
   );
+  const [olderShelfExpanded, setOlderShelfExpanded] = useLocalStorage(
+    OLDER_SHELF_EXPANDED_KEY,
+    false,
+    Schema.Boolean,
+  );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -662,6 +671,7 @@ function useSidebarThreads(input: {
 
   const {
     needsYouThreads,
+    olderThreads,
     pinnedThreads,
     activeThreads,
     workingThreads,
@@ -704,6 +714,10 @@ function useSidebarThreads(input: {
   const visibleNeedsYouThreads = needsYouShelfExpanded
     ? needsYouThreads
     : routeThreadOnly(needsYouThreads, routeRowThreadKey);
+  const visibleOlderThreads =
+    needsYouShelfExpanded && olderShelfExpanded
+      ? olderThreads
+      : routeThreadOnly(olderThreads, routeRowThreadKey);
   const projectFolders =
     folderGroups === null
       ? null
@@ -733,6 +747,7 @@ function useSidebarThreads(input: {
         });
   const orderedThreads = [
     ...visibleNeedsYouThreads,
+    ...visibleOlderThreads,
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
@@ -744,6 +759,7 @@ function useSidebarThreads(input: {
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [needsYouThreads, "needs-you"],
+    [olderThreads, "older"],
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
     [workingThreads, "working"],
@@ -761,6 +777,7 @@ function useSidebarThreads(input: {
         ? partition.searchableThreads
         : [
             ...needsYouThreads,
+            ...olderThreads,
             ...pinnedThreads,
             ...activeThreads,
             ...workingThreads,
@@ -785,6 +802,8 @@ function useSidebarThreads(input: {
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     needsYouShelfExpanded,
     toggleNeedsYouShelf: () => setNeedsYouShelfExpanded((value) => !value),
+    olderShelfExpanded,
+    toggleOlderShelf: () => setOlderShelfExpanded((value) => !value),
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -800,6 +819,7 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     visibleNeedsYouThreads,
+    visibleOlderThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
@@ -841,7 +861,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       !effectiveSnoozed(thread, { now: preciseNow });
     (listsAsNeedsYou ? needsYou : rest).push(thread);
   }
-  const needsYouThreads = sortThreadsByNeed(needsYou);
+  const { recent: needsYouThreads, older: olderThreads } = splitOlderNeeds(
+    sortThreadsByNeed(needsYou),
+    { now: preciseNow },
+  );
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
     threads: rest,
@@ -924,6 +947,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   });
   return {
     needsYouThreads,
+    olderThreads,
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? partition.pinnedThreads
@@ -945,7 +969,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     visibleThreads: visible,
-    searchableThreads: [...needsYouThreads, ...partition.searchableThreads],
+    searchableThreads: [...needsYouThreads, ...olderThreads, ...partition.searchableThreads],
     snoozeNow: preciseNow,
     inboxReturnAt: inboxObservation.returnedAt,
   };
@@ -1724,6 +1748,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const {
     needsYouThreads,
+    olderThreads,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -1749,6 +1774,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     needsYouShelfExpanded,
     toggleNeedsYouShelf,
+    olderShelfExpanded,
+    toggleOlderShelf,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -1756,6 +1783,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleSnoozedThreads,
     visibleWorkingThreads,
     visibleNeedsYouThreads,
+    visibleOlderThreads,
     orderedThreadKeys: allOrderedThreadKeys,
     threadByKey,
     settledThreadKeys,
@@ -1801,7 +1829,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   const pinnedByGroup = pinnedThreadsByGroup(threads);
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
-    outline.section === "needs-you"
+    isNeedsYouSection(outline.section)
       ? outline.members
       : threadGroupPinTargets(
           { section: outline.section, groupId: outline.group.id },
@@ -2439,7 +2467,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders !== null ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working" ||
-    dragState?.activeSection === "needs-you";
+    isNeedsYouSection(dragState?.activeSection);
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
@@ -2858,6 +2886,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showThreadList &&
     !hasProjectFolders &&
     needsYouThreads.length +
+      olderThreads.length +
       pinnedThreads.length +
       activeThreads.length +
       workingThreads.length +
@@ -2901,6 +2930,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !hasProjectFolders &&
       needsYouThreads.length +
+        olderThreads.length +
         pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -2911,9 +2941,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return [];
     }
     const items: SidebarListItem[] = [];
-    if (needsYouThreads.length > 0) {
+    if (needsYouThreads.length + olderThreads.length > 0) {
       items.push({ kind: "marker", marker: "needs-you-header" });
       items.push(...rowsOf(visibleNeedsYouThreads, "needs-you"));
+      if (olderThreads.length > 0 && needsYouShelfExpanded) {
+        items.push({ kind: "marker", marker: "older-header" });
+      }
+      items.push(...rowsOf(visibleOlderThreads, "older"));
     }
     items.push({ kind: "marker", marker: "pinned-header" });
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
@@ -4163,7 +4197,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     : null;
 
-  // Counted as the Needs you shelf lists them: a snooze outranks a need.
+  // Counted as the Needs you header counts them: a snooze outranks a need, and Older is left out.
   const worldLenses = buildWorldLenses({
     filing: worldFiling,
     groups: projectGroups,
@@ -4172,7 +4206,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? []
         : filterVisibleThreadListThreads(threads, { delegatedUnderParent }).filter(
             (thread) =>
-              threadNeedsYou(thread) !== null && !effectiveSnoozed(thread, { now: snoozeNow }),
+              threadNeedsYou(thread) !== null &&
+              !effectiveSnoozed(thread, { now: snoozeNow }) &&
+              !needsYouIsOlder(thread, { now: snoozeNow }),
           ),
   });
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
@@ -4501,11 +4537,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
-                        section === "needs-you" ||
+                        isNeedsYouSection(section) ||
                         section === "active" ||
                         section === "pinned" ||
                         section === "working";
-                      const need = section === "needs-you" ? threadNeedsYou(thread) : null;
+                      const need = isNeedsYouSection(section) ? threadNeedsYou(thread) : null;
                       const folderRow =
                         typeof folderOrGhost === "string" ? folderOrGhost : undefined;
                       const outline = outlines.get(threadKey);
@@ -4553,7 +4589,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           navigationParent={
                             outline?.id ??
                             folderRow ??
-                            (section === "needs-you" ||
+                            (isNeedsYouSection(section) ||
                             section === "working" ||
                             section === "snoozed" ||
                             section === "settled"
@@ -4858,6 +4894,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
+                        case "older-header":
+                          items.push(
+                            <SidebarSectionHeader
+                              key="older-shelf-header"
+                              marker="older-header"
+                              className="ms-2"
+                              label={gt({ context: "questions unanswered for a week" })`Older`}
+                              count={olderThreads.length}
+                              toggle={{
+                                expanded: olderShelfExpanded,
+                                onToggle: toggleOlderShelf,
+                              }}
+                            />,
+                          );
+                          break;
                         case "pinned-header":
                           items.push(
                             <SidebarDragBoundary
@@ -4866,7 +4917,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Pinned`}
                               visible={from !== null}
                               isDropTarget={dragTargetSection === "pinned"}
-                              rule={needsYouThreads.length > 0}
+                              rule={needsYouThreads.length + olderThreads.length > 0}
                             />,
                           );
                           break;

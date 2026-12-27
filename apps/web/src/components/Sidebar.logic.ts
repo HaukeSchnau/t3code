@@ -45,7 +45,11 @@ import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activit
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
 import { placementWaitOf } from "@t3tools/client-runtime/state/placement-wait";
-import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  type NeedsYouAgeInput,
+  needsYouOlderAt,
+  threadNeedsYou,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
@@ -143,20 +147,23 @@ export function setFileDragActive(setActive: (active: boolean) => void, active: 
 }
 
 /**
- * A clock that advances exactly when a snooze wake time passes, so a woken
- * thread leaves the shelf on time without a per-second clock.
+ * A clock that advances exactly when a snooze wake time or a question's week
+ * passes, so a woken thread leaves the shelf, and one with only old questions
+ * moves to Older, on time without a per-second clock.
  */
-export function useSnoozeWakeClock(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null | undefined }>,
-): number {
+export function useSnoozeWakeClock(threads: ReadonlyArray<NeedsYouAgeInput>): number {
   const [clockMs, setClockMs] = React.useState(() => Date.now());
   const wakeTimes: number[] = [];
   let nextWakeAt: number | null = null;
   for (const thread of threads) {
-    const wakeAt = thread.snoozedUntil == null ? Number.NaN : Date.parse(thread.snoozedUntil);
-    if (!(wakeAt > clockMs)) continue;
-    wakeTimes.push(wakeAt);
-    if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
+    for (const wakeAt of [
+      thread.snoozedUntil == null ? Number.NaN : Date.parse(thread.snoozedUntil),
+      needsYouOlderAt(thread) ?? Number.NaN,
+    ]) {
+      if (!(wakeAt > clockMs)) continue;
+      wakeTimes.push(wakeAt);
+      if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
+    }
   }
   const woke = useDeadlinePassed(nextWakeAt);
   // Advancing to the latest wake that has passed skips every wake that elapsed
@@ -206,12 +213,17 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 // Snoozed rows cannot accept drops without a wake time. Working and Needs you rows only drag out
 // as chat context: a thread leaves Needs you when its need ends, not when it moves.
 
-export type SidebarSection = "needs-you" | ThreadListSection;
+export type SidebarSection = "needs-you" | "older" | ThreadListSection;
+
+/** Needs you and its "Older" group, whose rows wait on the user and have no order to change. */
+export const isNeedsYouSection = (section: SidebarSection | null | undefined) =>
+  section === "needs-you" || section === "older";
 
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =
   | "needs-you-header"
+  | "older-header"
   | "pinned-header"
   | "active-placeholder"
   | "settled-placeholder"
@@ -254,6 +266,7 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
     const item = items[i]!;
     if (item.kind !== "marker") continue;
     if (item.marker === "needs-you-header") section = "needs-you";
+    else if (item.marker === "older-header") section = "older";
     else if (item.marker === "pinned-header") section = "pinned";
     else if (item.marker === "pinned-divider") section = "active";
     else if (item.marker === "working-header") section = "working";
@@ -333,7 +346,7 @@ export function resolveSidebarDropTarget(
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
   const section = sectionAtSidebarSlot(moved, at);
-  if (section === "needs-you" || section === "working" || section === "snoozed") return null;
+  if (isNeedsYouSection(section) || section === "working" || section === "snoozed") return null;
   if (active.kind === "group" && (section !== active.section || section === "settled")) return null;
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
@@ -344,6 +357,7 @@ export function resolveSidebarDropTarget(
   for (const item of moved) {
     if (item.kind === "marker") {
       if (item.marker === "needs-you-header") currentSection = "needs-you";
+      else if (item.marker === "older-header") currentSection = "older";
       else if (item.marker === "pinned-header") currentSection = "pinned";
       else if (item.marker === "pinned-divider") currentSection = "active";
       else if (
@@ -476,7 +490,7 @@ export function resolveSidebarDropVerb(
   from: SidebarSection,
   to: SidebarSection | null,
 ): SidebarDropVerb | null {
-  if (to === null || to === from || to === "needs-you" || to === "working" || to === "snoozed") {
+  if (to === null || to === from || isNeedsYouSection(to) || to === "working" || to === "snoozed") {
     return null;
   }
   if (to === "pinned") return "pin";
@@ -609,7 +623,7 @@ export function planSidebarThreadDrop(input: {
   } = input;
   // An unpinned member of a pinned group has a section other than its row's. Without this, a
   // drop back on its own place would pin it.
-  if (activeSection === "working" || activeSection === "needs-you" || target.stays) {
+  if (activeSection === "working" || isNeedsYouSection(activeSection) || target.stays) {
     return { kind: "none" };
   }
   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {

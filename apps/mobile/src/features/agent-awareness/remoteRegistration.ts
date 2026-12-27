@@ -397,6 +397,8 @@ function registrationSignature(body: AgentAwarenessDeviceRegistrationInput): str
     body.preferences.notifyOnInput,
     body.preferences.notifyOnCompletion,
     body.preferences.notifyOnFailure,
+    // Travelling to another time zone registers again, the next time the app comes to the front.
+    JSON.stringify(body.preferences.quietHours),
   ].join("|");
 }
 

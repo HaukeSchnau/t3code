@@ -1,5 +1,5 @@
 import { AppIconBadge } from "@t3tools/contracts/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PEER_LINK_NEEDS_YOU_ROUTE,
   type PeerLinkError,
@@ -29,7 +29,7 @@ const LINKED_NEEDS_YOU_POLL_INTERVAL = Duration.seconds(30);
 /** What each environment last said, so a restart here keeps the threads of one that sleeps. */
 const LAST_READS_SECRET = "needs-you-linked-threads-v1";
 const LastRead = Schema.Struct({
-  threadIds: Schema.Array(ThreadId),
+  ...PeerLinkNeedsYouThreads.fields,
   appIconBadge: Schema.optional(AppIconBadge),
 });
 type LastRead = typeof LastRead.Type;
@@ -46,13 +46,22 @@ export const route = HttpRouter.add(
     const session = yield* LinkThreadHttp.admitLinkSession;
     if (HttpServerResponse.isHttpServerResponse(session)) return session;
     const awareness = yield* LocalAgentAwareness.LocalAgentAwareness;
-    const threadIds = yield* awareness.ownNeedsYouThreads;
+    const threads = yield* awareness.ownNeedsYouThreads;
     // Not counted yet after a start: the reader keeps what it had.
-    if (threadIds === null) return LinkThreadHttp.refusal(503, "not_counted");
+    if (threads === null) return LinkThreadHttp.refusal(503, "not_counted");
     return LinkThreadHttp.withLinkExpiry(
-      HttpServerResponse.jsonUnsafe({ threadIds } satisfies PeerLinkNeedsYouThreads, {
-        headers: LinkThreadHttp.NO_STORE,
-      }),
+      HttpServerResponse.jsonUnsafe(
+        {
+          threadIds: threads.map((thread) => thread.id),
+          threads: threads.map(({ id, title = "", text = "", since = null }) => ({
+            id,
+            title,
+            text,
+            since,
+          })),
+        } satisfies PeerLinkNeedsYouThreads,
+        { headers: LinkThreadHttp.NO_STORE },
+      ),
       session.linkExpiresAt,
     );
   }),
@@ -88,7 +97,14 @@ export const makePoll = Effect.gen(function* () {
   const reads = new Map<string, LastRead>(Object.entries(stored));
   const publish = Effect.suspend(() =>
     awareness.setLinkedNeedsYouThreads(
-      new Set([...reads.values()].flatMap((entry) => entry.threadIds)),
+      [...reads].flatMap(([environmentId, entry]) => {
+        const known = new Map(entry.threads?.map((thread) => [thread.id, thread]));
+        return entry.threadIds.map((id) => ({
+          ...known.get(id),
+          id,
+          environmentId: EnvironmentId.make(environmentId),
+        }));
+      }),
     ),
   );
   // Before the first read, which waits on environments that sleep.
@@ -131,7 +147,7 @@ export const makePoll = Effect.gen(function* () {
     );
     if (Option.isSome(renewed)) yield* links.recordExpiry(environmentId, renewed.value);
     const body = yield* response.json.pipe(Effect.timeout(timeout), Effect.flatMap(decodeThreads));
-    return { threadIds: body.threadIds, appIconBadge: link.capabilities.appIconBadge };
+    return { ...body, appIconBadge: link.capabilities.appIconBadge };
   });
 
   return Effect.gen(function* () {
@@ -172,7 +188,8 @@ export const makePoll = Effect.gen(function* () {
         return (
           previous === undefined ||
           previous.appIconBadge !== entry.appIconBadge ||
-          previous.threadIds.join("|") !== entry.threadIds.join("|")
+          previous.threadIds.join("|") !== entry.threadIds.join("|") ||
+          JSON.stringify(previous.threads) !== JSON.stringify(entry.threads)
         );
       });
     if (!changed) return;

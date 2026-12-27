@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, ThreadAskId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { THREAD_ASK_TEXT_MAX_LENGTH } from "./threadAsks.ts";
 import {
   RelayAgentActivitySnapshotResponse,
@@ -34,8 +34,11 @@ export class AgentAwarenessServiceError extends Schema.TaggedError<AgentAwarenes
 export const ThreadReplyInput = Schema.Struct({
   replyId: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
-  /** The ask whose notification the reply came from; older apps leave it out. */
-  askId: Schema.optional(ThreadAskId),
+  /**
+   * The alert the reply came from, as its notification named it. The field keeps the name it had
+   * when only an ask's alert carried one, because installed apps send it back under that name.
+   */
+  askId: Schema.optional(TrimmedNonEmptyString),
   /** That notification's whole question: the reply answers the ask only while it asks this. */
   askText: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH))),
 });

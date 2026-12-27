@@ -27,8 +27,9 @@ export type NeedsYouSubjectKind = typeof NeedsYouSubjectKind.Type;
 
 /**
  * Something that alerts once, recorded by the server from a committed event (a run's end, an ask,
- * a request, a guest's message) or from a schedule (a reminder, the evening digest). Every client
- * presents the same subjects (patches/needs-you.md).
+ * a request, a guest's message) or from a schedule (a reminder). Every client presents the same
+ * subjects, a thread's in the one place its notification has (patches/needs-you.md). Only servers
+ * from before the morning summary send a `digest`, which clients ignore: each makes its own.
  */
 export const NeedsYouSubject = Schema.Struct({
   /**

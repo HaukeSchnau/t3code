@@ -118,6 +118,7 @@ import {
   formatNextScheduledTaskRun,
   formatScheduledTaskInterval,
 } from "./scheduledTaskPresentation";
+import { formatTimeOfDay, pickedTimeOfDay, timeOfDayPickerValue } from "./timeOfDay";
 
 type ScheduledTaskRoutes = {
   SettingsScheduledTaskNew: undefined;
@@ -154,42 +155,19 @@ function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay);
+  const time = formatTimeOfDay(task.schedule.timeOfDay);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-function formatTime(value: string): string {
-  const [hours, minutes] = value.split(":").map(Number);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
-}
-
 function formatRunAtDate(value: Date): string {
   return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 }
 
 function formatRunAtTime(value: Date): string {
   return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function timePickerValue(value: string): Date {
-  const [hours, minutes] = value.split(":").map(Number);
-  // Native pickers read local hours, and 2000-01-01 has no DST change in any zone, unlike today.
-  const time = new Date(2000, 0, 1);
-  time.setHours(
-    Number.isInteger(hours) ? (hours ?? 9) : 9,
-    Number.isInteger(minutes) ? (minutes ?? 0) : 0,
-    0,
-    0,
-  );
-  return time;
 }
 
 function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
@@ -1210,8 +1188,8 @@ function TaskForm({
                 accessibilityRole="button"
                 accessibilityLabel={
                   runAtZone
-                    ? gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }} ${{ zone: runAtZone }}`
-                    : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }}`
+                    ? gt`Time, ${{ time: formatTimeOfDay(draft.schedule.timeOfDay) }} ${{ zone: runAtZone }}`
+                    : gt`Time, ${{ time: formatTimeOfDay(draft.schedule.timeOfDay) }}`
                 }
                 onPress={() => setTimePickerOpen((open) => !open)}
                 className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
@@ -1223,7 +1201,7 @@ function TaskForm({
                   textRole="footnote"
                   className="min-w-0 flex-1 text-right text-foreground-muted"
                 >
-                  {formatTime(draft.schedule.timeOfDay)}
+                  {formatTimeOfDay(draft.schedule.timeOfDay)}
                   {runAtZone ? ` ${runAtZone}` : ""}
                 </Text>
                 <SymbolView
@@ -1235,13 +1213,13 @@ function TaskForm({
               </Pressable>
               {timePickerOpen ? (
                 <DateTimePicker
-                  value={timePickerValue(draft.schedule.timeOfDay)}
+                  value={timeOfDayPickerValue(draft.schedule.timeOfDay)}
                   mode="time"
                   display={Platform.OS === "ios" ? "spinner" : "default"}
                   onDismiss={() => setTimePickerOpen(false)}
                   onValueChange={(_, selected) => {
                     if (Platform.OS === "android") setTimePickerOpen(false);
-                    const timeOfDay = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
+                    const timeOfDay = pickedTimeOfDay(selected);
                     setDraft((current) => ({
                       ...current,
                       schedule: { ...current.schedule, timeOfDay },

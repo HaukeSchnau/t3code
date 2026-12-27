@@ -7868,6 +7868,10 @@
   "47a0371586d4d8f4": "Couldn't finish enabling Live Activities",
   "83eb30a275cff000": "The paired server could not accept this device. Check its APNs provider configuration.",
   "c5fdd7974f6ebc08": ["Notification permission is controlled by the operating system. Open Settings to disable notifications for ", ["product"], "."],
+  "613af07c8a76e2ec": "방해 금지 시간",
+  "d129f9bd7d735060": "알림이 없습니다. 끝나면 아직 기다리는 항목을 알림 하나로 알려 줍니다.",
+  "282539241f54b03b": "시작",
+  "ccdb8645a955f7b6": "끝",
   "afb8cec3c2a90a43": "Pick a date and time",
   "63e860bdcb99d18d": "A one-time task needs a date and time to run.",
   "9822e4486d1ca796": [["schedule"], " · ", ["paused"]],
@@ -8105,5 +8109,9 @@
   "c7e7a60e39f91c7d": "삭제",
   "de85710c3563ef6c": "이 페이지의 최신 버전을 불러올 수 없습니다.",
   "9f51827352b625c7": "모니터링 중",
-  "0f70597e6d37f416": "병합됨"
+  "0f70597e6d37f416": "병합됨",
+  "55c8005560fa0856": "오래된 항목",
+  "65e5bc2dc557480b": [["count", "plural", { "other": ["오래된 질문이 있는 스레드 ", ["count"], "개"] }]],
+  "23ec020ec5f6de0a": "오래된 질문을 접습니다.",
+  "5a6e84b897e87795": "오래된 질문을 펼칩니다."
 }

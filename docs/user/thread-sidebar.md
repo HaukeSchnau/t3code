@@ -95,6 +95,10 @@ ends the one question you see there; when the agent asked more, the next one tak
 Settling a thread ends all it asked, but tells the agent nothing. A later turn that ends without a question leaves an earlier one
 open.
 
+A question nobody answered for a week moves to **Older**, a folded group at the end of
+**Needs you**. It stays open until you answer or skip it, and it no longer counts in the numbers
+below. A new question in the thread brings it back up.
+
 A snoozed thread leaves **Needs you** until it wakes, and wakes early when an agent asks something
 new.
 
@@ -110,8 +114,11 @@ scheduled task started end quietly. They leave the thread where it was in the li
 If you settled the thread, any of them brings it back without a sound, so you see what happened
 next. A snoozed thread notifies you only of what wakes it.
 
-An hour after an agent started waiting on you, you get one reminder, and at 7 pm in the server's
-time zone one notification says how many threads still need you. Each browser shows each
+A thread has one notification, which changes when more happens in it. An hour after an agent started
+waiting on you, you get one reminder. From 22:00 to 08:00 nothing makes a sound or shows a system
+notification; if T3 is open when that ends, one notification says what still waits. In-app toasts
+still show while you use T3. Change these **Quiet hours** or switch them off under
+**Notifications** in Settings, on each device. Each browser shows each
 notification once, in one window, also after a reload or with several tabs open. Choose how you are
 notified under **Notifications** in Settings.
 
@@ -121,7 +128,7 @@ Triage goes through **Needs you** one thread at a time, the one waiting longest 
 **Triage** in the section's header, **Triage what needs you** in the command palette, or `mod+shift+y`
 in the desktop app (`ctrl+shift+y` in a browser on macOS, `alt+shift+y` in other browsers). On iOS
 and Android, tap **Triage** in the header or find it in the command palette. Triage shows the
-threads that **Needs you** lists: it follows the thread list's project filter, and on iOS and
+threads that **Needs you** lists, those in **Older** last: it follows the thread list's project filter, and on iOS and
 Android also its environment filter.
 
 Each card shows the thread's project and title, how long it has waited, what it needs from you with

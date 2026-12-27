@@ -43,8 +43,14 @@ export function triageDeckThreads(input: {
     searchQuery: "",
     now,
     needsYouSection: true,
+    // Dealt last, also while the list keeps them folded.
+    olderShelfExpanded: true,
   });
-  const listed = new Set(layout.items.slice(0, layout.needsYouCount).map((item) => item.thread));
+  const listed = new Set(
+    layout.items
+      .slice(0, layout.needsYouCount + layout.listedOlderCount)
+      .map((item) => item.thread),
+  );
   const included = (thread: EnvironmentThreadShell) =>
     thread.environmentId === input.include?.environmentId && thread.id === input.include.threadId;
   return needsYouDeckThreads(threads, {

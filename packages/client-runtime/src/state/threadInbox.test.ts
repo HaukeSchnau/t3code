@@ -17,6 +17,7 @@ import {
   sortThreadsByNeed,
   threadNeedLabel,
   threadNeedsYou,
+  splitOlderNeeds,
   threadsNeedingYou,
 } from "./threadInbox.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -537,5 +538,21 @@ describe("threadNeedsYou", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["guest", "turn", "question", "page", "subagent", "guest-undated"]);
+    // A week on, only questions count as older. A snooze starts their week again, and one new
+    // question keeps its thread.
+    const fresh = shell("fresh", "2026-06-01T00:00:00.000Z", {
+      openAsks: [asks[0]!, { ...asks[1]!, raisedAt: "2026-06-08T12:00:00.000Z" }],
+    });
+    const later = { now: "2026-06-08T18:00:00.000Z" };
+    expect(threadsNeedingYou([...threads, snoozed, fresh], later).map(({ id }) => id)).toEqual([
+      "guest",
+      "fresh",
+      "snoozed",
+      "subagent",
+      "guest-undated",
+    ]);
+    expect(
+      splitOlderNeeds(sortThreadsByNeed([...threads, fresh]), later).older.map(({ id }) => id),
+    ).toEqual(["turn", "question", "page"]);
   });
 });

@@ -31,20 +31,22 @@ import {
   lostQuestionDetail,
   oldestOpenAsk,
   sortThreadsByNeed,
+  needsYouIsOlder,
+  splitOlderNeeds,
   threadNeedsYou,
 } from "./threadInbox.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
-import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
 
 /** How long the triage Snooze hides a thread. */
 export const TRIAGE_SNOOZE_MS = 60 * 60_000;
 
-type DeckThreadInput = Parameters<typeof threadNeedsYou>[0] &
-  ThreadSnoozeShell &
+type DeckThreadInput = Parameters<typeof needsYouIsOlder>[0] &
   Pick<EnvironmentThreadShell, "id" | "environmentId" | "updatedAt" | "archivedAt">;
 
 /**
- * The triage deck: the threads the client's Needs you section lists, in its order. `isListed` is
+ * The triage deck: the threads the client's Needs you section lists, in its order, those of its
+ * "Older" group last. `isListed` is
  * the list's own filter (its project or environment filter, subagents under their parent), and
  * `honorsSnooze` tells whether the list applies a thread's snooze, as the list decides it.
  */
@@ -56,15 +58,19 @@ export function needsYouDeckThreads<T extends DeckThreadInput>(
     readonly honorsSnooze: (thread: T) => boolean;
   },
 ): T[] {
-  return sortThreadsByNeed(
-    threads.filter(
-      (thread) =>
-        thread.archivedAt == null &&
-        options.isListed(thread) &&
-        !(options.honorsSnooze(thread) && effectiveSnoozed(thread, { now: options.now })) &&
-        threadNeedsYou(thread) !== null,
+  const { recent, older } = splitOlderNeeds(
+    sortThreadsByNeed(
+      threads.filter(
+        (thread) =>
+          thread.archivedAt == null &&
+          options.isListed(thread) &&
+          !(options.honorsSnooze(thread) && effectiveSnoozed(thread, { now: options.now })) &&
+          threadNeedsYou(thread) !== null,
+      ),
     ),
+    options,
   );
+  return [...recent, ...older];
 }
 
 export function needsYouDeckKey(thread: { readonly environmentId: string; readonly id: string }) {

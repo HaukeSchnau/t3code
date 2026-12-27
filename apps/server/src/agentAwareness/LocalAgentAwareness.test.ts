@@ -46,6 +46,8 @@ const registration = {
     notifyOnInput: true,
     notifyOnCompletion: true,
     notifyOnFailure: true,
+    // The test clock starts at midnight.
+    quietHours: { enabled: false, start: "22:00", end: "08:00", timeZone: "UTC" },
   },
 } satisfies RelayDeviceRegistrationRequest;
 
@@ -110,7 +112,7 @@ describe("local agent-awareness aggregation", () => {
 
   /** `count` threads that need the user, the first `count` of the same few. */
   const threads = (count: number, from = 0) =>
-    Array.from({ length: count }, (_, index) => ThreadId.make(`thread-${from + index}`));
+    Array.from({ length: count }, (_, index) => ({ id: ThreadId.make(`thread-${from + index}`) }));
 
   const makeAwareness = (
     apns: ApnsProvider.ApnsProvider["Service"],
@@ -586,7 +588,7 @@ describe("local agent-awareness aggregation", () => {
       yield* awareness.registerDevice(registration);
       yield* awareness.setNeedsYouThreads(threads(2));
       // Only a server set to sum counts what linked environments count.
-      yield* awareness.setLinkedNeedsYouThreads(new Set(threads(5, 10)));
+      yield* awareness.setLinkedNeedsYouThreads(threads(5, 10));
       yield* TestClock.adjust("3 seconds");
       yield* awareness.deliverAlert(alertTo("device-token"));
       expect(yield* Ref.get(badges)).toEqual(["device-token:2"]);
@@ -601,17 +603,69 @@ describe("local agent-awareness aggregation", () => {
       yield* awareness.registerDevice(registration);
       yield* awareness.setNeedsYouThreads(threads(1));
       // thread-0 moved here from a linked environment that still lists it while it sleeps.
-      yield* awareness.setLinkedNeedsYouThreads(new Set(threads(3)));
+      yield* awareness.setLinkedNeedsYouThreads(threads(3));
       yield* TestClock.adjust("3 seconds");
       expect(yield* Ref.get(badges)).toEqual(["device-token:3"]);
       expect((yield* awareness.getSnapshot).aggregate?.attentionCount).toBe(3);
       // Linked environments read this server's own threads.
       expect(yield* awareness.ownNeedsYouThreads).toEqual(threads(1));
-      yield* awareness.setLinkedNeedsYouThreads(new Set(threads(1, 1)));
+      yield* awareness.setLinkedNeedsYouThreads(threads(1, 1));
       yield* TestClock.adjust("3 seconds");
       yield* awareness.deliverAlert(alertTo("device-token"));
       expect(yield* Ref.get(badges)).toEqual(["device-token:3", "device-token:2"]);
       expect(yield* Ref.get(alerts)).toEqual(["device-token:2"]);
+    }),
+  );
+
+  it.effect("a phone's quiet hours hold every alert, and only the server that counts sums up", () =>
+    Effect.gen(function* () {
+      const quietHours = { enabled: true, start: "22:00", end: "08:00", timeZone: "Europe/Berlin" };
+      const phone = {
+        ...registration,
+        preferences: { ...registration.preferences, quietHours },
+      };
+      const at = (time: string) => Date.parse(`2026-12-28T${time}+01:00`);
+      for (const setting of ["sum", "none"] as const) {
+        const { apns, alerts } = yield* recordingApns;
+        const awareness = yield* makeAwareness(apns, setting);
+        yield* awareness.registerDevice(phone);
+        const send = (time: string, happenedAt = time) =>
+          Effect.gen(function* () {
+            yield* TestClock.setTime(at(time));
+            const { prepare } = alertTo("device-token");
+            const { push } = (yield* prepare)!;
+            return yield* awareness.deliverAlert({
+              token: "device-token",
+              prepare: Effect.succeed({ push: { ...push, at: at(happenedAt) }, silent: false }),
+            });
+          });
+        const alarm = () =>
+          awareness.deliverAlarm({
+            token: "device-token",
+            push: {
+              title: "Alerts are stuck",
+              body: "",
+              environmentId: "environment-1",
+              threadId: "",
+              deepLink: "/",
+              kind: "alarm",
+              collapseKey: "needs-you-stalled",
+            },
+          });
+        expect(yield* send("07:59:00")).toBe("gone");
+        expect(yield* alarm()).toBe("gone");
+        expect(yield* awareness.summaryTargets).toEqual([]);
+        // Raised in the night and read after it: the summary's, not its own alert's.
+        expect(yield* send("08:00:30", "07:59:30")).toBe("gone");
+        expect(yield* Ref.get(alerts)).toEqual([]);
+        expect(yield* awareness.summaryTargets).toEqual(
+          setting === "sum"
+            ? [{ deviceId: "device-1", token: "device-token", day: "2026-12-28" }]
+            : [],
+        );
+        expect(yield* alarm()).toBe("accepted");
+        expect(yield* send("21:59:00")).toBe("accepted");
+      }
     }),
   );
 

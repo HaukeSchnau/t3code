@@ -30,6 +30,9 @@ import {
   createInboxReturnTracker,
   sortThreadsByNeed,
   threadNeedLabel,
+  type NeedsYouAgeInput,
+  needsYouOlderAt,
+  splitOlderNeeds,
   threadNeedsYou,
 } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
@@ -398,7 +401,7 @@ export function nextSnoozeWakeAfter(
 
 // Outside search, the clock only changes list membership/order at snooze deadlines.
 export function threadListLayoutTime(input: {
-  readonly threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>;
+  readonly threads: ReadonlyArray<NeedsYouAgeInput>;
   readonly now: string;
   readonly searchQuery: string;
 }) {
@@ -407,12 +410,16 @@ export function threadListLayoutTime(input: {
   if (!Number.isFinite(nowMs)) return input.now;
   let previousWakeAt: number | undefined;
   let nextWakeAt: number | undefined;
+  const change = (at: number) => {
+    if (!Number.isFinite(at)) return;
+    if (at <= nowMs) previousWakeAt = Math.max(previousWakeAt ?? at, at);
+    else nextWakeAt = Math.min(nextWakeAt ?? at, at);
+  };
   for (const thread of input.threads) {
-    if (thread.snoozedUntil == null) continue;
-    const wakeAt = Date.parse(thread.snoozedUntil);
-    if (!Number.isFinite(wakeAt)) continue;
-    if (wakeAt <= nowMs) previousWakeAt = Math.max(previousWakeAt ?? wakeAt, wakeAt);
-    else nextWakeAt = Math.min(nextWakeAt ?? wakeAt, wakeAt);
+    if (thread.snoozedUntil != null) change(Date.parse(thread.snoozedUntil));
+    // A question's week ends without a thread change, too.
+    const olderAt = needsYouOlderAt(thread);
+    if (olderAt !== null) change(olderAt);
   }
   return new Date(previousWakeAt ?? (nextWakeAt === undefined ? 0 : nextWakeAt - 1)).toISOString();
 }
@@ -833,6 +840,9 @@ export interface ThreadListLayout {
   readonly hiddenSettledCount: number;
   /** The first items, under the Needs you header. */
   readonly needsYouCount: number;
+  /** The threads in Needs you's "Older" group, and how many of them the next items list. */
+  readonly olderCount: number;
+  readonly listedOlderCount: number;
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly workingCount: number;
@@ -884,6 +894,15 @@ export interface ThreadListNeedsYouSectionListItem {
   readonly type: "list-needs-you-section";
   readonly key: "list-needs-you-section";
   readonly count: number;
+}
+
+/** The folded group in Needs you for questions that waited a week. */
+export interface ThreadListOlderShelfListItem {
+  readonly type: "list-older-shelf";
+  readonly key: "list-older-shelf";
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
 }
 
 /** The rule that closes the Needs you section above the rest of the list. */
@@ -940,6 +959,7 @@ export type ThreadListRowItem<P extends ThreadListPendingTask = ThreadListPendin
   | ThreadListPendingListItem<P>
   | ThreadListNeedsYouSectionListItem
   | ThreadListNeedsYouEndListItem
+  | ThreadListOlderShelfListItem
   | ThreadListProjectFolderListItem
   | ThreadListProjectFolderMoreListItem
   | ThreadListWorkingShelfListItem
@@ -1071,6 +1091,13 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
       return previous.type === "list-needs-you-section" && previous.count === item.count;
     case "list-needs-you-end":
       return previous.type === "list-needs-you-end";
+    case "list-older-shelf":
+      return (
+        previous.type === "list-older-shelf" &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
     case "list-project-folder":
     case "list-project-folder-more":
       return projectFolderListItemsAreEqual(previous, item);
@@ -1156,6 +1183,9 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly items: ReadonlyArray<ThreadListItem>;
   readonly pendingTasks: ReadonlyArray<P>;
   readonly needsYouCount?: number;
+  readonly olderCount?: number;
+  readonly listedOlderCount?: number;
+  readonly olderShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListLayout["projectFolders"];
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
@@ -1237,6 +1267,8 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
   const shelfDisabled = input.shelfPreferencesLoading === true;
   const needsYouCount = input.needsYouCount ?? 0;
+  const olderCount = input.olderCount ?? 0;
+  const needsYouEnd = needsYouCount + (input.listedOlderCount ?? 0);
   const toGroupItem = (heading: ThreadListGroupHeading): ThreadListGroupListItem => ({
     type: "list-group",
     key: `list-${heading.key}`,
@@ -1253,7 +1285,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   // Folders list only the active section, whose rows have no headings.
   const pinnedEnd = folders?.[0]?.startIndex ?? activeEnd;
   const result: ThreadListRowItem<P>[] = [
-    ...(needsYouCount > 0
+    ...(needsYouCount + olderCount > 0
       ? [
           {
             type: "list-needs-you-section" as const,
@@ -1261,18 +1293,30 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
             count: needsYouCount,
           },
           ...threadItems.slice(0, needsYouCount),
+          ...(olderCount > 0
+            ? [
+                {
+                  type: "list-older-shelf" as const,
+                  key: "list-older-shelf" as const,
+                  count: olderCount,
+                  expanded: input.olderShelfExpanded === true,
+                  disabled: shelfDisabled,
+                },
+                ...threadItems.slice(needsYouCount, needsYouEnd),
+              ]
+            : []),
           { type: "list-needs-you-end" as const, key: "list-needs-you-end" as const },
         ]
       : []),
     ...pendingItems,
     ...(folders != null
       ? [
-          ...section(needsYouCount, pinnedEnd, ["pinned"]),
+          ...section(needsYouEnd, pinnedEnd, ["pinned"]),
           ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
             pinnedEnd,
           ),
         ]
-      : section(needsYouCount, activeEnd, ["pinned", "active"])),
+      : section(needsYouEnd, activeEnd, ["pinned", "active"])),
   ];
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
@@ -1391,6 +1435,8 @@ export function buildThreadListItems(input: {
   readonly toggledGroupKeys?: ReadonlySet<string>;
   /** Leads the list with the threads that need the user (patches/needs-you.md). */
   readonly needsYouSection?: boolean;
+  /** Lists the rows of Needs you's "Older" group, which starts folded. */
+  readonly olderShelfExpanded?: boolean;
   /** Puts the Needs you rows' labels in the user's language. */
   readonly messages?: M;
 }): ThreadListLayout {
@@ -1477,6 +1523,8 @@ export function buildThreadListItems(input: {
       })),
       hiddenSettledCount: 0,
       needsYouCount: 0,
+      olderCount: 0,
+      listedOlderCount: 0,
       listedSettledThreads: [],
       workingCount: 0,
       workingShelfHeaderIndex: null,
@@ -1516,7 +1564,18 @@ export function buildThreadListItems(input: {
   });
 
   const items: ThreadListItem[] = [];
-  for (const thread of sortThreadsByNeed<EnvironmentThreadShell>(partition.needsYouThreads)) {
+  const needs = splitOlderNeeds(
+    sortThreadsByNeed<EnvironmentThreadShell>(partition.needsYouThreads),
+    { now },
+  );
+  // A folded group keeps only the open thread, as the shelves do.
+  const listedOlder =
+    input.olderShelfExpanded === true
+      ? needs.older
+      : needs.older.filter(
+          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
+        );
+  for (const thread of [...needs.recent, ...listedOlder]) {
     items.push({
       thread,
       variant: "card",
@@ -1608,7 +1667,9 @@ export function buildThreadListItems(input: {
     items,
     projectFolders: folders,
     hiddenSettledCount: shelves.hiddenSettledCount,
-    needsYouCount: partition.needsYouThreads.length,
+    needsYouCount: needs.recent.length,
+    olderCount: needs.older.length,
+    listedOlderCount: listedOlder.length,
     listedSettledThreads: shelves.listedSettledThreads,
     workingCount: shelves.workingCount,
     workingShelfHeaderIndex,

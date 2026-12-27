@@ -15,6 +15,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { QuietHours } from "./quietHours.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import {
   RelayApproveHostRequestPayload,
@@ -52,6 +53,10 @@ export const RelayAgentAwarenessPreferences = Schema.Struct({
   notifyOnInput: Schema.Boolean,
   notifyOnCompletion: Schema.Boolean,
   notifyOnFailure: Schema.Boolean,
+  /** On the device's own clock. An app from before them leaves them out and gets the default. */
+  quietHours: Schema.optional(
+    Schema.Struct({ ...QuietHours.fields, timeZone: TrimmedNonEmptyString }),
+  ),
 });
 export type RelayAgentAwarenessPreferences = typeof RelayAgentAwarenessPreferences.Type;
 

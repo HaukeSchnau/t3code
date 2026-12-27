@@ -3,7 +3,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type RunId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   isKnownOrchestrationV2EventType,
@@ -40,6 +40,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as LocalAgentAwareness from "./LocalAgentAwareness.ts";
 import * as NeedsYouLedger from "./NeedsYouLedger.ts";
 import {
+  alertBody,
   announcesRunEnds,
   arrivedWith,
   askPushBody,
@@ -47,16 +48,17 @@ import {
   askReplacedFailure,
   childNeedsYouRequests,
   failedRunSubjectId,
-  DIGEST_LATE_MS,
-  dueNeedsYouDigest,
   isTopLevel,
   NEEDS_YOU_ALERT_WINDOW_MS,
+  needsYouSummary,
   needsYouThreads,
+  othersWaiting,
   reminderDueAt,
   requestOwner,
   standsForFailure,
   subjectOpenAsk,
   subjectVerdict,
+  threadDeepLink,
 } from "./needsYouRules.ts";
 
 const TICK_MS = 60_000;
@@ -267,7 +269,7 @@ export class NeedsYouNotifications extends Context.Service<
 /**
  * Alerts come from committed events, read in order from a durable cursor: a run's end (a run the
  * user started, or a failure), an ask, a request, a guest's message, each recorded once as a
- * subject. Current state decides only the count, schedules (reminders, the digest), when held
+ * subject. Current state decides only the count, schedules (reminders, the summary), when held
  * work frees a completion, and whether a subject still alerts right before each delivery.
  */
 export const make = Effect.gen(function* () {
@@ -311,10 +313,13 @@ export const make = Effect.gen(function* () {
 
   const recount = Effect.gen(function* () {
     const now = yield* nowMs;
-    const threadIds = needsYouThreads(shells.values(), now).flatMap((entry) =>
-      entry.need !== null && !entry.snoozed ? [entry.shell.id] : [],
+    yield* awareness.setNeedsYouThreads(
+      needsYouThreads(shells.values(), now).flatMap(({ shell, need, snoozed, older }) =>
+        need === null || snoozed || older
+          ? []
+          : [{ id: shell.id, title: shell.title, text: need.text, since: need.since }],
+      ),
     );
-    yield* awareness.setNeedsYouThreads(threadIds);
   });
 
   /** Whether the need behind a subject (or a reminder's need) is still open where it lives. */
@@ -371,7 +376,6 @@ export const make = Effect.gen(function* () {
     const now = yield* nowMs;
     const shell = knownShell === undefined ? yield* readShell(subject.threadId) : knownShell;
     if (shell === null) return { verdict: "drop" as const, shell, superseded: false };
-    if (subject.source === "digest") return { verdict: "alert" as const, shell, superseded: false };
     // An ask took the place of its run's completion; a lost question's ask took the place of the
     // failure it was raised for.
     const superseded =
@@ -857,56 +861,65 @@ export const make = Effect.gen(function* () {
     const decided = yield* Effect.forEach(due, ({ subject, shell }) =>
       decide(subject, shell).pipe(Effect.map((decision) => ({ subject, decision }))),
     );
-    yield* ledger.record({ subjects: decided, resolve: [] });
-  });
-
-  /** Today's digest once it is due, if anything needs the user. */
-  const recordDigest = Effect.fn("NeedsYouNotifications.recordDigest")(function* (now: number) {
-    const due = dueNeedsYouDigest(now);
-    if (due === null || now - due.dueAt > DIGEST_LATE_MS || (yield* ledger.has(due.id))) return;
-    const waiting = needsYouThreads(shells.values(), now).filter(
-      (entry) => entry.need !== null && !entry.snoozed,
-    );
-    const oldest = waiting.reduce<(typeof waiting)[number] | null>(
-      (current, entry) =>
-        current === null || (entry.need?.since ?? Infinity) < (current.need?.since ?? Infinity)
-          ? entry
-          : current,
-      null,
-    );
-    if (oldest === null) return;
     yield* ledger.record({
-      subjects: [
-        {
-          subject: {
-            id: due.id,
-            source: "digest",
-            kind: "digest",
-            threadId: oldest.shell.id,
-            sourceThreadId: oldest.shell.id,
-            at: due.dueAt,
-            text:
-              waiting.length === 1 ? "1 thread needs you" : `${waiting.length} threads need you`,
-          },
-          decision: {
-            state: "published",
-            tokens: (yield* awareness.alertTargets("digest")).map((target) => target.token),
-            quiet: false,
-          },
-        },
-      ],
+      // A thread reminds once for all that came due in it; its alert says how much more waits.
+      subjects: decided.map(({ subject, decision }, index) => ({
+        subject,
+        decision:
+          decision.state === "published" &&
+          decided
+            .slice(index + 1)
+            .some(
+              (later) =>
+                later.decision.state === "published" && later.subject.threadId === subject.threadId,
+            )
+            ? { state: "dropped" as const }
+            : decision,
+      })),
       resolve: [],
     });
   });
 
-  // Snoozes end, held work ends without an event (a closed watch), reminders and the digest come
+  /**
+   * One summary for each device whose quiet hours just ended, decided once a day: a need that
+   * starts after it alerts on its own.
+   */
+  const recordSummaries = Effect.gen(function* () {
+    const now = yield* nowMs;
+    for (const { deviceId, token, day } of yield* awareness.summaryTargets) {
+      const id = `digest:${day}:${deviceId}`;
+      if (yield* ledger.has(id)) continue;
+      const waits = (yield* awareness.waitingThreads).length > 0;
+      yield* ledger.record({
+        subjects: [
+          {
+            // It is about no one thread, which the ledger's columns ask for.
+            subject: {
+              id,
+              source: "digest",
+              kind: "digest",
+              threadId: ThreadId.make(id),
+              sourceThreadId: ThreadId.make(id),
+              at: now,
+            },
+            decision: waits
+              ? { state: "published", tokens: [token], quiet: false }
+              : { state: "dropped" },
+          },
+        ],
+        resolve: [],
+      });
+    }
+  });
+
+  // Snoozes end, held work ends without an event (a closed watch), reminders and summaries come
   // due, and failed deliveries are due again.
   const tick = Effect.gen(function* () {
     const now = yield* nowMs;
     yield* recount;
     yield* decideWaiting(true);
     yield* recordReminders(now);
-    yield* recordDigest(now);
+    yield* recordSummaries;
     yield* requestDelivery;
   });
 
@@ -926,41 +939,58 @@ export const make = Effect.gen(function* () {
       title: shell.title,
       environmentId,
       threadId: shell.id,
-      deepLink: `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(shell.id)}`,
+      deepLink: threadDeepLink(environmentId, shell.id),
       kind: subject.kind,
+      at: Math.max(subject.at, subject.heldUntil ?? 0),
+      subjectId: subject.id,
       ...(standsForFailure(subject) === true ? { standsForFailure: true as const } : {}),
-      collapseKey: subject.replaces ?? subject.id,
+      // A thread has one notification, also on the host it moves to.
+      collapseKey: `thread:${shell.id}`,
     };
     // A reply from the push answers this ask, so its options and why travel with it.
     const ask = subjectOpenAsk(subject.id, shell);
-    const asked = ask === undefined ? {} : { askId: ask.id, askText: ask.text };
+    const asked = ask === undefined ? {} : { askText: ask.text };
+    const others = othersWaiting(subject.id, {
+      shell,
+      childRequests: childNeedsYouRequests(shells.values()).get(shell.id) ?? [],
+    });
     switch (subject.source) {
       case "ask":
-        return { ...base, ...asked, body: ask ? askPushBody(ask) : (subject.text ?? "Input") };
+        return {
+          ...base,
+          ...asked,
+          body: ask ? askPushBody(ask, "", others) : (subject.text ?? "Input"),
+        };
       case "guest":
-        return { ...base, body: `Guest message: ${project}` };
+        return { ...base, body: alertBody(`Guest message: ${project}`, others) };
       case "reminder":
         return {
           ...base,
           ...asked,
-          body: ask ? askPushBody(ask, "Still waiting: ") : `Still waiting: ${subject.text ?? ""}`,
+          body: ask
+            ? askPushBody(ask, "Still waiting: ", others)
+            : alertBody(`Still waiting: ${subject.text ?? ""}`, others),
         };
-      case "digest":
+      default:
         return {
           ...base,
-          title: subject.text ?? "Threads need you",
-          body: `Waiting longest: ${shell.title}`,
-          // Today's digest replaces yesterday's from this server; each server sends its own.
-          collapseKey: `digest:${environmentId}`,
-        };
-      case "run":
-      case "request":
-        return {
-          ...base,
-          body: `${subject.kind === "digest" ? "" : PUSH_LABELS[subject.kind]}: ${project}`,
+          body: alertBody(
+            `${subject.kind === "digest" ? "" : PUSH_LABELS[subject.kind]}: ${project}`,
+            others,
+          ),
         };
     }
   });
+
+  /** The summary as it stands when it goes out, or null when nothing waits any more. */
+  const summaryPush = (environmentId: EnvironmentId) =>
+    awareness.waitingThreads.pipe(
+      Effect.map((waiting): LocalAgentAwareness.NeedsYouPush | null => {
+        const summary = needsYouSummary(waiting, environmentId);
+        // Today's replaces yesterday's from this server.
+        return summary && { ...summary, kind: "digest", collapseKey: `summary:${environmentId}` };
+      }),
+    );
 
   /**
    * One delivery at a time, each decided under the lock badge and Live Activity requests take,
@@ -978,6 +1008,10 @@ export const make = Effect.gen(function* () {
         const delivery = yield* ledger.openDelivery(key);
         if (delivery === null) return null;
         const { subject } = delivery;
+        if (subject.source === "digest") {
+          const push = yield* summaryPush(environmentId);
+          return push && { push, silent: false };
+        }
         // A published completion stays published if background work starts again.
         const { verdict, shell } = yield* verdictOf({ ...subject, heldUntil: subject.publishedAt });
         if (verdict === "drop" || shell === null) return null;

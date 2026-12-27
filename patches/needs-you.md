@@ -262,7 +262,13 @@ declare what they need, and nothing reads their messages for questions.
   first question an agent stopped for and how many it asked (`pendingRuntimeRequest.question`), or
   the request kind, under the title (the web row's hover card adds its why and options), and a rule
   closes the section. On web the header collapses like
-  the other shelves (open by default). The section takes no drops; its rows drag out only as chat
+  the other shelves (open by default). A thread that waits only on questions, all of them a week
+  old, sits in a folded **Older** group at the section's end (`needsYouIsOlder`,
+  `olderQuestionsAt`). Age closes nothing: the row keeps its question, options and Skip, triage
+  deals it after the others, and a new question brings the thread back. A snooze that covered a
+  question starts its week again when it ends. Approvals, secret and link cards, a subagent's
+  request and a guest's message never fold, because an agent or a person is stopped behind them.
+  Older threads leave every count, the watch's list and the morning summary. The section takes no drops; its rows drag out only as chat
   context, like Working. Asks make the row status read Input, like a question, even while the
   thread works, so a web notification for "Input needed" also fires when an ask is raised.
 - **Skip** dismisses the ask a view shows, from the web row (hover and context
@@ -417,7 +423,7 @@ declare what they need, and nothing reads their messages for questions.
   the watch first saw it, so a restart that catches up on old events does not count), ten minutes
   in which the watch's own read of the newest event failed or took over 30 seconds, or reading
   that failed five times in a row. It then sends one APNs alert, "Alerts are stuck", straight to
-  every device with notifications on, past the ledger and the publication lock, without a count.
+  every device with notifications on, past the ledger and the publication lock, without a count. A device in its quiet hours gets it after them.
   While the stall lasts, each device gets it again six hours after APNs took its last one. A
   device APNs did not answer gets it again a minute later, then twice as long each time, at most a
   quarter of an hour apart; the others do not. Alarms go out on their own fiber, so the watch keeps
@@ -460,11 +466,15 @@ declare what they need, and nothing reads their messages for questions.
   still open and their reminders, so a long snooze still ends in a reminder and none reminds
   twice. One worker sends deliveries one at a time and checks each right before
   it goes out, once it holds the lock that badge and Live Activity requests share, so no delivery
-  acts on state read for another or read before a request ahead of it. An ask that replaces its
-  run's failure takes its place (the same APNs
-  collapse id and web notification tag) and is quiet only on a device whose APNs accepted that
-  failure; a device still waiting for it gets only the ask, with a sound. Any other ask has a
-  place of its own, so two asks of one run never fold into one notification. When a
+  acts on state read for another or read before a request ahead of it. A thread
+  has one notification, which changes as more happens in it: every alert about it has the same APNs
+  collapse id (`thread:<thread id>`) and web notification tag, also from the host a thread moved to.
+  It shows the newest alert and says how much more waits in the thread (`othersWaiting`), since an
+  ask it no longer shows still waits. Each new alert sounds. An older alert of a thread waits while a
+  newer one that still stands has or takes that place on the device (`nextDelivery`), so a burst
+  sends its newest alone, a retry never puts an old alert over a new one, and one that never went
+  out does once the newer ended. An ask that takes a failure's place is quiet on a device whose APNs
+  accepted that failure. When a
   need ends (an ask answered or dismissed, a request resolved), its deliveries that have not gone
   out are cancelled. When APNs does not answer, the delivery counts as failed and goes out again a
   minute later, within the ten minutes: a missed "your turn" costs more than a second buzz, and
@@ -474,7 +484,7 @@ declare what they need, and nothing reads their messages for questions.
 - An ask, a pending question, approval or card, or a guest's message that still waits an hour
   after it started reminds once (`remind:<subject>`), each on its own. A need a snooze covered
   reminds an hour after the snooze ended, also when the user woke the thread early (the shell
-  keeps `lastSnoozeWakeAt` after the wake clears the snooze). The server schedules reminders from
+  keeps `lastSnoozeWakeAt` after the wake clears the snooze). What comes due in one minute reminds once per thread. The server schedules reminders from
   current state each minute, so a restart after the hour still reminds, up to a day late, and a
   need snoozed for days reminds after its snooze, however long ago it started. It reads the
   thread again before recording one, so a snooze it has not seen in the events yet defers the
@@ -482,20 +492,36 @@ declare what they need, and nothing reads their messages for questions.
   again because the user cancelled the queued message that answered it reminds an hour after it
   opened again, also when the service reads the answer and the cancellation together, with or
   without the raise. Needs that were open before the first start do not remind.
-- At 19:00 server time, if anything needs the user, one subject (`digest:<local date>`) says how
-  many threads need them and names the one waiting longest. A server that was down more than 30
-  minutes past 19:00 skips that day's. The hour is a constant. On the phone each server's digest
-  replaces only that server's earlier one (the collapse key names the environment), so one host's
-  digest never takes the place of another's.
+- Quiet hours, 22:00 to 08:00 unless the user changes or switches them off, belong to a device and
+  run on its own clock: the phone sends them with its time zone when it registers (`quietHours` in
+  the registration's preferences) and registers again when either changed, a browser keeps them in
+  its client settings. An app from before them gets the default on the server's clock. Everything
+  that happened in them stays silent for that device for good, approvals, failures, Dones and
+  reminders included (`quietHoursHold`): the server settles the delivery as `gone`, and the browser
+  uses no sound and no system notification, though a focused tab still shows its toasts. Nothing is
+  queued, so nothing is lost in a restart. "Alerts are stuck" is asked again each minute and goes
+  out once they end, if alerts are still stuck. Both rules read the wall clock, so a clock change
+  needs none of its own.
+- When they end, one summary says what still waits, read from current state at that moment
+  (`needsYouSummary`), so what was settled in the night is not in it. It covers the threads the
+  count covers: with one it names the thread and its need and opens it, with several it lists the
+  three waiting longest and opens Needs you. It replaced the 19:00 digest. The ledger keeps one
+  subject per device and day (`digest:<local date>:<device>`), decided once also when nothing
+  waited, for up to two hours after the end, so a restart around it sends it once. Only the server
+  that sets the count sends it: a `sum` server names the linked servers' threads from the same read
+  as the count (`threads` in `PeerLinkNeedsYouThreads`; a server from before it is only counted) and
+  a `none` server sends none. So the fleet sends one. Servers that set no `T3CODE_APP_ICON_BADGE`
+  don't know of each other and each send their own. A Done of the night is not in it, because a
+  finished turn waits for nothing.
 - Web and desktop present the same subjects. Each environment streams the subjects it published or
   resolved in the last ten minutes (`needsYou.subscribe`); a failed read of them is retried,
   never sent as none. A browser presents each subject at most
   once: it keeps the last version it saw per environment and claims each subject, by environment
-  and id (every server has its own `digest:<date>`), for two days in `localStorage` under a Web
+  and id (two servers could name one alike), for two days in `localStorage` under a Web
   Lock. Only a
   tab that can present a subject claims it, through the channel it then uses: a toast in a
   focused tab, a system notification in a background one, a sound otherwise, and for reminders and
-  the digest a system notification whenever those are on. With upstream's "Only when a thread needs
+  the summary a system notification whenever those are on. With upstream's "Only when a thread needs
   you" on, a finished turn makes no sound and no system notification; toasts are their own setting.
   On macOS a system notification stays on screen when the window gains focus and closes once its
   thread opens, since withdrawing one before Notification Center delivered it leaves an empty
@@ -514,12 +540,14 @@ declare what they need, and nothing reads their messages for questions.
   hidden by a tag filter; a failure after the snooze began still presents). A superseded completion
   is never presented: a browser catching up presents only its open ask, with a sound, or nothing
   when the ask ended. A browser that never watched an environment treats what it finds there as
-  history.
+  history. The browser makes its own morning summary from the lists it shows, across environments,
+  in one tab that was open when the quiet hours ended, and ignores a `digest` from an older
+  server.
 - A server built before `needsYou.subscribe` reports the same orchestration protocol and answers
   that method as unknown. A tab then alerts about that environment from its threads as it shows
   them, as browsers did before for needs and failures: once when a thread starts needing the user
   (by thread and need, so the same need alerts again only after the thread needed nothing) and
-  once per failed run. There are no reminders, no digest and no completion alerts, and what the
+  once per failed run. There are no reminders and no completion alerts, and what the
   tab finds first is history. An environment that answers the stream never uses this, and the
   choice holds until the page reloads.
 - The inbox orders by `returnedAt`, which the server keeps on the thread: a run the user started
@@ -629,11 +657,13 @@ Fork-owned files:
   asks, and `isUserReply`, a user turn with text, an attachment or context.
 - `apps/web/src/state/htmlRenderOpenRequest.ts`: lets the ask line open a page's full-screen
   dialog, which the page's frame owns with the bridge the page answers through.
+- `packages/contracts/src/quietHours.ts` and `packages/shared/src/quietHours.ts`: the setting and
+  its wall-clock rules. `packages/shared/src/needsYouAge.ts`: when a question becomes "Older".
 - `apps/server/src/agentAwareness/NeedsYouNotifications.ts`: the event consumer that records
   subjects and resolutions; the count; the minute tick (held completions,
-  reminders, the digest); the delivery worker; the subjects stream for clients.
+  reminders, the summaries); the delivery worker; the subjects stream for clients.
 - `apps/server/src/agentAwareness/needsYouRules.ts`: when a subject alerts (`subjectVerdict`),
-  which listed thread a child's request waits on, reminder and digest times, and what a thread
+  which listed thread a child's request waits on, reminder times, the summary, and what a thread
   needs for the count (`needsYouThreads`, mirroring the clients' `threadNeedsYou` with child
   requests on their parents and snoozes from `ThreadSettlementService.isSnoozed`), which is also
   the watch list's rule.
@@ -1078,7 +1108,7 @@ dismiss paths.
   on its parent; a failed delivery not retried once the need ended, also a guest's message sent
   before the service read it while another waits; start retried until the
   cursor is seeded; nothing for the past on a deploy; a restart between recording and sending,
-  and one before the cursor moved; reminders after a restart, a snooze and a wake; the digest;
+  and one before the cursor moved; reminders after a restart, a snooze and a wake; a silent night with one summary of what still waits at its end, across a restart at 07:59; a second ask in the thread's one place;
   the count before alerts and never waiting on APNs; archive and unarchive; a failed batch, stream
   or return stamp read again from the cursor; a page ask covering its run's Done; a run that ends
   again under its id; a reopened ask reminding, also when its answer and cancellation, or its
@@ -1105,12 +1135,14 @@ dismiss paths.
   the tab's thread shows it open, a failure on a snoozed
   thread, resolved subjects, also when the resolution, the thread's load and a snapshot without
   the subject queue behind the claims, a waiting subject a snapshot leaves out, archive and
-  unarchive, the digest in one tab, a reminder and an alert the browser refused left to a tab
+  unarchive, a night without a sound and its one summary, a thread's notification kept when an
+  earlier alert ends, a reminder and an alert the browser refused left to a tab
   that can present them, or shown as a toast in a focused one), `LocalAgentAwareness.test.ts`
   (rows never alert, a push token that changed while a Live Activity registered, a refused end sent
   again, one alert per device and what became of it, an alert decided only once it
   holds the lock, coalesced and retried badges, the count without rows, a `none` server sending no
-  count, an unconfigured server sending its own, a `sum` server counting each thread once, the
+  count, an unconfigured server sending its own, a `sum` server counting each thread once, a phone's quiet
+  hours holding every alert and only the counting server summing up, the
   count sent again, also while a Live Activity update was under way, a `none` server dropping and
   ignoring Live Activity tokens),
   `LinkedNeedsYou.test.ts` (each thread once while a server that holds a moved thread sleeps, the
@@ -1120,8 +1152,7 @@ dismiss paths.
   `NeedsYouNotifications.test.ts` (a moved thread quiet and uncounted where it left, its earlier
   ask silent where it arrived, also on a host that started after the ask, once it starts another
   move and on a retry after APNs failed, and again once when it moves back, still silent once it
-  starts another move, an APNs answer or a pick from before a return settling nothing, the
-  digest's collapse key per environment),
+  starts another move, an APNs answer or a pick from before a return settling nothing),
   `ApnsProvider.test.ts` (payloads, headers, collapse ids, the deadline closing a stalled
   request), `LocalAgentAwareness.test.ts` (the alarm reaching a device with every kind switched
   off, opening no thread, while an alert holds the lock; the badge an alert saved while an alarm
@@ -1167,9 +1198,7 @@ dismiss paths.
   transitions, so they cannot be collapsed. Revisit if the relay is turned on.
 - Needs that were open before the first start with the ledger never remind, since no subject
   records them. Declined in review (S50): a one-time edge of the first deploy.
-- The web digest follows the server's 19:00 and, with several environments, comes from each
-  server with only its own count. A browser-local digest across environments needs a client-side
-  merge of their needs. Declined in review (S49).
+
 - A request in a task delegated from another environment alerts from that environment, under the
   task's own thread; the parent in the other environment does not show it.
 - On a server built before the needs-you stream, the web's shell fallback keys a subagent's request

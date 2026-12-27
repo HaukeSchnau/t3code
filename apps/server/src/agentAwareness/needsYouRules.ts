@@ -4,14 +4,20 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { type RuntimeRequestId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type ThreadAsk, type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
+import {
+  type EnvironmentId,
+  type RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { type ThreadAsk, threadAskLine, type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
+import { needWaitsSince, olderQuestionsAt } from "@t3tools/shared/needsYouAge";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import type { WaitingThread } from "./LocalAgentAwareness.ts";
 import type { NewSubject } from "./NeedsYouLedger.ts";
 
 /** Something older than this no longer alerts; it bounds what a restart or reconnect catches up. */
@@ -19,9 +25,12 @@ export const NEEDS_YOU_ALERT_WINDOW_MS = 10 * 60_000;
 const REMINDER_AFTER_MS = 60 * 60_000;
 /** A reminder due longer ago than this, such as after a long outage, no longer goes out. */
 const REMINDER_LATEST_MS = 24 * 60 * 60_000;
-/** A digest due longer ago than this, after the server was down through the evening, is skipped. */
-export const DIGEST_LATE_MS = 30 * 60_000;
-const DIGEST_HOUR = 19;
+/** Sorts a need without a start time after those with one. */
+const NO_START = Number.MAX_SAFE_INTEGER;
+/** Threads the morning summary names before it counts the rest. */
+const SUMMARY_TITLES = 3;
+/** Opens Needs you in the app; one that does not know it opens the alert's thread. */
+const NEEDS_YOU_DEEP_LINK = "/triage";
 const MAX_ANCESTOR_HOPS = 16;
 
 type Shell = OrchestrationV2ThreadShell;
@@ -180,7 +189,51 @@ export interface NeedsYouThread {
   readonly childRequests: ReadonlyArray<NeedsYouRequest>;
   readonly need: NeedsYouNeed | null;
   readonly snoozed: boolean;
+  /** It waits only on questions a week old: in the lists' "Older" group, and not counted. */
+  readonly older: boolean;
 }
+
+/** The clients' `needsYouIsOlder`: a request or a guest's message keeps a thread out of Older. */
+function shellIsOlder(
+  shell: Shell,
+  childRequests: ReadonlyArray<NeedsYouRequest>,
+  nowMs: number,
+): boolean {
+  if (childRequests.length > 0 || (shell.pendingGuestMessageCount ?? 0) > 0) return false;
+  const request = shell.pendingRuntimeRequest;
+  const own = ownNeedsYouRequest(shell);
+  if (own !== null && (own.kind !== "input" || request?.card !== undefined)) return false;
+  const at = olderQuestionsAt(
+    [
+      ...(own === null ? [] : [request?.createdAt]),
+      ...(shell.openAsks ?? []).map((ask) => ask.raisedAt),
+    ],
+    shell,
+  );
+  return at !== null && at <= nowMs;
+}
+
+/** How many other things in the thread wait on the user, beside the one an alert is about. */
+export function othersWaiting(
+  subjectId: string,
+  { shell, childRequests }: Pick<NeedsYouThread, "shell" | "childRequests">,
+): number {
+  const needId = subjectId.replace(/^remind:/, "");
+  const own = ownNeedsYouRequest(shell);
+  const waiting = [
+    ...(shell.openAsks ?? []).map((ask) => `ask:${ask.id}`),
+    ...(own === null ? [] : [`request:${own.id}`]),
+    ...childRequests.map((request) => `request:${request.id}`),
+  ].filter((id) => id !== needId).length;
+  const guests = shell.pendingGuestMessageCount ?? 0;
+  return waiting + (needId.startsWith("guest:") ? Math.max(0, guests - 1) : guests);
+}
+
+/** The part of an alert that says the thread waits on more than the alert shows. */
+const moreWaiting = (others: number) =>
+  others === 0
+    ? []
+    : [others === 1 ? "+1 more waits in this thread" : `+${others} more wait in this thread`];
 
 /**
  * Every listed thread with what it needs, child requests attributed to their listed ancestor,
@@ -202,6 +255,7 @@ export function needsYouThreads(
         childRequests,
         need: shellNeed(shell, childRequests),
         snoozed: childRequests.length === 0 && isSnoozed(shell, nowMs),
+        older: shellIsOlder(shell, childRequests, nowMs),
       },
     ];
   });
@@ -215,31 +269,44 @@ export function reminderDueAt(
   since: number,
   shell: Pick<Shell, "snoozedAt" | "snoozedUntil" | "lastSnoozeWakeAt">,
 ): number {
-  const snoozedAt = millis(shell.snoozedAt);
-  const snoozedUntil = millis(shell.snoozedUntil);
-  const lastWake = millis(shell.lastSnoozeWakeAt);
-  let start = since;
-  if (snoozedAt !== null && snoozedUntil !== null && since <= snoozedAt) {
-    start = Math.max(start, snoozedUntil);
-  }
-  if (lastWake !== null && since <= lastWake) start = Math.max(start, lastWake);
-  return start + REMINDER_AFTER_MS;
+  return needWaitsSince(since, shell) + REMINDER_AFTER_MS;
 }
 
-/** Today's evening digest once 19:00 local time has passed, keyed by the local date. */
-export function dueNeedsYouDigest(
-  nowMs: number,
-): { readonly id: string; readonly dueAt: number } | null {
-  // oxlint-disable-next-line effecttsgo/global-date -- The digest follows the local wall clock.
-  const due = new Date(nowMs);
-  due.setHours(DIGEST_HOUR, 0, 0, 0);
-  if (due.getTime() > nowMs) return null;
-  const date = [
-    due.getFullYear(),
-    String(due.getMonth() + 1).padStart(2, "0"),
-    String(due.getDate()).padStart(2, "0"),
-  ].join("-");
-  return { id: `digest:${date}`, dueAt: due.getTime() };
+/**
+ * What still waits once a device's quiet hours ended, or null when nothing does. One thread is
+ * named with what it needs and opens on a tap; several are listed, the one waiting longest first,
+ * and open Needs you.
+ */
+export function needsYouSummary(
+  threads: ReadonlyArray<WaitingThread>,
+  ownEnvironmentId: EnvironmentId,
+) {
+  const [first, ...rest] = threads.toSorted(
+    (left, right) => (left.since ?? NO_START) - (right.since ?? NO_START),
+  );
+  if (first === undefined) return null;
+  const environmentId = first.environmentId ?? ownEnvironmentId;
+  const place = { environmentId, threadId: first.id };
+  if (rest.length === 0) {
+    return {
+      ...place,
+      title: "1 thread needs you",
+      body: first.title ? `${first.title}: ${threadAskLine(first.text ?? "")}` : "Open it to see.",
+      deepLink: threadDeepLink(environmentId, first.id),
+    };
+  }
+  const titles = [first, ...rest].flatMap(({ title }) => (title ? [title] : []));
+  const named = titles.slice(0, SUMMARY_TITLES);
+  const more = threads.length - named.length;
+  return {
+    ...place,
+    title: `${threads.length} threads need you`,
+    body: [
+      ...named,
+      ...(more > 0 ? [named.length > 0 ? `and ${more} more` : "Open to see."] : []),
+    ].join("\n"),
+    deepLink: NEEDS_YOU_DEEP_LINK,
+  };
 }
 
 /** What current state says about a subject. */
@@ -367,15 +434,24 @@ export function subjectVerdict(
 export function askPushBody(
   ask: Pick<ThreadOpenAsk, "text" | "options" | "why">,
   prefix = "",
+  others = 0,
 ): string {
   return [
     `${prefix}${ask.text}`,
     ...(ask.options === undefined || ask.options.length === 0
       ? []
       : [`Options: ${ask.options.join(" · ")}`]),
+    ...moreWaiting(others),
     ...(ask.why === undefined ? [] : [ask.why]),
   ].join("\n");
 }
+
+/** The other alerts' text: one line, and that more waits. */
+export const alertBody = (line: string, others: number) =>
+  [line, ...moreWaiting(others)].join("\n");
+
+export const threadDeepLink = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
 
 /** The open ask a subject is about, its own or the one it reminds of. */
 export function subjectOpenAsk(

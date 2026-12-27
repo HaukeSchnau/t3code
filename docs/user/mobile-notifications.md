@@ -42,18 +42,33 @@ agent offered and why it matters, so you can answer from it without opening the 
 question still waits when the turn ends, you get no separate "Done". If that question had already
 ended when your answer arrives, for example because the agent withdrew it, the answer still goes
 out, the agent is told which question it answers, and the phone tells you it went to an older
-question. Each thing alerts once, also
+question. A thread has one notification. When more happens in it, that notification changes and says how much
+more waits there. Each thing alerts once, also
 when the server restarts or you use several devices, and choosing **Skip** never brings
 back the "Done".
 
 If a question, a guest's message or an agent's ask still waits an hour after it started, you get one
 reminder for it, also when the server was restarting at that moment. A snoozed thread reminds an hour after its
-snooze ends, or an hour after you wake it. At 7 pm in the server's time zone, if anything needs you, one notification says how many
-threads need you and names the one waiting longest. Each server sends its own.
+snooze ends, or an hour after you wake it.
+
+### Quiet hours
+
+From 22:00 to 08:00 the phone gets no alerts at all, also not for an approval an agent is stopped
+on. At 08:00 one notification says what still waits for you. Whatever was settled in the night is
+not in it, and neither are turns that only finished. With one thread it says what that thread
+needs, and a tap opens it. With several it names those waiting longest, and a tap opens
+**Needs you**.
+
+Change the times or switch quiet hours off in **Settings → Notifications**. They follow the
+phone's clock, also when you travel: open the app once in the new time zone. An app version without
+the setting is quiet from 22:00 to 08:00 on the server's clock.
+
+With several servers, the one set to `sum` sends the one notification for all of them. If you set
+none to `sum`, each server sends its own.
 
 If the server stops being able to alert you, for example because it cannot read what its agents
 did, it tells you once with an **Alerts are stuck** notification after about ten minutes, and again
-if that lasts for hours. Until it recovers, the app and the web sidebar show which machine's alerts
+if that lasts for hours. During quiet hours it waits until they end. Until it recovers, the app and the web sidebar show which machine's alerts
 stopped and since when, while they are connected to that machine; they drop the warning when it
 disconnects. Check its threads yourself meanwhile.
 

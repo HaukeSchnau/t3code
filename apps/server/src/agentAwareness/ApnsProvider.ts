@@ -113,14 +113,29 @@ export function makeLiveActivityPayload(input: {
   };
 }
 
+const ALERT_REPLY_PREFIX = "alert:";
+
+/** What an alert carries for a reply to send back: which alert it answers. */
+const alertReplyToken = (subjectId: string) => `${ALERT_REPLY_PREFIX}${subjectId}`;
+
+/**
+ * The ask a reply from an alert answers, if its alert was about one. Notifications from before
+ * alerts named themselves carry the bare id of their ask.
+ */
+export function askOfAlertReply(token: string): string | undefined {
+  if (!token.startsWith(ALERT_REPLY_PREFIX)) return token;
+  const needId = token.slice(ALERT_REPLY_PREFIX.length).replace(/^remind:/, "");
+  return needId.startsWith("ask:") ? needId.slice("ask:".length) : undefined;
+}
+
 export function makeNotificationPayload(input: {
   readonly title: string;
   readonly body: string;
   readonly environmentId: string;
   readonly threadId: string;
   readonly deepLink: string;
-  /** The ask the alert is about and its decision, so a reply from it answers that ask. */
-  readonly askId?: string | undefined;
+  /** The alert, for a reply from it, and the decision of the ask it is about. */
+  readonly subjectId?: string | undefined;
   readonly askText?: string | undefined;
   readonly category?: ApnsNotificationCategory | undefined;
   // Time-sensitive alerts break through Focus. Needs the app's time-sensitive entitlement.
@@ -143,7 +158,8 @@ export function makeNotificationPayload(input: {
     environmentId: input.environmentId,
     threadId: input.threadId,
     deepLink: input.deepLink,
-    ...(input.askId === undefined ? {} : { askId: input.askId }),
+    // The phone sends `askId` back as it came, whatever the alert is about.
+    ...(input.subjectId === undefined ? {} : { askId: alertReplyToken(input.subjectId) }),
     ...(input.askText === undefined ? {} : { askText: input.askText }),
   };
 }
@@ -161,8 +177,8 @@ export function makeBadgeRequest(badge: number) {
 }
 
 /**
- * Alerts with the same collapse key replace one another on the phone, such as an ask and its
- * run's "Done", or a retried alert and the copy APNs may already have delivered.
+ * Alerts with the same collapse key replace one another on the phone: all of a thread's, and a
+ * retried alert and the copy APNs may already have delivered.
  */
 export function apnsCollapseId(collapseKey: string): string {
   // APNs rejects collapse ids over 64 bytes.
@@ -356,7 +372,7 @@ export class ApnsProvider extends Context.Service<
       readonly environmentId: string;
       readonly threadId: string;
       readonly deepLink: string;
-      readonly askId?: string | undefined;
+      readonly subjectId?: string | undefined;
       readonly askText?: string | undefined;
       readonly category?: ApnsNotificationCategory | undefined;
       readonly interruptionLevel?: "time-sensitive" | undefined;
