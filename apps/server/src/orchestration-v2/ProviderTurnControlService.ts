@@ -24,11 +24,18 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import { inScheduledSession } from "./contextBoundary.ts";
 import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { agentMustGet, isAskAnswer, withOpenAsks } from "./ThreadAskDecider.ts";
+import {
+  agentMustGet,
+  isAskAnswer,
+  isSkipped,
+  skippedAsksNote,
+  withOpenAsks,
+} from "./ThreadAskDecider.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -440,11 +447,18 @@ export const layer: Layer.Layer<
             input.threadId,
           );
           // Only a user's reply answers a lost question, which it then brings the agent.
-          const thread = isAskAnswer(message)
-            ? yield* projections.getThread(input.threadId)
-            : undefined;
-          const asks = thread?.asks;
+          const thread = yield* projections.getThread(input.threadId);
+          const asks = isAskAnswer(message) ? thread.asks : undefined;
           const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
+          // Those the turn's prompt didn't name. A steer can go unread, so the next prompt tells them too.
+          const unnamed = (thread.asks ?? []).filter(
+            (ask) => isSkipped(ask) && ask.skipToldIn !== run.activeAttemptId,
+          );
+          const skippedNote =
+            unnamed.length === 0 ||
+            (yield* inScheduledSession(projections, run, loaded.providerThread))
+              ? ""
+              : skippedAsksNote(unnamed);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -460,7 +474,7 @@ export const layer: Layer.Layer<
                 : {}),
               message: {
                 messageId: message.id,
-                text: withOpenAsks(
+                text: `${withOpenAsks(
                   withMessageSenderNote(
                     message,
                     projectComposerContextForProvider({
@@ -471,7 +485,7 @@ export const layer: Layer.Layer<
                   ),
                   [message],
                   asks,
-                ),
+                )}${skippedNote && `\n\n${skippedNote}`}`,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,

@@ -1,5 +1,5 @@
 import { canDiscardCommandOutboxEntry } from "@t3tools/client-runtime/state/command-outbox";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { messageWords } from "@t3tools/client-runtime/state/page-selections";
 import { mSource, msg, plural, part } from "gt-react";
 
 import type { DurableComposerEntry } from "../../durableCommandOutbox";
@@ -8,6 +8,8 @@ import type { MessageResolver } from "../../i18n/messages";
 export interface DurableOutboxEntryView {
   readonly entry: DurableComposerEntry;
   readonly preview: string;
+  /** All that T3's bar sent for a page, so nobody discards an answer they don't see. */
+  readonly pageWords: string | null;
   readonly status: string;
   readonly rejected: boolean;
   /** Epoch milliseconds of the next automatic attempt, for a countdown. */
@@ -18,9 +20,7 @@ export interface DurableOutboxEntryView {
 }
 
 function preview(entry: DurableComposerEntry, resolve: MessageResolver): string {
-  // Shows what a reference is called, not its markup.
-  const text = replaceComposerContextReferences(entry.command.text, ({ label }) => label);
-  const firstLine = text.trim().split("\n", 1)[0] ?? "";
+  const firstLine = messageWords(entry.command).trim().split("\n", 1)[0] ?? "";
   if (firstLine.length > 0) return firstLine;
   return resolve(
     msg`${plural({ count: entry.command.attachments.length }, { one: part`${{ count: entry.command.attachments.length }} attachment`, other: part`${{ count: entry.command.attachments.length }} attachments` })}`,
@@ -37,6 +37,7 @@ export function presentDurableOutboxEntries(
     const base = {
       entry,
       preview: preview(entry, resolve),
+      pageWords: entry.command.fromPage ? messageWords(entry.command) : null,
       rejected: false,
       retryAt: null,
       canTakeBack: canDiscardCommandOutboxEntry(entry),

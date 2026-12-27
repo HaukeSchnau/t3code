@@ -43,7 +43,7 @@ describe("acceptShownEntries", () => {
 
     expect(acceptShownEntries([entry("shown"), entry("waiting")], new Set(["shown"]))).toBe(1);
     expect(pendingAskReplies.getSnapshot()).toEqual([
-      { environmentId, threadId, messageId: "shown" },
+      { environmentId, threadId, messageId: "shown", ...bound },
     ]);
   });
 });

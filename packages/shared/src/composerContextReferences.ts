@@ -479,7 +479,29 @@ function askReplyRecord(
     label: `${labelPrefix}: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
     askId: ask.id,
     text: threadAskLine(ask.text),
+    question: ask.text,
   };
+}
+
+/** Whether a reply is to this question. Apps from before `question` name a short one by its line. */
+export const isReplyToAsk = (
+  reply: Pick<AskReplyContextRecord, "askId" | "text" | "question">,
+  ask: Pick<ThreadAsk, "id" | "text">,
+): boolean => reply.askId === ask.id && (reply.question ?? reply.text) === ask.text;
+
+/** The user's words in the reply to one ask: what stands behind its reference, up to the next ask's. */
+export function askReplyWords(
+  text: string,
+  reply: Pick<AskReplyContextRecord, "contextId">,
+): string {
+  const asks = collectComposerContextReferences(text).filter(({ kind }) => kind === "ask");
+  const at = asks.findIndex(({ contextId }) => contextId === reply.contextId);
+  return at === -1
+    ? ""
+    : replaceComposerContextReferences(
+        text.slice(asks[at]!.end, asks[at + 1]?.start),
+        () => "",
+      ).trim();
 }
 
 /**
@@ -521,6 +543,34 @@ export function withOnlyAskReply<
     },
   };
   return { ...message, ...(ask === null ? unbound : withAskReply(unbound, ask)) };
+}
+
+const bindsMessage = ({ kind }: { readonly kind: ComposerContextKind }) =>
+  kind === "ask" || kind === "html-render";
+
+/** Whether a message says which ask it answers, or which page sent it to answer or object. */
+export const isBoundMessage = ({
+  context,
+}: {
+  readonly context?: OrchestrationMessageContext | undefined;
+}): boolean => context?.records.some(bindsMessage) === true;
+
+/**
+ * A message whose words the user changed is their own from then on: it keeps its words, and no
+ * longer says which ask it answers, what it picked, or which page sent it to object.
+ */
+export function asOwnMessage<
+  M extends { readonly text: string; readonly context?: OrchestrationMessageContext | undefined },
+>(message: M): M {
+  const { context } = message;
+  if (context === undefined || !isBoundMessage(message)) return message;
+  return {
+    ...message,
+    text: replaceComposerContextReferences(message.text, (occurrence) =>
+      bindsMessage(occurrence) ? occurrence.label : occurrence.source,
+    ),
+    context: { ...context, records: context.records.filter((record) => !bindsMessage(record)) },
+  };
 }
 
 /** A question the agent asked with its question tool and lost with its run. */
@@ -574,9 +624,8 @@ export function withLostQuestionReferences(
   const stale = new Set<ComposerContextId>();
   for (const ask of answered) {
     const record = askReplyRecord(ask, "Open question");
-    // Its answer only by the record that binds it: the ask's line, stamped open when it arrived.
-    // A stale stamp, such as an edit opened before a cancel handed the ask over, reads as written
-    // elsewhere.
+    // Its answer only by the record that binds it: the ask's question, stamped open when it
+    // arrived. Any other stamp reads as written elsewhere.
     const fromAsk =
       referenced.has(record.contextId) &&
       records.some(
@@ -584,7 +633,7 @@ export function withLostQuestionReferences(
           candidate.contextId === record.contextId &&
           !("payload" in candidate) &&
           candidate.kind === "ask" &&
-          candidate.text === record.text &&
+          isReplyToAsk(candidate, ask) &&
           askReplyStanding(candidate) === "answer",
       );
     quotes.set(record.contextId, { question: ask.lostQuestion.question, fromAsk });
@@ -621,7 +670,7 @@ export function askReplyStanding(
 
 const ASK_ENDED_AS = {
   answered: "already answered",
-  dismissed: "dismissed with No reply needed",
+  dismissed: "ended by the user without an answer",
   withdrawn: "withdrawn",
   replaced: "replaced by a newer ask",
   missing: "no longer on the thread",
@@ -629,7 +678,7 @@ const ASK_ENDED_AS = {
 
 // The "Yes, approve" that answered a stale ask got applied to another pending step; this says so.
 function askReplyProviderText(record: AskReplyContextRecord, quote?: LostQuestionQuote): string {
-  const ask = JSON.stringify(record.text);
+  const ask = JSON.stringify(record.question ?? record.text);
   // The user wrote elsewhere, so the message may be about something else.
   if (quote?.fromAsk === false) {
     return [

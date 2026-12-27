@@ -27,7 +27,7 @@ import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations"
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
 import { type OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import { HtmlRenderId } from "@t3tools/contracts/htmlRender";
-import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
+import { askRepliesMessage } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -388,7 +388,7 @@ const layerRecordedHtmlRenderIndex = (record: HtmlToolkitRecord) =>
   Layer.effect(
     HtmlRenderIndex.HtmlRenderIndex,
     Effect.map(HtmlRenderIndex.HtmlRenderIndex, (real) => {
-      let held = false;
+      const held = new Set<string>();
       return HtmlRenderIndex.HtmlRenderIndex.of({
         ...real,
         recordPublished: (input) =>
@@ -405,7 +405,7 @@ const layerRecordedHtmlRenderIndex = (record: HtmlToolkitRecord) =>
           }),
         withPage: (renderId, effect) =>
           Effect.suspend(() =>
-            (held && record.contended !== undefined
+            (held.has(renderId) && record.contended !== undefined
               ? Deferred.succeed(record.contended, undefined)
               : Effect.void
             ).pipe(
@@ -413,12 +413,12 @@ const layerRecordedHtmlRenderIndex = (record: HtmlToolkitRecord) =>
                 real.withPage(
                   renderId,
                   Effect.sync(() => {
-                    held = true;
+                    held.add(renderId);
                   }).pipe(
                     Effect.andThen(effect),
                     Effect.ensuring(
                       Effect.sync(() => {
-                        held = false;
+                        held.delete(renderId);
                       }),
                     ),
                   ),
@@ -987,13 +987,19 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         header: "Release",
         options: ["Ship it", "Hold it"],
         choices: [
-          { id: "1", label: "Ship it", description: "It goes out now.", recommended: true },
-          { id: "2", label: "Hold it", description: "I ask again tomorrow." },
+          {
+            id: expect.stringMatching(/^\d+$/),
+            label: "Ship it",
+            description: "It goes out now.",
+            recommended: true,
+          },
+          { label: "Hold it", description: "I ask again tomorrow." },
         ],
         why: "Two PRs wait for it. Nothing ships until you answer.",
         status: "open",
       },
     ]);
+    const offered = (yield* stored)![0]!.choices!;
     const context = { header: "Short name", background: "Nothing changes until you answer." };
     const token = raised(yield* ask({ ...context, ask: "Rotate the token?" }));
     expect(token.openAsks.map(({ text }) => text)).toEqual([
@@ -1016,11 +1022,10 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         ],
       }),
     );
-    // An option keeps its id with its label, so a choice made before the change stays that choice.
-    expect((yield* stored)?.[0]?.choices?.map(({ id, label }) => [id, label])).toEqual([
-      ["3", "Never"],
-      ["1", "Ship it"],
-    ]);
+    // An id stands for one label, so an answer on its way can't become another option's.
+    const [never, shipIt] = (yield* stored)![0]!.choices!;
+    expect(shipIt?.id).toBe(offered[0]?.id);
+    expect(offered.map(({ id }) => id)).not.toContain(never?.id);
     expect(changed.openAsks.map(({ text }) => text)).toEqual([
       "Release on Monday?",
       "Rotate the token?",
@@ -1030,10 +1035,17 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
 
     // The answer's run has yet to start, so the tool shows the answer until its message arrives.
     const dataExport = raised(yield* ask({ ...context, ask: "Export the data?" }));
-    const reply = askReplyMessage(
-      { id: ThreadAskId.make(dataExport.askId), text: "Export the data?" },
-      "Yes, as CSV",
-    );
+    const invoice = raised(yield* ask({ ...context, ask: "Send the invoice?" }));
+    const reply = askRepliesMessage([
+      {
+        ask: { id: ThreadAskId.make(dataExport.askId), text: "Export the data?" },
+        text: "Yes, as CSV",
+      },
+      {
+        ask: { id: ThreadAskId.make(invoice.askId), text: "Send the invoice?" },
+        text: "On Friday",
+      },
+    ]);
     const eventSink = yield* EventSink.EventSinkV2;
     const [asking] = (yield* threads.getThreadRecords(threadId, ["runs"])).runs;
     yield* eventSink.write({
@@ -1061,6 +1073,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         openAsks: [{ askId: token.askId }],
         answeredAsks: [
           { askId: dataExport.askId, text: "Export the data?", answer: "Yes, as CSV" },
+          { askId: invoice.askId, text: "Send the invoice?", answer: "On Friday" },
         ],
       },
     });
@@ -1110,7 +1123,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     );
     expect(problems).toEqual([
       expect.stringContaining("withdrawn already"),
-      expect.stringContaining("The user dismissed that ask"),
+      expect.stringContaining("The user skipped that ask"),
       expect.stringContaining("no ask with that id"),
       expect.stringContaining("Say in `ask` what you need"),
       expect.stringContaining("Add `header`, a short name for the question, and `background`"),
@@ -1124,6 +1137,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     expect((yield* stored)?.map(({ status }) => status)).toEqual([
       "withdrawn",
       "dismissed",
+      "answered",
       "answered",
       "open",
       "answered",

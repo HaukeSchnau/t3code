@@ -1562,7 +1562,7 @@ function ThreadListRowView(props: ThreadRowData) {
         systemImage: spec.icon,
       };
     };
-    // Fork: this app has no button for "dismiss-asks" (No reply needed); a swipe it can't show is left out.
+    // Fork: this app has no button for "dismiss-asks" (Skip); a swipe it can't show is left out.
     const hasButton = (id: string | null): id is keyof typeof SWIPE_BUTTONS =>
       id !== null && id in SWIPE_BUTTONS;
     const actions: SwipeActionSpec[] = [];

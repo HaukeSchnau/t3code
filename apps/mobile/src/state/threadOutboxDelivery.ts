@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { isBoundMessage } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -227,6 +228,7 @@ class ThreadOutboxStorageError extends Schema.TaggedError<ThreadOutboxStorageErr
       "remove-delivered",
       "remove-acknowledged",
       "remove-unsendable",
+      "keep-refused",
       "hand-back-to-draft",
       "restore-to-draft",
       "undo-draft-merge",
@@ -474,7 +476,8 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
 );
 
 /**
- * Hands an undeliverable message back to its draft with the reason. "blocked" means the draft
+ * Hands an undeliverable message back to its draft with the reason. What answers an ask or objects
+ * stays in the queue instead, so no page offers it as unsent (patches/front-page.md). "blocked" means the draft
  * cannot take it yet (attachment cap); "deferred" means an editor or newer write owns it.
  */
 export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejectedMessage")(
@@ -495,6 +498,12 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         return "deferred" as const;
       }
       const revision = threadOutboxRevision(queuedMessage.messageId);
+      if (isBoundMessage(queuedMessage)) {
+        const kept = yield* storage("keep-refused", queuedMessage.messageId, () =>
+          updateThreadOutboxMessage({ ...queuedMessage, refused: message }, revision),
+        );
+        return kept ? ("restored" as const) : ("deferred" as const);
+      }
       if (queuedMessage.restoreToDraft === false) {
         const removed = yield* storage("remove-unsendable", queuedMessage.messageId, () =>
           removeThreadOutboxMessage(queuedMessage, revision, () => !editing()),
@@ -1397,7 +1406,7 @@ export function createThreadOutboxDelivery(): {
         ),
       };
     }
-    if (editingQueuedMessageIds[messageId]) {
+    if (editingQueuedMessageIds[messageId] || nextQueuedMessage.refused !== undefined) {
       return { _tag: "Wait" };
     }
     const blockedRecovery = blockedRecoveries.get(messageId);

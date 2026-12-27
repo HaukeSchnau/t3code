@@ -71,7 +71,7 @@ declare what they need, and nothing reads their messages for questions.
   options (`question`), and when the run failed. Past the quote's 4,000 characters only the
   descriptions shorten, all to the longest length that fits, so the reply keeps every question
   and label; when not one character of each fits, the descriptions go. Each question raises once,
-  so No reply needed sticks, and not once the user wrote after the run ended. A reply still queued
+  so Skip sticks, and not once the user wrote after the run ended. A reply still queued
   then answers the ask instead, as if the ask had been open when it arrived; cancelling that reply
   opens the ask. Neither read counts a command (`isSlashCommand`: `/compact`,
   `/compact <instructions>`, `/goal`, a provider's own), which answers no ask; the store runs that
@@ -82,14 +82,13 @@ declare what they need, and nothing reads their messages for questions.
   turn's start or a steer, it quotes each lost question whose ask that message answers
   (`answeredBy`). A reply sent from the ask reads as its answer, followed by the question its tool
   call never answered, only while its record binds it as the server stamped it: the ask's line,
-  open when the reply arrived. A record stamped `replaced`, `missing` or with an ended status, such
-  as the one an edit opened before a cancel handed the ask over saves back, never reads as the
-  answer. Any other reply gets a reference in front, on a line of its own with a blank
+  open when the reply arrived. A record stamped `replaced`, `missing` or with an ended status never
+  reads as the answer. Any other reply gets a reference in front, on a line of its own with a blank
   line before the reply so Markdown that opens the reply (a code fence) stays Markdown, that tells
   the agent the reply may answer the question, then the question in full. So the quote goes
   wherever `answeredBy` goes: to the reply typed while the ask was open, the queued reply a late
   raise binds, and the reply a cancel or an edit into a command hands the ask to; an edited reply
-  keeps it. A reply whose turn failed before the agent got it reaches a later turn as missed
+  keeps it, as any message of the user's would. A reply whose turn failed before the agent got it reaches a later turn as missed
   history, which quotes it the same way, unless that turn sends the reply itself. A lost question
   passes only to a reply still queued, since the question travels with it and a starting run may
   have built its input already, so a cancelled reply's lost question opens again rather than go to
@@ -127,9 +126,33 @@ declare what they need, and nothing reads their messages for questions.
   continuations (Resume, automatic retries), commands (`isSlashCommand`) and messages with no text,
   attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
   a reply to a stale session, so it must leave the asks to that reply.
+- Skip means: don't do it and don't ask again. Settling the thread ends its asks too, but declines
+  nothing: the user is done with the thread, and may still say yes in it. Skipping wakes no idle agent. The agent hears of it at least once: told twice, a skip costs a line;
+  told never, the agent does what the user declined. So the ask carries what is still owed, and nothing
+  infers it from the thread's history, which a start reads only in part:
+  - `skipToldIn` is there from the skip on, as null. Every prompt of the conversation names the skips
+    still owed (`skippedAsksNote`) and leaves its attempt there once the provider took it
+    (`thread.ask.skips-named`). A prompt that was dropped, failed or replaced by a restart never
+    completes, so the next one names the skip again.
+  - `skipHeardIn` takes its place when that very attempt completes (`withHeardSkips`). A rewind of that
+    run owes the skip again (`asksAfterRewind`).
+  - `outOfContext` marks an ended ask the agent doesn't know: from before a cleared conversation
+    (`threadAfterClear`, in the commit that starts the run, so also when that run stops or fails), or
+    asked in a run since rewound. Nothing is owed on it. A rewind of the clearing run brings it back. An
+    ask still open is never marked, since the user's next message names it to the agent (`openAsksNote`),
+    who then has to hear of a skip too.
+
+  A steer names what the turn's prompt didn't and records nothing, since it can go unread; several
+  steers in one turn repeat it. A command's prompt and a scheduled run's own session name nothing. An
+  ask still owed stays outside the budget of resolved asks. A failed run's ask owes nothing, since T3
+  raised it, nor does an ask dismissed before the field existed. An agent that rewords an open ask keeps
+  its id, so a menu opened on the old words skips the new ones: that errs on the side of not doing it.
+  A rewind the provider did by itself leaves the asks as they are.
+
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
-  Editing the queued reply into a command does the same, since a command answers no ask. An ask
+  Editing the queued reply does the same for each ask it no longer answers: its words are the user's
+  own then (`asOwnMessage`), which answer what any message does, and a command answers no ask. An ask
   stays as it is when a newer ask of the same page, or a newer failure, open or ended, took its place;
   a declared ask has no such place, so it always passes on or opens. A bound reply that takes an
   ask this way is stamped again in the same commit, so the agent reads it as the answer.
@@ -155,9 +178,11 @@ declare what they need, and nothing reads their messages for questions.
   `multiSelect`. Each choice has an id that a changed ask keeps with its label, so an answer names a
   choice and not its words. `options` repeats the labels for apps from before `choices`: they show
   the question, its background and one button per label. Thread lists carry the labels alone.
-  Everything but the text is optional, so page asks and older asks show their line alone. A reply, a
-  push and a page quote the first 120 characters of the text (`threadAskLine`), and the server
-  compares that quote, so an older app's reply to a longer question still answers it. Apps from
+  Everything but the text is optional, so page asks and older asks show their line alone. A reply
+  quotes the first 120 characters of the text (`threadAskLine`) and, like a push, carries all of it,
+  which is what the server compares. An app from before December 27, 2026 sends the quote alone: its
+  reply to a longer question reaches the agent and leaves the ask open, because the quote also fits
+  another question that starts alike. Apps from
   before `options` and `why` read the shell and thread without them, and drop a reply's `ask`
   context record, showing its reference as an unavailable chip that reads "Answer to: ..." (checked
   by decoding with the base's contracts).
@@ -173,9 +198,9 @@ declare what they need, and nothing reads their messages for questions.
   other open asks keep waiting, and it does not count as a reply that came after a run, so it stops
   no lost question's or failed run's ask. A reply without the record closes
   only a failed run's or a lost question's ask.
-- The record carries the ask's line as the user saw it (a notification reply quotes the line the
-  notification showed). The reply answers the ask only while it is open with that same line; an
-  open ask whose line changed since is stamped `replaced`, so the agent is told the reply answers
+- The record carries the ask's question as the user saw it (a notification reply names the question
+  the notification showed). The reply answers the ask only while it is open with that same question;
+  an open ask whose question changed since is stamped `replaced`, so the agent is told the reply answers
   the earlier decision it quotes, and the ask keeps waiting (`withAskReplyStatus`,
   `boundAskReplies`).
 - A page's send (a message with an `html-render` record) answers at most the page's ask, and only
@@ -240,7 +265,7 @@ declare what they need, and nothing reads their messages for questions.
   the other shelves (open by default). The section takes no drops; its rows drag out only as chat
   context, like Working. Asks make the row status read Input, like a question, even while the
   thread works, so a web notification for "Input needed" also fires when an ask is raised.
-- **No reply needed** dismisses every open ask of a thread from the web row (hover and context
+- **Skip** dismisses the ask a view shows, from the web row (hover and context
   menu), the thread header menu, and the mobile row (the swipe action that replaces Settle, and
   the long-press menu). It sits next to Snooze. Upstream's `apps/mobile-nitro` has no such
   button, so its row leaves out a swipe it can't show.
@@ -249,10 +274,10 @@ declare what they need, and nothing reads their messages for questions.
   composer. On web a `turn_end` ask shows its text; a page ask reads "<page title> is waiting for
   you" with Open (the page's full-screen dialog) and Jump to it when the loaded timeline holds the
   page, and "A page" otherwise. A `turn_end` ask's why is the web line's detail, and its options
-  are buttons that send the option as the reply to that ask, once: the options wait while it goes
-  out. The mobile pill shows the ask's text
+  are buttons that send the option as the reply to that ask, once: the options wait until the user
+  discards it or the ask ends (`isAnswered`, patches/front-page.md). The mobile pill shows the ask's text
   with a page or question icon, and tapping it opens the thread's Needs you card with the why,
-  the options and a reply box, also for a snoozed thread or one the list's filter hides. Both offer No reply needed for that one ask. On mobile, background work the user can stop keeps
+  the options and a reply box, also for a snoozed thread or one the list's filter hides. Both offer Skip for that one ask. On mobile, background work the user can stop keeps
   the pill until it ends, because the pill holds its only Stop.
 
 - Pages: the server indexes every page `html_render` shows (one row per render, keyed by its first
@@ -330,14 +355,14 @@ declare what they need, and nothing reads their messages for questions.
   `ctrl+shift+y` in macOS browsers and `alt+shift+y` in other browsers, since Firefox on Linux
   opens Downloads with `ctrl+shift+y`), the command palette ("Triage what needs you") and a Triage
   button in the Needs you header. Keys: plain `Enter` sends (`Shift+Enter` new line; no other
-  chord and no IME commit sends), `o` open, `s` snooze, `x` No reply needed, `j`/`k` next and
+  chord and no IME commit sends), `o` open, `s` snooze, `x` Skip, `j`/`k` next and
   previous, `Esc` closes. Letter keys and `Esc` never act with a modifier, during IME
   composition, while typing in a field (there `Esc` leaves the field, under the same guard), or in
   a layer over the deck (a menu, the page's full screen view); a page's frame keeps its own keys. A
   held `Esc` acts once, so the one that left the field does not close triage.
 - Mobile: a Triage screen (route `triage`) with the same cards, a sideways swipe between them (a
   cancelled swipe springs back and stays on the card), and buttons for Send, Open thread, Snooze
-  1 h and No reply needed, opened from Triage in the Needs you header and the command palette.
+  1 h and Skip, opened from Triage in the Needs you header and the command palette.
 
 ### Notifications and the count
 
@@ -415,7 +440,7 @@ declare what they need, and nothing reads their messages for questions.
   it is resolved later (`askReplacedDone` compares the ask's `resolvedAt` with the run's end). A
   page's ask that run set takes it in any state unless the agent withdrew it. The completion records
   that it was
-  superseded, for good, so No reply needed never brings it back, on the phone or on a browser
+  superseded, for good, so Skip never brings it back, on the phone or on a browser
   catching up. It also does not alert once the user wrote in the thread or settled it, or while
   the thread waits on something else. A failure stays its own alert, except where a lost
   question's ask or a failed run's ask takes the place of the failure it was raised for
@@ -660,7 +685,7 @@ Upstream-owned hooks:
   `latestRunStartedByUser` and `lastSnoozeWakeAt` on the shell; `pendingGuestMessageAt` on the shell, so a guest's message
   sorts by when it waits; `card` on the pending request summary so clients can tell a secret or
   link card from a question; client command `thread.ask.dismiss`; internal commands
-  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
+  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.skips-named`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
   carrying the thread like `thread.guest-share-updated`. `baseSchemas.ts` adds `ThreadAskId`.
 - `apps/server/src/orchestration-v2/Orchestrator.ts`: dispatches the ask commands, answers the
   asks a message names in `dispatchMessage` in the same commit as the message, reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses
@@ -822,8 +847,7 @@ Upstream-owned hooks:
   still queued, keeps its
   ask while its reply waits to run (`trimAsks`, fed by `dispatchThreadAsk`), and quotes missed
   replies for the retry hand-off (`quoteMissedReplies`); `isAskAnswer` keeps commands from
-  answering asks, and `Orchestrator.ts`'s `handOverAsks` runs for a cancel and for an edit into a
-  command, and `requeueUnreadSteers` writes the same events (`cancelledReplyEvents`) for a steer Stop
+  answering asks, and `Orchestrator.ts`'s `handOverAsks` runs for a cancel and for an edit, and `requeueUnreadSteers` writes the same events (`cancelledReplyEvents`) for a steer Stop
   dropped. A steer the turn ended before reading goes out again under one receipt
   (`steerFollowUpCommandId` in `EffectOutbox.ts`) from unread-steer recovery and from the steer
   effect's fallback in `EffectWorker.ts`, keyed to the run the steer went into, so its quote reaches
@@ -964,7 +988,7 @@ dismiss paths.
   What the agent gets runs through the effect worker into a capturing adapter: the reply a late
   raise binds, or one typed while the ask was open, comes with the question and the reply after it
   without; so do the reply a cancel hands the question to, a reply sent from the ask (as its
-  answer, and not when an edit saved the ended stamp it had before the hand-over), an edited
+  answer, and not once an edit made its words the user's own), an edited
   reply, the next reply when the answering one is edited into a command (with
   none, the ask opens), and replies with 200 context records. `ThreadAskDecider.test.ts` covers the
   raise rule, a cancelled reply passing a lost question
@@ -1049,7 +1073,7 @@ dismiss paths.
   its end taking it for good, two asks of one run alerting on their own; a user's run alerting,
   failing and returning its thread with a wake queued behind it,
   the wake quiet; each delivery checked right before it goes out; a held completion staying
-  replaced by its ask after No reply needed; a completion held past the window alerting once a
+  replaced by its ask after Skip; a completion held past the window alerting once a
   watch closes without an event; every pending request alerting on its own, a subagent's approval
   on its parent; a failed delivery not retried once the need ended, also a guest's message sent
   before the service read it while another waits; start retried until the
@@ -1115,7 +1139,7 @@ dismiss paths.
   snapshot from a server that sets the count) and `appIconBadge.test.ts` (each thread once across
   environments, nothing until a server answered, 0 once none is paired, the count written again
   on foreground, also when a write was under way).
-- Real clients (web and the iOS app): the Needs you section, No reply needed from the row, menu,
+- Real clients (web and the iOS app): the Needs you section, Skip (then called No reply needed) from the row, menu,
   swipe and ask line, a reply ending an ask, and the ask line, captured on a dev server with asks a
   model read from Claude Haiku's turn ends and a question from Claude's question tool. Page asks
   arrive with

@@ -386,6 +386,7 @@ it.effect("binds a reply from an ask's notification to that ask, also once it en
       label: "Answer to: Approve the npm release?",
       askId,
       text: "Approve the npm release?",
+      question: "Approve the npm release?",
       status: "dismissed",
     });
     // It answers the older ask only, so the newer one still waits.
@@ -425,7 +426,7 @@ it.effect("sends a reply from an ask's notification to that ask, not to a newer 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("answers a page's ask only with the line the notification showed", () =>
+it.effect("answers a page's ask only with the whole question the notification showed", () =>
   Effect.gen(function* () {
     const control = yield* ThreadControl.ThreadControl;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -433,11 +434,12 @@ it.effect("answers a page's ask only with the line the notification showed", () 
     yield* createThread(threadId);
     // The page's first version raised it.
     const askId = ThreadAskId.make("page:v0");
-    // The page changes its ask's line after the notification went out; the ask keeps its id.
-    for (const [index, text] of [
-      "Approve the npm release?",
-      "Rotate the registry token?",
-    ].entries()) {
+    const about = "The checks have passed and the team signed off on the new deployment. ".repeat(
+      2,
+    );
+    const [staging, production] = [`${about}Release to staging?`, `${about}Release to production?`];
+    // The page changes its ask's end after the notification went out; the ask keeps its id.
+    for (const [index, text] of [staging, production].entries()) {
       yield* orchestrator.dispatch({
         type: "thread.ask.raise",
         commandId: CommandId.make(`raise:line-${index}`),
@@ -447,7 +449,7 @@ it.effect("answers a page's ask only with the line the notification showed", () 
         text,
       });
     }
-    const reply = { threadId, text: "Yes, approve", askId, askText: "Approve the npm release?" };
+    const reply = { threadId, text: "Yes, approve", askId, askText: staging };
 
     assert.deepEqual(yield* control.reply({ ...reply, replyId: "reply-old-line" }), {
       outcome: "sent",
@@ -455,10 +457,7 @@ it.effect("answers a page's ask only with the line the notification showed", () 
     });
     const { messages, thread } = yield* projection(threadId);
     const bound = messages.at(-1)?.context?.records.find(isAskReply);
-    assert.deepEqual(bound === undefined ? undefined : [bound.text, bound.status], [
-      "Approve the npm release?",
-      "replaced",
-    ]);
+    assert.deepEqual([bound?.question, bound?.status], [staging, "replaced"]);
     assert.deepEqual(
       thread.asks?.map((ask) => [ask.id, ask.status]),
       [[askId, "open"]],
@@ -467,7 +466,7 @@ it.effect("answers a page's ask only with the line the notification showed", () 
     yield* control.reply({
       ...reply,
       replyId: "reply-new-line",
-      askText: "Rotate the registry token?",
+      askText: production,
     });
     assert.deepEqual(
       (yield* projection(threadId)).thread.asks?.map((ask) => [ask.id, ask.status]),

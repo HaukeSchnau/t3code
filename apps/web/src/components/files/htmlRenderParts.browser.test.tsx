@@ -11,7 +11,7 @@ import { useHtmlRenderHost } from "./useHtmlRenderHost";
 const choice = (id: string, label: string, picked = false) => ({ id, label, picked });
 const partsState = (
   picked?: string,
-  note: { readonly text?: string } = {},
+  note: { readonly text?: string; readonly offline?: string } = {},
 ): HtmlRenderPartsState => ({
   status: { tone: "attention", text: "Needs you · since 19:40" },
   asks: {
@@ -140,6 +140,13 @@ it("draws live parts and passes on what the user selects", async () => {
   await frame.getByRole("radio", { name: "Timeline", checked: true }).hover();
   await userEvent.type(frame.getByRole("textbox", { name: "Your answer" }), "x");
   await vi.waitFor(() => expect(onPick).toHaveBeenLastCalledWith({ askId: "note", text: "x" }));
+
+  // Losing the connection says so and leaves the user in the field.
+  const offline = partsState("Timeline", { text: "x", offline: "Offline · last update 19:41" });
+  await screen.rerender(<Harness src={src} state={offline} onPick={onPick} />);
+  await frame.getByText("Offline · last update 19:41").hover();
+  await userEvent.keyboard("y");
+  await vi.waitFor(() => expect(onPick).toHaveBeenLastCalledWith({ askId: "note", text: "xy" }));
 });
 
 // Pages that try to answer for the user. Each says "ran" once it has tried.

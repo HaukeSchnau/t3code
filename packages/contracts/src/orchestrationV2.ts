@@ -4462,6 +4462,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     askIds: Schema.Array(ThreadAskId),
   }),
+  /** The provider took a prompt of this attempt, which named these skipped asks. */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.skips-named"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    askIds: Schema.Array(ThreadAskId),
+    attemptId: RunAttemptId,
+  }),
   /**
    * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the
    * line it asks, "" when it withdraws the ask, absent when it keeps the page's ask. The page's ask

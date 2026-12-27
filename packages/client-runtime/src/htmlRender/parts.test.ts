@@ -10,7 +10,7 @@ import { presentThreadShell } from "../state/models.ts";
 import { v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
 import {
   makePageSelectionStore,
-  type PageThread,
+  type OutgoingPageMessage,
   selectedOnPage,
   sendSelections,
   unsentSelections,
@@ -38,7 +38,6 @@ const running = {
   activityRunStartedAt: at("19:00"),
 } as const;
 
-const EMPTY_OUTBOX = { subscribe: () => () => {}, waiting: () => [] };
 const inbox: ThreadAsk = {
   id: ThreadAskId.make("inbox"),
   source: { type: "turn_end", runId },
@@ -58,8 +57,9 @@ const state = (overrides: Partial<PagePartsInput> = {}) =>
     thread: shell(),
     asks: [inbox],
     objections: undefined,
+    messages: [],
     outgoing: [],
-    selections: makePageSelectionStore(EMPTY_OUTBOX).read("thread"),
+    selections: makePageSelectionStore().read("thread"),
     connected: true,
     time: (iso) => iso.slice(11, 16),
     resolve: mSource,
@@ -68,23 +68,21 @@ const state = (overrides: Partial<PagePartsInput> = {}) =>
 
 /** What the user selects in a page, and the message T3's bar sends for it. */
 async function select(ask: ThreadAsk, pick: HtmlRenderPick) {
-  const store = makePageSelectionStore(EMPTY_OUTBOX);
   const page = { renderId: "status", attachmentId: "status-1", title: "Status" };
-  store.update("thread", (current) => selectedOnPage(current, [ask], page, pick));
-  const unsent = store.read("thread");
-  const outgoing: Array<PageThread["outgoing"][number]> = [];
-  const thread = { asks: [ask], objections: undefined, outgoing: [], selections: unsent };
+  const thread = { asks: [ask], objections: undefined, messages: [], outgoing: [] };
+  const none = makePageSelectionStore().read("thread");
+  const selections = selectedOnPage({ ...thread, selections: none }, page, pick);
+  const outgoing: Array<OutgoingPageMessage> = [];
   await sendSelections(
-    store,
-    "thread",
-    unsentSelections(thread, mSource),
+    unsentSelections({ ...thread, selections }, mSource),
+    selections,
     mSource,
-    async ({ context }) => {
-      outgoing.push(context);
-      return MessageId.make("sent");
+    async (message) => {
+      outgoing.push({ ...message, messageId: MessageId.make("sent") });
     },
+    () => {},
   );
-  return { unsent, sent: store.read("thread"), outgoing };
+  return { selections, outgoing };
 }
 
 describe("status", () => {
@@ -137,8 +135,8 @@ describe("ask", () => {
       ],
     });
     // The next version of the page draws from the same selection.
-    const { unsent } = await select(inbox, { askId: "inbox", choiceId: "2" });
-    expect(ask({ selections: unsent })).toMatchObject({ state: "open", picked: ["Timeline"] });
+    const { selections } = await select(inbox, { askId: "inbox", choiceId: "2" });
+    expect(ask({ selections })).toMatchObject({ state: "open", picked: ["Timeline"] });
   });
 
   it("follows the answer from the outbox to the agent, on every device", async () => {
@@ -150,6 +148,12 @@ describe("ask", () => {
     });
     expect(ask({ outgoing, connected: false })).toMatchObject({
       outcome: "You: Timeline. It goes out once T3 is connected.",
+    });
+    const refused = outgoing.map((message) => ({ ...message, refused: true }));
+    expect(ask({ outgoing: refused })).toMatchObject({
+      state: "closed",
+      outcome: "You: Timeline. Not delivered.",
+      picked: ["Timeline"],
     });
     const answered = { ...inbox, status: "answered" as const, answeredBy: MessageId.make("m") };
     expect(ask({ asks: [{ ...answered, answer: { choiceIds: ["2"] } }] })).toMatchObject({
@@ -164,26 +168,46 @@ describe("ask", () => {
     expect(ask({ outgoing, asks: [{ ...inbox, text: "Delete it?" }] })?.state).toBe("open");
   });
 
-  it("shows a written answer only where it was sent, never an unsent draft", async () => {
+  it("says what the message said, whatever this device has drafted or the ask offers now", async () => {
     const { choices: _choices, ...note } = inbox;
-    const { unsent, sent, outgoing } = await select(note, { askId: "inbox", text: "no, wait" });
-    const outcome = (overrides: Partial<PagePartsInput>) => ask({ asks: [note], ...overrides });
-    expect(outcome({ selections: sent, outgoing })).toMatchObject({
-      outcome: "You: no, wait. Sending…",
+    const written = await select(note, { askId: "inbox", text: "Monday" });
+    const { selections } = await select(note, { askId: "inbox", text: "Friday" });
+    const answered = (message: OutgoingPageMessage, overrides: Partial<ThreadAsk>) => ({
+      messages: [{ ...message, id: message.messageId }],
+      asks: [
+        { ...inbox, ...overrides, status: "answered" as const, answeredBy: message.messageId },
+      ],
     });
-    // Another start of the app has the message in its outbox, but not the words.
-    expect(outcome({ outgoing })).toMatchObject({ outcome: "Sending…" });
-    const answeredBy = (messageId: string) => ({
-      asks: [{ ...note, status: "answered" as const, answeredBy: MessageId.make(messageId) }],
+    // The card's reply, or another tab's, waits while the page holds a draft.
+    expect(ask({ asks: [note], outgoing: written.outgoing, selections })).toMatchObject({
+      outcome: "You: Monday. Sending…",
     });
-    expect(outcome({ selections: sent, ...answeredBy("sent") })).toMatchObject({
-      outcome: "You: no, wait. Sent to the agent.",
+    const arrived = answered(written.outgoing[0]!, { choices: undefined });
+    expect(ask({ ...arrived, selections })).toMatchObject({
+      outcome: "You: Monday. Sent to the agent.",
     });
-    for (const selections of [unsent, sent]) {
-      expect(outcome({ selections, ...answeredBy("from another device") })).toMatchObject({
-        outcome: "You answered this.",
-      });
-    }
+    expect(ask({ ...arrived, messages: [], selections })).toMatchObject({
+      outcome: "You answered this.",
+    });
+
+    const picked = await select(inbox, { askId: "inbox", choiceId: "2" });
+    const without = { choices: inbox.choices!.slice(0, 1) };
+    expect(ask({ asks: [{ ...inbox, ...without }], outgoing: picked.outgoing })).toMatchObject({
+      outcome: "You: Timeline. Sending…",
+    });
+    expect(
+      ask(answered(picked.outgoing[0]!, { ...without, answer: { choiceIds: ["2"] } })),
+    ).toMatchObject({ outcome: "You: Timeline. Sent to the agent." });
+  });
+
+  it("tells two long questions apart that start alike", async () => {
+    const asked = (day: string) => ({
+      ...inbox,
+      text: `${"Before the review. ".repeat(8)}${day}?`,
+    });
+    const { outgoing } = await select(asked("Monday"), { askId: "inbox", choiceId: "2" });
+    expect(ask({ asks: [asked("Monday")], outgoing })?.state).toBe("closed");
+    expect(ask({ asks: [asked("Friday")], outgoing })?.state).toBe("open");
   });
 
   it("is left out when the thread has none with that id", () => {
@@ -264,21 +288,21 @@ it("shows a pull request's next step, and that it may have moved on while offlin
 
 it("remembers an objection, also while its message waits to go out", () => {
   const decision = "Merged the phone fix by hand";
+  const record = {
+    version: 1 as const,
+    contextId: "html-render_status" as never,
+    label: "From Status",
+    kind: "html-render" as const,
+    renderId: "status",
+    title: "Status",
+    versionId: "status-2",
+    objectsTo: decision,
+  };
   const outgoing = [
     {
-      version: 1 as const,
-      records: [
-        {
-          version: 1 as const,
-          contextId: "html-render_status" as never,
-          label: "From Status",
-          kind: "html-render" as const,
-          renderId: "status",
-          title: "Status",
-          versionId: "status-2",
-          objectsTo: decision,
-        },
-      ],
+      messageId: MessageId.make("m"),
+      text: "",
+      context: { version: 1 as const, records: [record] },
     },
   ];
   const objected = (overrides: Partial<PagePartsInput>) =>
@@ -288,12 +312,29 @@ it("remembers an objection, also while its message waits to go out", () => {
     }).decisions[decision];
   expect(objected({})).toEqual({ label: "Object", picked: false });
   const page = { renderId: "status", attachmentId: "status-2", title: "Status" };
-  const none = makePageSelectionStore(EMPTY_OUTBOX).read("thread");
-  const selections = selectedOnPage(none, [], page, { decision });
+  const none = makePageSelectionStore().read("thread");
+  const selections = selectedOnPage({ asks: [], selections: none }, page, { decision });
   expect(objected({ selections })).toEqual({ label: "Object", picked: true });
   expect(objected({ selections, outgoing })).toEqual({ label: "Sending…" });
+  const refused = outgoing.map((message) => ({ ...message, refused: true }));
+  expect(objected({ outgoing: refused })).toEqual({ label: "Not delivered" });
   expect(objected({ outgoing, connected: false })?.label).toBe("Goes out once connected");
   expect(objected({ objections: [{ decision, messageId: MessageId.make("m") }] })).toEqual({
     label: "Agent told",
   });
+});
+
+it("says that an open question or a decision may be out of date where no status part does", () => {
+  const decisions = ["Used the new layout"];
+  const offline = (status: boolean, connected: boolean) => {
+    const placed = { status, asks: ["inbox"], changes: [], decisions, picks: [] };
+    const parts = state({ placed, connected });
+    return [parts.asks.inbox, parts.decisions[decisions[0]!]].map((part) =>
+      part !== undefined && "offline" in part ? part.offline : undefined,
+    );
+  };
+  const said = "Offline · last update 19:41";
+  expect(offline(false, false)).toEqual([said, said]);
+  expect(offline(true, false)).toEqual([undefined, undefined]);
+  expect(offline(false, true)).toEqual([undefined, undefined]);
 });

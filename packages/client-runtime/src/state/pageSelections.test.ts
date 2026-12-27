@@ -1,14 +1,19 @@
 import { MessageId, RunId, ThreadAskId } from "@t3tools/contracts/baseSchemas";
 import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { mSource } from "gt-i18n";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import type { HtmlRenderPick } from "../htmlRender/host.ts";
 import {
   askDraft,
+  hasUnreadRow,
+  isAnswered,
   makePageSelectionStore,
+  type OutgoingPageMessage,
   type PageThread,
   selectedOnPage,
+  messageWords,
   sendSelections,
+  takeBack,
   unsentSelections,
   withoutSelection,
 } from "./pageSelections.ts";
@@ -29,26 +34,42 @@ const inbox = ask("inbox", {
   ],
 });
 const note = ask("note");
-const EMPTY_OUTBOX = { subscribe: () => () => {}, waiting: () => [] };
 const page = { renderId: "status", attachmentId: "status-2", title: "Status" };
 const decision = "Merged the phone fix by hand";
 
 function setup(asks: ReadonlyArray<ThreadAsk> = [inbox, note]) {
-  const store = makePageSelectionStore(EMPTY_OUTBOX);
+  const store = makePageSelectionStore();
   const thread = (overrides: Partial<PageThread> = {}): PageThread => ({
     asks,
     objections: undefined,
+    messages: [],
     outgoing: [],
     selections: store.read("thread"),
     ...overrides,
   });
+  /** Presses Send in the bar, and returns what would go out. */
+  const send = async (save = async () => {}) => {
+    const sent: Array<OutgoingPageMessage> = [];
+    await sendSelections(
+      bar(),
+      thread().selections,
+      mSource,
+      async (message) => {
+        await save();
+        sent.push({ ...message, messageId: MessageId.make(`sent-${sent.length + 1}`) });
+      },
+      (change) => store.update("thread", change),
+    );
+    return sent;
+  };
   const bar = (overrides?: Partial<PageThread>) => unsentSelections(thread(overrides), mSource);
   return {
     store,
     bar,
+    send,
     tap: (...picks: ReadonlyArray<HtmlRenderPick>) => {
       for (const pick of picks) {
-        store.update("thread", (current) => selectedOnPage(current, asks, page, pick));
+        store.update("thread", (selections) => selectedOnPage(thread({ selections }), page, pick));
       }
     },
     rows: (overrides?: Partial<PageThread>) =>
@@ -75,6 +96,8 @@ describe("a tap in a page", () => {
     const { tap, rows } = setup([{ ...inbox, multiSelect: true }]);
     tap(...["1", "2", "4", "1"].map((choiceId) => ({ askId: "inbox", choiceId })));
     expect(rows()).toEqual(["What about the inbox? Cards, Timeline"]);
+    // The agent now takes one, and only the user knows which.
+    expect(rows({ asks: [inbox] })).toEqual([]);
   });
 
   it("can't write an answer to an ask with options, nor hide the end of a written one", () => {
@@ -99,6 +122,12 @@ describe("a tap in a page", () => {
     expect(drafted({ choices: inbox.choices!.slice(0, 2) })).toEqual({ choiceIds: [] });
     expect(drafted({ text: "Which inbox should I delete?" })).toEqual({});
   });
+
+  it("drops a written answer once the agent offers options", () => {
+    const { tap, rows } = setup();
+    tap({ askId: "note", text: "The terrace" });
+    expect(rows({ asks: [{ ...note, choices: inbox.choices }] })).toEqual([]);
+  });
 });
 
 describe("T3's bar", () => {
@@ -121,18 +150,14 @@ describe("T3's bar", () => {
     expect(askDraft(store.read("thread"), note).text).toBe("");
   });
 
-  it("leaves out what has ended, what waits in the outbox and what the agent knows", async () => {
-    const { store, bar, rows } = selected();
-    const outgoing: Array<PageThread["outgoing"][number]> = [];
-    await sendSelections(store, "thread", bar(), mSource, async ({ context }) => {
-      outgoing.push(context);
-      return MessageId.make("sent");
-    });
+  it("leaves out what has ended, what is on its way and what the agent knows", async () => {
+    const { rows, send } = selected();
+    const outgoing = await send();
     expect(rows({ outgoing })).toEqual([]);
-    // A message that never reached the agent brings its selection back.
-    expect(rows({ outgoing: outgoing.slice(0, 1) })).toEqual([`Object ${decision}`]);
+    // The messages alone hold what was sent, so one the user takes out to edit leaves no copy here.
+    expect(rows()).toEqual([]);
     expect(
-      rows({
+      selected().rows({
         asks: [
           { ...inbox, status: "answered" },
           { ...note, status: "withdrawn" },
@@ -142,52 +167,40 @@ describe("T3's bar", () => {
     ).toEqual([]);
   });
 
-  it("counts a message as on its way until the thread can show what it did", () => {
-    vi.useFakeTimers();
-    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-    let waiting: ReadonlyArray<{ threadKey: string; messageId: MessageId }> = [];
-    let changed = () => {};
-    const store = makePageSelectionStore({
-      waiting: () => waiting,
-      subscribe: (listener) => {
-        changed = listener;
-        return () => {};
-      },
-    });
-    const drawn = vi.fn();
-    store.subscribe(drawn);
-    const message = { threadKey: "thread", messageId: MessageId.make("sent") };
-    waiting = [message];
-    changed();
-    // Delivered, but its event has not reached this device.
-    waiting = [];
-    changed();
-    changed();
-    expect(store.outgoing()).toEqual([message]);
-    vi.advanceTimersByTime(1_000);
-    // Refused, and sent again by the user.
-    waiting = [message];
-    changed();
-    vi.advanceTimersByTime(2_000);
-    expect(store.outgoing()).toEqual([message]);
-    waiting = [];
-    changed();
-    vi.advanceTimersByTime(2_999);
-    expect(store.outgoing()).toEqual([message]);
-    drawn.mockClear();
-    vi.advanceTimersByTime(1);
-    expect(store.outgoing()).toEqual([]);
-    expect(drawn).toHaveBeenCalledOnce();
+  it("keeps the selections when the device can't save the message", async () => {
+    const { rows, send } = selected();
+    const before = rows();
+    const full = async () => {
+      throw new Error("Out of space");
+    };
+    await expect(send(full)).rejects.toThrow("Out of space");
+    expect(rows()).toEqual(before);
+  });
+
+  it("keeps what the user changes while the answer is being saved", async () => {
+    const { tap, rows, send } = setup([note]);
+    tap({ askId: "note", text: "The terrace" });
+    await send(async () => tap({ askId: "note", text: "The roof" }));
+    expect(rows()).toEqual(["What about the note? The roof"]);
+  });
+
+  it("knows a row the user has yet to read", () => {
+    const { tap, bar } = selected();
+    const read = bar();
+    expect(hasUnreadRow(read, bar())).toBe(false);
+    expect(hasUnreadRow(read, bar().slice(1))).toBe(false);
+    tap({ pick: "inbox:Cards" });
+    expect(hasUnreadRow(read, bar())).toBe(true);
+    expect(hasUnreadRow(read.slice(1), read)).toBe(true);
   });
 
   it("sends the answers as one message and each objection as its own", async () => {
-    const { store, tap, bar } = selected();
+    const { tap, send } = selected();
     tap({ decision: "Deleted the old branch" });
-    const sent: Array<unknown> = [];
-    await sendSelections(store, "thread", bar(), mSource, async ({ text, context }) => {
-      sent.push([text.replaceAll(/\[[^\]]*\]\([^)]*\) /g, ""), context.records]);
-      return MessageId.make(`message-${sent.length}`);
-    });
+    const sent = (await send()).map(({ text, context }) => [
+      text.replaceAll(/\[[^\]]*\]\([^)]*\) /g, ""),
+      context?.records,
+    ]);
     const objection = (objectsTo: string) => [
       `I object to this decision: “${objectsTo}”`,
       [{ kind: "html-render", renderId: "status", versionId: "status-2", objectsTo }],
@@ -202,6 +215,65 @@ describe("T3's bar", () => {
       ],
       objection(decision),
       objection("Deleted the old branch"),
+    ]);
+  });
+});
+
+describe("a refused message", () => {
+  const refused = async () => {
+    const { tap, send } = setup();
+    tap({ decision }, { askId: "note", text: "The terrace" }, { pick: "inbox:Timeline" });
+    const [answers, objection] = (await send()).map((message) => ({ ...message, refused: true }));
+    return { answers: answers!, objection: objection! };
+  };
+
+  it("keeps what it says, and shows all of it", async () => {
+    const { answers, objection } = await refused();
+    const outgoing = [answers, objection];
+    // Another tab, or this one after a reload.
+    const fresh = setup();
+    expect(fresh.rows({ outgoing })).toEqual([]);
+    fresh.tap({ pick: "inbox:Cards" });
+    expect(fresh.rows({ outgoing })).toEqual([]);
+    expect(messageWords(answers)).toBe(
+      "What about the inbox? Timeline\n\nWhat about the note? The terrace",
+    );
+    expect(isAnswered({ asks: [note], outgoing }, note)).toBe(true);
+    expect(isAnswered({ asks: [note], outgoing: [] }, note)).toBe(false);
+    // A thread list that still calls it open is behind the thread.
+    expect(isAnswered({ asks: [{ ...note, status: "answered" }], outgoing: [] }, note)).toBe(true);
+  });
+
+  it("is selected again when the user edits it, and what no longer fits is theirs to word", async () => {
+    const { answers, objection } = await refused();
+    const edited = (asks: ReadonlyArray<ThreadAsk>, ...picks: ReadonlyArray<HtmlRenderPick>) => {
+      const { store, rows, tap } = setup(asks);
+      tap(...picks);
+      const rest = [answers, objection].map((message) => {
+        const taken = takeBack({ asks, selections: store.read("thread") }, message);
+        store.update("thread", () => taken.selections);
+        return taken.rest;
+      });
+      return [rows(), rest.join("")];
+    };
+    const [timeline, terrace, object] = [
+      "What about the inbox? Timeline",
+      "What about the note? The terrace",
+      `Object ${decision}`,
+    ];
+    expect(edited([inbox, note])).toEqual([[timeline, terrace, object], ""]);
+    // It says what the user sent last, not what a page selected behind it.
+    expect(edited([inbox, note], { pick: "inbox:Cards" })).toEqual([
+      [timeline, terrace, object],
+      "",
+    ]);
+    expect(edited([inbox, { ...note, text: "Where on Monday?" }])).toEqual([
+      [timeline, object],
+      terrace,
+    ]);
+    expect(edited([{ ...inbox, choices: inbox.choices!.slice(0, 2) }, note])).toEqual([
+      [terrace, object],
+      timeline,
     ]);
   });
 });

@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
   MessageId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadAskId,
@@ -15,7 +16,7 @@ import {
  * moot. Neither opening the thread nor writing in it ends one.
  */
 export const THREAD_ASK_TEXT_MAX_LENGTH = 400;
-/** What a reply, a push and a page quote of an ask's text. A reply answers the ask it quotes. */
+/** What a reply, a push and a page quote of an ask's text. */
 export const THREAD_ASK_LINE_MAX_LENGTH = 120;
 export const threadAskLine = (text: string) => text.slice(0, THREAD_ASK_LINE_MAX_LENGTH);
 /** Entries a thread keeps. Open asks are always kept; the oldest resolved ones go first. */
@@ -113,7 +114,7 @@ export const ThreadAskFailedRun = Schema.Struct({
 });
 export type ThreadAskFailedRun = typeof ThreadAskFailedRun.Type;
 
-/** An option as the user picks it. An answer names the `id`, which a changed ask keeps with its label. */
+/** An option as the user picks it. An answer names the `id`, which stands for this label alone. */
 export const ThreadAskChoice = Schema.Struct({
   id: TrimmedNonEmptyString,
   ...ThreadAskOption.fields,
@@ -154,6 +155,18 @@ export const ThreadAsk = Schema.Struct({
   answeredBy: Schema.optional(MessageId),
   /** What `answeredBy` picked, as its record said. Absent when it picked nothing. */
   answer: Schema.optional(ThreadAskAnswer),
+  /**
+   * Present while the agent still has to hear that the user skipped the ask: the last attempt whose
+   * prompt named it, or null until one did.
+   */
+  skipToldIn: Schema.optional(Schema.NullOr(RunAttemptId)),
+  /** The run in which the agent heard it. Rewinding that run takes it back. */
+  skipHeardIn: Schema.optional(RunId),
+  /**
+   * The run since which the agent doesn't know the ask: it cleared the conversation, or it asked and
+   * was rewound.
+   */
+  outOfContext: Schema.optional(RunId),
   /**
    * A page ask's record of what each version of the page showed, newest last and bounded: the
    * line, or null for none. A page's send answers with the line its version showed. Absent on

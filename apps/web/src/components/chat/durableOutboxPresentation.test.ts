@@ -66,6 +66,7 @@ describe("presentDurableOutboxEntries", () => {
       true,
     );
     expect(view).toMatchObject({
+      pageWords: null,
       status: "Not delivered: Thread was deleted.",
       rejected: true,
       canTakeBack: true,

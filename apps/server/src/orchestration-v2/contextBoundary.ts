@@ -5,7 +5,9 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import * as Effect from "effect/Effect";
 
+import type * as ProjectionStore from "./ProjectionStore.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
 type Prompt = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
@@ -21,6 +23,26 @@ export function isScheduledFreshRun(
 ): boolean {
   return run.freshContext === true && scheduledRunTaskId(run, turnItems) !== undefined;
 }
+
+/** Whether the run is on the session a schedule opened beside the thread's own conversation. */
+export const inScheduledSession = Effect.fn("inScheduledSession")(function* (
+  store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getThreadRecords">,
+  run: OrchestrationV2Run,
+  { firstRunOrdinal }: Pick<OrchestrationV2ProviderThread, "firstRunOrdinal">,
+) {
+  const opening =
+    firstRunOrdinal === null || firstRunOrdinal === run.ordinal
+      ? run
+      : (yield* store.getThreadRecords(run.threadId, ["runs"])).runs.find(
+          (candidate) => candidate.ordinal === firstRunOrdinal,
+        );
+  if (opening?.freshContext !== true) return false;
+  const { turnItems } = yield* store.getThreadRecords(run.threadId, ["turnItems"], {
+    turnItemRunIds: [opening.id],
+    turnItemTypes: ["user_message"],
+  });
+  return isScheduledFreshRun(opening, turnItems);
+});
 
 /** The schedule that sent the run's prompt, when one did. */
 export function scheduledRunTaskId(

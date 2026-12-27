@@ -14,8 +14,9 @@ open the thread.
   `approval_pending`, `question_needs_client` or `no_matching_option`. The server decides what the
   text means, in `apps/server/src/threadControl/ThreadControl.ts`. An ask's alert carries `askId`
   and `askText` (patches/needs-you.md), and a reply from it answers that ask: it skips the pending
-  question rule below, so a newer question never takes it. `askText` lets the server quote the
-  decision once the thread no longer keeps the ask. `olderAsk` means the ask had already ended,
+  question rule below, so a newer question never takes it. `askText` is the whole question: the reply
+  answers the ask only while it still asks that, and the server quotes it once the thread no longer
+  keeps the ask. `olderAsk` means the ask had already ended,
   read from the status stamped on the sent message, so a retry reports it too, and the phone
   posts "Sent as the answer to an older ask".
 - The command id derives from `replyId`, and the service looks up its v2 command receipt before

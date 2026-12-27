@@ -26,9 +26,6 @@ export type ThreadFrontPage = typeof ThreadFrontPage.Type;
 /** A decision as the agent wrote it in a page's `<t3-decided>`, on one line. */
 export const ThreadDecision = TrimmedNonEmptyString.check(Schema.isMaxLength(400));
 
-/** Objections a thread keeps; the oldest go first. */
-export const THREAD_OBJECTION_LIMIT = 50;
-
 /** The user objected to a decision the agent made alone. The decision's text identifies it. */
 export const ThreadObjection = Schema.Struct({
   decision: ThreadDecision,

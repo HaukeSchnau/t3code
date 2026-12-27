@@ -511,8 +511,8 @@ const SNOOZED_MENU_ACTIONS: UnresolvedMenuAction[] = [
 // The id names the ask, so a menu left open never ends one that took its place on the row.
 const dismissAskMenuAction = (askId: ThreadAskId): UnresolvedMenuAction => ({
   id: `dismiss-ask:${askId}`,
-  title: msg("No reply needed"),
-  image: "checkmark.bubble",
+  title: msg({ context: "verb, skip the agent's question" })`Skip`,
+  image: "forward.end",
 });
 
 const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
@@ -2426,12 +2426,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     }
     if (swipeActions.primary === "dismiss-asks") {
       return {
-        accessibilityLabel: gt`No reply needed for ${{ title: thread.title }}`,
-        icon: "checkmark.bubble" as const,
-        // The swipe button fits about eight characters.
-        label: gt({ context: "swipe action, marks a thread's asks as needing no reply" })`No reply`,
-        swipeHint: gt`Opens the thread. Swipe left for No reply needed.`,
-        swipeSnoozeHint: gt`Opens the thread. Swipe left for No reply needed and snooze actions.`,
+        accessibilityLabel: gt`Skip the question in ${{ title: thread.title }}`,
+        icon: "forward.end" as const,
+        label: gt({ context: "verb, skip the agent's question" })`Skip`,
+        swipeHint: gt`Opens the thread. Swipe left to skip its question.`,
+        swipeSnoozeHint: gt`Opens the thread. Swipe left to skip its question and for snooze actions.`,
         onPress: handleDismissAsks,
       };
     }

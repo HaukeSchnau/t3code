@@ -5,7 +5,6 @@ import { type OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
-import { type MessageId } from "@t3tools/contracts/baseSchemas";
 import { getMessages, type M, msg } from "gt-react";
 import { enqueueComposerSend } from "~/durableCommandOutbox";
 import { newMessageId } from "~/lib/utils";
@@ -29,15 +28,15 @@ export async function queueThreadReply(
   thread: ReplyThread,
   text: string,
   context: OrchestrationMessageContext,
-): Promise<MessageId> {
+  fromPage?: true,
+): Promise<void> {
   if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
     throw new Error("This connection cannot change threads or projects.");
   }
-  const messageId = newMessageId();
   await enqueueComposerSend({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
-    messageId,
+    messageId: newMessageId(),
     createdAt: new Date().toISOString(),
     text,
     context,
@@ -50,8 +49,8 @@ export async function queueThreadReply(
     prepareWorktree: null,
     prepareWorkspace: null,
     inheritThreadSettings: true,
+    ...(fromPage ? { fromPage } : {}),
   });
-  return messageId;
 }
 
 /**

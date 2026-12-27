@@ -14,6 +14,7 @@ import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { HtmlRenderPageBridge } from "../files/useHtmlRenderHost";
+import { RefusedAnswers } from "./DurableOutboxStrip";
 import { PageSelectionBar } from "./PageSelectionBar";
 
 export function HtmlRenderDialog(props: {
@@ -91,6 +92,7 @@ export function HtmlRenderDialog(props: {
           </div>
           {props.bridge?.onPick !== undefined && props.threadRef !== undefined ? (
             <div className="not-empty:mt-2">
+              <RefusedAnswers threadRef={props.threadRef} onEditInComposer={props.onClose} />
               <PageSelectionBar threadRef={props.threadRef} />
             </div>
           ) : null}

@@ -1,4 +1,4 @@
-import type { ThreadAsk } from "@t3tools/contracts/threadAsks";
+import type { ThreadAsk, ThreadAskAnswer } from "@t3tools/contracts/threadAsks";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   DECIDE_CHOICE_ID,
@@ -13,14 +13,14 @@ import {
 import { msg, type M } from "gt-i18n";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import {
-  askAnswerText,
+  answerIn,
   askChoices,
   askDraft,
-  type AskDraft,
   decideText,
-  objectionIsOutgoing,
   objectLabel,
   outgoingAnswer,
+  outgoingObjection,
+  type OutgoingPageMessage,
   type PageThread,
 } from "../state/pageSelections.ts";
 import { isThreadRunWorking, threadNeedsYou } from "../state/threadInbox.ts";
@@ -38,13 +38,20 @@ export interface PagePartsInput extends PageThread {
 
 /** What each part of a page shows now, in the user's language. */
 export function pagePartsState(input: PagePartsInput): HtmlRenderPartsState {
-  const { placed } = input;
+  const { connected, placed, resolve, thread, time } = input;
+  // The status part says it for the whole page. Without one, each part that may be out of date does.
+  const offline =
+    connected || placed.status
+      ? undefined
+      : resolve(msg`Offline · last update ${{ time: time(thread.updatedAt) }}`);
   const shows = (askId: string) =>
     placed.asks.includes(askId) || placed.picks.some((pick) => pick.startsWith(`${askId}:`));
   return {
     status: statusPart(input),
     asks: Object.fromEntries(
-      (input.asks ?? []).flatMap((ask) => (shows(ask.id) ? [[ask.id, askPart(input, ask)]] : [])),
+      (input.asks ?? []).flatMap((ask) =>
+        shows(ask.id) ? [[ask.id, askPart(input, ask, offline)]] : [],
+      ),
     ),
     changes: Object.fromEntries(
       placed.changes.flatMap((id) => {
@@ -53,7 +60,7 @@ export function pagePartsState(input: PagePartsInput): HtmlRenderPartsState {
       }),
     ),
     decisions: Object.fromEntries(
-      placed.decisions.map((decision) => [decision, decisionPart(input, decision)]),
+      placed.decisions.map((decision) => [decision, { ...decisionPart(input, decision), offline }]),
     ),
   };
 }
@@ -113,13 +120,15 @@ function statusPart({ thread, connected, time, resolve }: PagePartsInput): HtmlR
     : { tone: "quiet", text: resolve(msg`Stopped · since ${{ time: since }}`) };
 }
 
-function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
+function askPart(
+  input: PagePartsInput,
+  ask: ThreadAsk,
+  offline: string | undefined,
+): HtmlRenderAskPart {
   const { resolve, connected } = input;
-  const decide = decideText(resolve);
-  const draft = askDraft(input.selections, ask);
-  const labels = ({ choiceIds }: AskDraft) =>
+  const labels = ({ choiceIds }: ThreadAskAnswer) =>
     askChoices(ask).flatMap(({ id, label }) => (choiceIds?.includes(id) === true ? [label] : []));
-  const closed = (answer: AskDraft, outcome: string): HtmlRenderAskPart => ({
+  const closed = (answer: ThreadAskAnswer, outcome: string): HtmlRenderAskPart => ({
     state: "closed",
     question: ask.text,
     picked: labels(answer),
@@ -127,10 +136,10 @@ function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
   });
   if (ask.status === "open") {
     const sending = outgoingAnswer(input.outgoing, ask);
-    if (sending === undefined) return openAskPart(resolve, ask, draft, decide, labels(draft));
-    const { choiceIds, decide: leftToAgent } = sending;
-    const answer = askAnswerText(ask, { choiceIds, decide: leftToAgent, text: draft.text }, decide);
-    if (answer === null) return closed(sending, outgoingText(input));
+    if (sending === undefined) return openAskPart(input, ask, offline);
+    const answer = sending.decide === true ? decideText(resolve) : sending.text;
+    if (answer === "") return closed(sending, outgoingText(input, sending));
+    if (sending.refused) return closed(sending, resolve(msg`You: ${{ answer }}. Not delivered.`));
     return closed(
       sending,
       connected
@@ -139,11 +148,16 @@ function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
     );
   }
   if (ask.status === "answered") {
-    const sentHere = draft.sentAs !== undefined && draft.sentAs === ask.answeredBy;
-    const answer = askAnswerText(ask, ask.answer ?? (sentHere ? { text: draft.text } : {}), decide);
+    const message = input.messages?.find(({ id }) => id === ask.answeredBy);
+    const picked = ask.answer ?? {};
+    // Once the thread no longer holds the message, the labels are what is left of the answer.
+    const answer =
+      picked.decide === true
+        ? decideText(resolve)
+        : (message && answerIn(message, ask)?.text) || labels(picked).join(", ");
     return closed(
-      ask.answer ?? {},
-      answer === null
+      picked,
+      answer === ""
         ? resolve(msg("You answered this."))
         : resolve(msg`You: ${{ answer }}. Sent to the agent.`),
     );
@@ -156,40 +170,49 @@ function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
   );
 }
 
-const outgoingText = ({ connected, resolve }: PagePartsInput) =>
-  connected ? resolve(msg("Sending…")) : resolve(msg("Goes out once connected"));
+function outgoingText(
+  { connected, resolve }: PagePartsInput,
+  { refused }: Pick<OutgoingPageMessage, "refused">,
+) {
+  if (refused === true) return resolve(msg("Not delivered"));
+  return connected ? resolve(msg("Sending…")) : resolve(msg("Goes out once connected"));
+}
 
 function openAskPart(
-  resolve: M,
+  input: PagePartsInput,
   ask: ThreadAsk,
-  draft: AskDraft,
-  decide: string,
-  picked: ReadonlyArray<string>,
+  offline: string | undefined,
 ): HtmlRenderAskPart {
-  const choices = askChoices(ask);
+  const { resolve } = input;
+  const draft = askDraft(input.selections, ask);
+  const choices = askChoices(ask).map((choice) => ({
+    ...choice,
+    picked: draft.choiceIds?.includes(choice.id) === true,
+  }));
   return {
     state: "open",
     question: ask.text,
     background: ask.why,
+    offline,
     multiple: ask.multiSelect === true,
     choices: [
-      ...choices.map(({ id, label, description, recommended }) => ({
+      ...choices.map(({ id, label, description, recommended, picked }) => ({
         id,
         label,
         description,
         recommended: recommended === true ? resolve(msg("Recommended")) : undefined,
-        picked: draft.choiceIds?.includes(id) === true,
+        picked,
       })),
       {
         id: DECIDE_CHOICE_ID,
-        label: decide,
+        label: decideText(resolve),
         description: resolve(msg("The agent does what it thinks is best and tells you.")),
         picked: draft.decide === true,
       },
     ],
     field: choices.length === 0 ? resolve(msg("Your answer")) : undefined,
     text: draft.text,
-    picked,
+    picked: choices.flatMap(({ label, picked }) => (picked ? [label] : [])),
   };
 }
 
@@ -277,11 +300,12 @@ function pullRequestState(
 }
 
 function decisionPart(input: PagePartsInput, decision: string): HtmlRenderDecisionPart {
-  const { objections, outgoing, selections, resolve } = input;
+  const { objections, outgoing, resolve, selections } = input;
   if (objections?.some((objection) => objection.decision === decision) === true) {
     return { label: resolve(msg("Agent told")) };
   }
-  if (objectionIsOutgoing(outgoing, decision)) return { label: outgoingText(input) };
+  const sending = outgoingObjection(outgoing, decision);
+  if (sending !== undefined) return { label: outgoingText(input, sending) };
   return {
     label: objectLabel(resolve),
     picked: selections.objections.has(decision),

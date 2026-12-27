@@ -2,7 +2,6 @@ import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
 
@@ -28,22 +27,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
   const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
-  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
-    const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
-    const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
-    return {
-      ...request,
-      build: (turn, ctx) =>
-        Effect.map(request.build(turn, ctx), (built) => ({
-          ...built,
-          events: built.events.map((event) =>
-            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
-              ? { ...event, turnItem: { ...event.turnItem, questions } }
-              : event,
-          ),
-        })),
-    };
-  };
+  const askToDelete = (t: ThreadId) =>
+    Provider.userInputRequest(t, {
+      id: "ask",
+      responseMode: "message",
+      questions: [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }],
+    });
 
   const scheduledRunAsks = (t: ThreadId) =>
     [

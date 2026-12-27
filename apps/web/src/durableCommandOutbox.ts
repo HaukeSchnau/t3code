@@ -12,6 +12,7 @@ import {
   type CommandOutboxEntry,
   type CommandOutboxStore,
 } from "@t3tools/client-runtime/state/command-outbox";
+import type { PendingAskReply } from "@t3tools/client-runtime/state/needs-you-triage";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   isAtomCommandInterrupted,
@@ -32,7 +33,10 @@ import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext"
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  asOwnMessage,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Struct from "effect/Struct";
 import * as Schema from "effect/Schema";
@@ -118,6 +122,7 @@ export const DurableComposerCommand = Schema.Struct({
   inheritThreadSettings: Schema.optionalKey(Schema.Literal(true)),
   // A new thread placement starts wherever it picks (patches/fleet-placement.md).
   placement: Schema.optionalKey(Schema.Literal("auto")),
+  fromPage: Schema.optionalKey(Schema.Literal(true)),
 });
 export type DurableComposerCommand = typeof DurableComposerCommand.Type;
 export type DurableComposerEntry = CommandOutboxEntry<DurableComposerCommand>;
@@ -172,6 +177,9 @@ function connect(): Promise<IDBDatabase> {
   );
   return database;
 }
+
+/** What the tab that changed the outbox tells the others. */
+type OutboxNews = "changed" | { readonly accepted: PendingAskReply };
 
 const changes =
   typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(BROADCAST_CHANNEL);
@@ -289,7 +297,13 @@ let liveController: CommandOutboxController<DurableComposerCommand> | null = nul
 function startController(): CommandOutboxController<DurableComposerCommand> {
   const controller = createCommandOutboxController<DurableComposerCommand>({
     store: indexedDbOutboxStore,
-    deliver: deliverDurableComposerCommand,
+    deliver: async (entry, record) => {
+      await deliverDurableComposerCommand(entry, record);
+      const { environmentId, threadId, messageId, text, context } = entry.command;
+      // Before the entry goes, so that the tab that sent it can tell a delivery from a discard.
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel takes no origin.
+      changes?.postMessage({ accepted: { environmentId, threadId, messageId, text, context } });
+    },
     canDeliver: (command) => isEnvironmentConnected(deliveryEnvironmentId(command)),
     withDrainLock,
     onRejected: (entry) => {
@@ -329,7 +343,10 @@ function startController(): CommandOutboxController<DurableComposerCommand> {
   };
   controller.subscribe(watchEnvironments);
 
-  changes?.addEventListener("message", () => void controller.refresh());
+  changes?.addEventListener("message", ({ data }: MessageEvent<OutboxNews>) => {
+    if (data === "changed") void controller.refresh();
+    else pendingAskReplies.accepted(data.accepted);
+  });
   window.addEventListener("online", () => void controller.wake());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void controller.wake();
@@ -345,7 +362,7 @@ export function durableCommandOutbox(): CommandOutboxController<DurableComposerC
 const EMPTY_ENTRIES: ReadonlyArray<DurableComposerEntry> = [];
 const noopSubscribe = () => () => undefined;
 
-function useOutboxEntries(): ReadonlyArray<DurableComposerEntry> {
+export function useOutboxEntries(): ReadonlyArray<DurableComposerEntry> {
   const controller = typeof window === "undefined" ? null : durableCommandOutbox();
   return useSyncExternalStore(
     controller?.subscribe ?? noopSubscribe,
@@ -481,6 +498,8 @@ export interface DurableComposerSend {
   readonly inheritThreadSettings?: true;
   /** A new thread placement starts wherever it picks; a replay keeps its command and decision. */
   readonly placement?: "auto";
+  /** T3's bar sends it for a page, so editing it selects its answers again (patches/front-page.md). */
+  readonly fromPage?: true;
 }
 
 function threadBootstrap(
@@ -574,6 +593,7 @@ export async function enqueueComposerSend(
       ...(bootstrap ? { bootstrap } : {}),
       ...(send.inheritThreadSettings ? { inheritThreadSettings: true } : {}),
       ...(send.placement && bootstrap?.createThread ? { placement: send.placement } : {}),
+      ...(send.fromPage ? { fromPage: true } : {}),
     },
     { acknowledgementLost: directSend?.acknowledgementLost === true },
   );
@@ -625,7 +645,7 @@ export interface RestoredComposerContent {
 
 /** The message as composer content, for editing after it was taken out of the outbox. */
 export function restoredComposerContent(entry: DurableComposerEntry): RestoredComposerContent {
-  const { command } = entry;
+  const command = asOwnMessage(entry.command);
   const images: ComposerImageAttachment[] = [];
   const files: ComposerFileAttachment[] = [];
   for (const { attachment, blob, uploadedAttachmentId } of command.attachments) {

@@ -24,18 +24,32 @@ but none that stands for its thread.
 - Seen belongs to the version and to every device, as for any page. A new version is new again.
   Seeing it is no activity: the server records it as a visit, which older apps decode.
 - An answered ask keeps what the user picked (`ThreadAsk.answer`: the choices' ids, or that they left
-  it to the agent), so every device can show the answer without the message that carried it.
+  it to the agent), so every device can show the answer once the thread no longer holds the message
+  that carried it. An option's id is a number made from its label. A counter would give a removed
+  option's id to the next new one, and turn an answer on its way into an option the user never saw.
+  It stays a number because a server from before counts on from the highest id, so a rollback works.
+  An option keeps the id it has, so a pick made before the update to label ids still names it.
+- A reply names its whole question (`AskReplyContextRecord.question`), and a notification carries it.
+  Otherwise an answer closes another question that starts alike.
+- A queued message whose words the user edits is their own from then on (`asOwnMessage`): it keeps its
+  words, and what it answered or objected to passes on as when it is cancelled. Nothing can tell
+  whether new words still pick the old option or still object. The agent closes the ask when the
+  words answer it. Edit in a device's outbox makes a message the user's own in the same way.
 - An objection is a message from the page whose record names the decision (`objectsTo`). It answers no
   ask, also when the page asks. It reaches a working agent in its turn under the same rules as an
   answer (`agentMustGet`), and the thread keeps it (`objections`) until that message is cancelled.
-  Each message has its own entry, so a decision stays objected to while any entry names it.
+  Each message has its own entry, so a decision stays objected to while any entry names it. The list
+  has no limit: only the user's own press adds to it, and an entry that fell out would free its
+  message to be dropped unread and show its decision as never objected to.
   The page's saved state could not hold it: a page writes its whole map at once, so a page still
   open on another device would erase it, and open pages never hear of a change.
 - T3's live parts are elements that every page can place: `<t3-status>`, `<t3-ask id="askId">`,
   `<t3-change id="PR number or URL">` and `<t3-decided>`. The app builds what they show from its own
   state, language, time zone and connection, and the page's script only draws it. So a part is never
-  older than the app, and without a connection it says so instead of passing old state off as
-  current. They look the same on every page: a closed shadow root, T3's own colors, nothing
+  older than the app, and without a connection it says so, without taking the user out of a field they
+  type in, instead of passing old state off as
+  current: the status part for the whole page, or each open question and list of decisions where the
+  page has none. They look the same on every page: a closed shadow root, T3's own colors, nothing
   inherited from the page.
 - A tap in a page only selects, and T3 sends. A tap on an option, on Object, or on anything the agent
   drew with `data-pick="askId:option label"` selects or takes back, and the text field writes a
@@ -48,15 +62,29 @@ but none that stands for its thread.
   too, or must not take picks.
 - The answers go out as one message that names each ask, as a reply from an ask's own card does. Each
   objection is a message of its own, because the server reads one per message and binds no ask to
-  a message that objects. Both wait in the outbox while offline. Meanwhile the part shows them from the
-  outbox, so a message that is discarded brings the selection back. A written answer shows as sent
-  only on the device that sent it, by the message that answered the ask.
+  a message that objects. Both wait in the outbox while offline.
+- The message that carries an answer decides what every part and the bar show of it, in its own words:
+  while it is in the outbox, then as an accepted reply that the thread has yet to show
+  (`pendingAskReplies`, which the outbox tells before it drops the message, on the web in every tab),
+  then as the thread's message that the ask names (`answeredBy`). No timer guesses when it arrived.
+  Sending moves the selection into the message, once the outbox has saved it. What is selected is
+  therefore a draft that no part calls sent, and a message the user edits or discards leaves no copy.
+- A refused answer or objection has one place, the outbox, on the web and on the phone, also after a
+  relaunch. The bar doesn't list it, and the page shows it as not delivered, in the message's words.
+  Two places with a button each sent it twice, out of order, or lost half of a batch. A card above the
+  composer, and at each other place that has the bar, shows all it says. Retry sends the same message
+  in its old place, and what the user wrote after it waits. Discard ends it. Edit takes it out and
+  selects its answers again (`takeBack`), and an answer whose question or options changed since goes
+  to the composer in the user's words.
+- Every place that offers an ask's options asks `isAnswered` first, so none offers a second answer
+  while one is on its way, refused, or already in though the thread's lists still call the ask open.
 - What a page can do: while the user is using it, its script can select anything, also what the user
   never tapped, and word a decision as it likes. It can't send an answer or an objection, press
   Send, or change or cover the bar. That leaves the user reading the bar as the check, so the bar
   sends only what has stood there: in a list longer than the bar, its button first leads through the
   rest, a screen at a time, and Send waits visibly for half a second after each change and once the
-  list's end comes into sight, so a double tap on the last step sends nothing. An ask with
+  list's end comes into sight, so a double tap on the last step sends nothing. A new or changed row
+  takes the list back to its start, because it may stand above what is in sight. An ask with
   options takes no written answer, and a written one has a length and no long gaps. `t3.send` is separate: one click in the page sends one message in the user's name, which
   answers the page's own `ask` but never one from `ask_and_continue`.
 - T3's script stands right after the doctype, before anything of the page, so no page script runs
@@ -79,7 +107,9 @@ but none that stands for its thread.
   would lead back from the page.
 - The page keeps the reader's place by thread while they look at the chat.
 - On the page, a new version loads behind the one on screen and takes its place once its parts are
-  drawn, at the same scroll position and with the choices kept.
+  drawn, at the same scroll position and with the choices kept. If the reader changed the page's saved
+  state meanwhile, it loads once more behind, and then in place, so it never saves over a later
+  change. One that can't load leaves the page on screen, which says so and offers Retry.
 - What the agent stopped for stands on the page as T3's own card, the one the chat shows, because the
   agent can't update its page until the user acts: approvals, questions, secrets and links.
   `t3-status` then says that the agent has stopped. The bar that names an open ask above the composer
@@ -101,8 +131,9 @@ but none that stands for its thread.
   `packages/shared/src/htmlRenderParts.ts` (what the app and the page exchange, and the publish
   check), `packages/client-runtime/src/htmlRender/parts.ts` (what each part shows),
   `packages/client-runtime/src/state/pageSelections.ts` (the selections, the bar's rows and what
-  they send), web `files/HtmlRenderParts.tsx` and `chat/PageSelectionBar.tsx`, mobile
-  `features/threads/htmlRenderParts.ts` and `PageSelectionBar.tsx`.
+  they send and take back), web `files/HtmlRenderParts.tsx`, `chat/PageSelectionBar.tsx` and
+  `chat/DurableOutboxStrip.tsx`, mobile `features/threads/htmlRenderParts.ts`,
+  `PageSelectionBar.tsx` and `RefusedAnswers.tsx`.
 - The view: `packages/client-runtime/src/state/frontPage.ts` (what a thread opens on), web
   `chat/ThreadFrontPage.tsx` and `ChatView.tsx`, mobile `features/threads/ThreadFrontPage.tsx` and
   `useThreadView.ts`, with the switch in `floating-working-control.tsx`.

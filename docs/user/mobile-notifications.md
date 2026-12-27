@@ -43,7 +43,7 @@ question still waits when the turn ends, you get no separate "Done". If that que
 ended when your answer arrives, for example because the agent withdrew it, the answer still goes
 out, the agent is told which question it answers, and the phone tells you it went to an older
 question. Each thing alerts once, also
-when the server restarts or you use several devices, and choosing **No reply needed** never brings
+when the server restarts or you use several devices, and choosing **Skip** never brings
 back the "Done".
 
 If a question, a guest's message or an agent's ask still waits an hour after it started, you get one

@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadAskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ThreadAsk } from "@t3tools/contracts/threadAsks";
+import { askRepliesMessage } from "@t3tools/shared/composerContextReferences";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
@@ -53,6 +62,7 @@ vi.mock("./use-composer-drafts", () => ({
   },
 }));
 import { editPendingThreadMessage } from "./edit-pending-thread-message";
+import { pageSelectionStore } from "./page-selections";
 
 const message: QueuedThreadMessage = {
   environmentId: EnvironmentId.make("env"),
@@ -103,6 +113,35 @@ describe("editing a pending message", () => {
     expect(await editPendingThreadMessage(message)).toBe(false);
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Existing draft");
+  });
+  it("selects a page's answers again, and gives the composer only what no longer fits", async () => {
+    const asked = (id: string, text: string): ThreadAsk => ({
+      id: ThreadAskId.make(id),
+      text,
+      source: { type: "turn_end", runId: RunId.make("run") },
+      raisedAt: "2026-12-26T10:00:00.000Z",
+      status: "open",
+    });
+    const [day, place] = [asked("day", "Which day?"), asked("place", "Where?")];
+    const answers = {
+      ...message,
+      attachments: [],
+      fromPage: true,
+      ...askRepliesMessage([
+        { ask: day, text: "Monday" },
+        { ask: place, text: "The garden" },
+      ]),
+    };
+    const selected = () => [...pageSelectionStore.read("env:thread").answers.values()];
+    // Retry was quicker, so nothing is selected beside the message on its way.
+    state.remove.mockResolvedValueOnce(false);
+    expect(await editPendingThreadMessage(answers, [day, place])).toBe(false);
+    expect(selected()).toEqual([]);
+    expect(await editPendingThreadMessage(answers, [day, asked("place", "Where on Monday?")])).toBe(
+      true,
+    );
+    expect(selected()).toEqual([{ text: "Monday" }]);
+    expect(state.draft.text).toBe("Existing draft\n\nWhere? The garden");
   });
   it("rolls back when a newer queue revision wins", async () => {
     state.remove.mockResolvedValueOnce(false);

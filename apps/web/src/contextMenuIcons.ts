@@ -212,15 +212,14 @@ const CONTEXT_MENU_ICON_PATHS: ContextMenuIconRegistry = {
     { tag: "path", attrs: { d: "M3 16v3a2 2 0 0 0 2 2h3" } },
     { tag: "path", attrs: { d: "M16 21h3a2 2 0 0 0 2-2v-3" } },
   ],
-  "message-circle-off": [
-    { tag: "path", attrs: { d: "m2 2 20 20" } },
+  "skip-forward": [
+    { tag: "path", attrs: { d: "M21 4v16" } },
     {
       tag: "path",
       attrs: {
-        d: "M4.93 4.929a10 10 0 0 0-1.938 11.412 2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 0 0 11.302-1.989",
+        d: "M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z",
       },
     },
-    { tag: "path", attrs: { d: "M8.35 2.69A10 10 0 0 1 21.3 15.65" } },
   ],
   "message-square": [
     {

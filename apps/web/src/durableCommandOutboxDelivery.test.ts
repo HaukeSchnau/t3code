@@ -155,8 +155,9 @@ describe("deliverDurableComposerCommand", () => {
     );
     await deliverDurableComposerCommand(entry("message-bound", bound), async () => {});
 
+    // With its words, which a page shows until the thread holds the message.
     expect(pendingAskReplies.getSnapshot()).toEqual([
-      { environmentId, threadId: ThreadId.make("thread-1"), messageId: "message-bound" },
+      { environmentId, threadId: ThreadId.make("thread-1"), messageId: "message-bound", ...bound },
     ]);
   });
 

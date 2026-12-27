@@ -1,4 +1,5 @@
 import {
+  hasUnreadRow,
   SELECTIONS_SETTLE_MS,
   selectionsKey,
   sendSelections,
@@ -14,7 +15,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { pageSelectionStore, queuePageMessage, usePageThread } from "./htmlRenderParts";
+import { pageSelectionStore } from "../../state/page-selections";
+import { queuePageMessage, usePageThread } from "./htmlRenderParts";
 
 const END_SLACK = 4;
 /** What stays in sight when the list moves on by a screen. */
@@ -30,13 +32,23 @@ export function PageSelectionBar(props: {
   const gt = useGT();
   const resolve = useMessages();
   const threadKey = scopedThreadKey(threadRef.environmentId, threadRef.threadId);
-  const entries = unsentSelections(usePageThread(threadRef), resolve);
+  const pageThread = usePageThread(threadRef);
+  const entries = unsentSelections(pageThread, resolve);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<ScrollViewInstance>(null);
   const [listHeight, setListHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [offset, setOffset] = useState(0);
+  const read = useRef(entries);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the native list scrolls: what changed may stand above what is in sight, so the user reads from the start again
+  useEffect(() => {
+    if (hasUnreadRow(read.current, entries)) {
+      list.current?.scrollTo({ y: 0, animated: false });
+      setOffset(0);
+    }
+    read.current = entries;
+  });
   const overflows = contentHeight - listHeight > END_SLACK;
   const endHidden = contentHeight - listHeight - offset > END_SLACK;
   const shown = endHidden ? null : selectionsKey(entries);
@@ -56,9 +68,12 @@ export function PageSelectionBar(props: {
     setSending(true);
     setError(null);
     try {
-      await sendSelections(pageSelectionStore, threadKey, entries, resolve, (message) =>
-        // The selection itself comes back when the server refuses the message.
-        queuePageMessage(threadRef, { ...message, restoreToDraft: false }),
+      await sendSelections(
+        entries,
+        pageThread.selections,
+        resolve,
+        (message) => queuePageMessage(threadRef, { ...message, fromPage: true }),
+        (change) => pageSelectionStore.update(threadKey, change),
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not send the reply`);
@@ -84,9 +99,7 @@ export function PageSelectionBar(props: {
           {entries.map((entry) => (
             <View key={entry.key} className="min-h-10 flex-row items-center gap-2">
               <View className="min-w-0 flex-1 py-0.5">
-                <Text className="text-xs text-foreground-secondary" numberOfLines={1}>
-                  {entry.title}
-                </Text>
+                <Text className="text-xs text-foreground-secondary">{entry.title}</Text>
                 <Text className="text-sm text-foreground">{entry.text}</Text>
               </View>
               <Pressable

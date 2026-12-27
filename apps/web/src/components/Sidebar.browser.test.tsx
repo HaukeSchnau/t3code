@@ -15,7 +15,13 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadAskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -29,6 +35,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { ensureLocalApi } from "../localApi";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
@@ -48,6 +55,7 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { readEnvironmentScope } from "../state/session";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -941,6 +949,59 @@ describe("sidebar settle sweep", () => {
     });
 
     expect(settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("sidebar thread menu", () => {
+  it("skips the question the row shows", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const asking = {
+      ...threadShell(activeProject.id, 0),
+      openAsks: [
+        {
+          id: ThreadAskId.make("ask-1"),
+          source: { type: "turn_end" as const, runId: RunId.make("run-1") },
+          text: "Merge it?",
+          raisedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const dispatch = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([asking]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(dispatch);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+    });
+    using menu = vi
+      .spyOn(ensureLocalApi().contextMenu, "show")
+      .mockResolvedValue("dismiss-asks" as never);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/" },
+    );
+
+    await userEvent.click(screen.getByText("Thread 0").first(), { button: "right" });
+
+    await vi.waitFor(() => expect(menu).toHaveBeenCalledOnce());
+    expect(menu.mock.calls[0]![0]).toContainEqual(expect.objectContaining({ label: "Skip" }));
+    await vi.waitFor(() =>
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith({
+        environmentId: asking.environmentId,
+        input: { threadId: asking.id, askId: "ask-1" },
+      }),
+    );
   });
 });
 

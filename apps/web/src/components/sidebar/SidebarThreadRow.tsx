@@ -62,7 +62,7 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
   HourglassIcon,
-  MessageCircleOffIcon,
+  SkipForwardIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -2581,7 +2581,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <SharedTooltipTrigger
                         render={
                           <Button
-                            aria-label={gt`No reply needed`}
+                            aria-label={gt({ context: "verb, skip the agent's question" })`Skip`}
                             size="icon-micro"
                             variant="ghost-muted"
                             className="self-center"
@@ -2589,13 +2589,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                             onDoubleClick={(event) => event.stopPropagation()}
                           />
                         }
-                        label={
-                          <>
-                            <T>No reply needed</T>
-                          </>
-                        }
+                        label={<T>Skip: your next message tells the agent to leave it</T>}
                       >
-                        <MessageCircleOffIcon className="size-3" />
+                        <SkipForwardIcon className="size-3" />
                       </SharedTooltipTrigger>
                     ) : null}
                     {showSnoozeButton ? (

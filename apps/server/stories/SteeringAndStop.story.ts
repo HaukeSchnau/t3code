@@ -1419,6 +1419,391 @@ describe("Fork: Answers To Asks", () => {
     ),
   );
 
+  const skipAsk: CommandBuilder = {
+    _tag: "CommandBuilder",
+    label: "thread.ask.dismiss",
+    threadId: t1,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.ask.dismiss",
+        commandId: ctx.nextCommandId("skip"),
+        threadId: tid,
+        askId: ask.id,
+      }),
+  };
+  const skipNote = String.raw`<t3_skipped_asks>\n[^\n]*don't ask again\.\n- declared:merge: "Merge the three fixes\?"\n</t3_skipped_asks>`;
+
+  it.effect("the agent hears of a skip once, with its next turn", () =>
+    Story.make({ name: "ask-skipped" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("1 minute"),
+      Story.when(skipAsk),
+      // Skipping wakes no idle agent.
+      Story.runs(t1, ["completed"]),
+      Story.advance("1 minute"),
+      Story.when(Thread.queue(t1, "a report", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, new RegExp(`${skipNote}[\\s\\S]*a report`)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, /^go on$/),
+    ),
+  );
+
+  it.effect("settling a thread declines nothing it asked", () =>
+    Story.make({ name: "ask-settled" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("1 minute"),
+      Story.when(Thread.settle(t1)),
+      askIs("dismissed"),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "yes, merge all three")),
+      Story.turnStarts(t1, /^yes, merge all three$/),
+    ),
+  );
+
+  it.effect("a message steered in brings the agent an ask skipped during the turn", () =>
+    Story.make({ name: "ask-skipped-steer" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: new RegExp(`^and check the disk\\n\\n${skipNote}$`),
+      }),
+      Story.succeed(Provider.steerTurn),
+    ),
+  );
+
+  const askedAndSkipped = [
+    Story.runningTurn(t1, "keep the machines running"),
+    Story.when(raiseAsk),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.when(skipAsk),
+  ];
+  const hears = (message: string) => new RegExp(`${skipNote}[\\s\\S]*${message}$`);
+
+  it.effect("a scheduled run in a session of its own doesn't hear of a skip for the agent", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(
+        Thread.send(t1, "check the build", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:build"),
+        }),
+      ),
+      Story.turnStarts(t1, /^(?![\s\S]*t3_skipped_asks)[\s\S]*check the build$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("an answer that continues a scheduled run's session leaves the skip to the agent", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.advance("1 minute"),
+      Story.when(
+        Thread.send(t1, "check the build", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:build"),
+        }),
+      ),
+      Story.turnStarts(t1, /check the build$/),
+      Story.emit(
+        Provider.userInputRequest(t1, {
+          id: "retry",
+          responseMode: "message",
+          questions: [{ id: "q", header: "Build", question: "Retry it?", options: [] }],
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.respond(t1, "retry", { answers: { q: "Yes" } })),
+      Story.turnStarts(t1, /^(?![\s\S]*t3_skipped_asks)[\s\S]*Yes$/),
+      Story.projection(t1, ({ runs }) => {
+        assert.equal(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+      }),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: /^and check the disk$/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a prompt the provider dropped told the agent nothing of a skip", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "first try")),
+      Story.turnStarts(t1, hears("first try")),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "and on")),
+      Story.turnStarts(t1, /^and on$/),
+    ),
+  );
+
+  it.effect("a prompt queued before the skip tells the agent, and the next one doesn't", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(Thread.queue(t1, "second")),
+      Story.advance("1 minute"),
+      Story.when(skipAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, hears("second")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "third")),
+      Story.turnStarts(t1, /^third$/),
+    ),
+  );
+
+  it.effect(
+    "another agent's message brings a skip into the turn, and the next prompt tells it for good",
+    () => {
+      const report = (text: string) =>
+        Thread.send(t1, text, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          deliveryIntent: "auto",
+        });
+      return receipts(
+        Story.runningTurn(t1, "keep the machines running"),
+        Story.when(raiseAsk),
+        Story.when(skipAsk),
+        Story.when(report("report one")),
+        Story.call(Provider.steerTurn, {
+          threadId: t1,
+          text: new RegExp(`report one\\n\\n${skipNote}$`),
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(report("report two")),
+        // The first one can still go unread.
+        Story.call(Provider.steerTurn, {
+          threadId: t1,
+          text: new RegExp(`report two\\n\\n${skipNote}$`),
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.send(t1, "go on")),
+        Story.turnStarts(t1, hears("go on")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "and on")),
+        Story.turnStarts(t1, /^and on$/),
+      );
+    },
+  );
+
+  it.effect("a steer the restarted turn carries along keeps its skip", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: new RegExp(skipNote) }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.when(Thread.restart(t1, "start over")),
+      Story.turnInterrupts(t1),
+      Story.turnStarts(t1, hears("start over")),
+      Story.emit(Provider.restartPromptRecorded(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, /^go on$/),
+    ),
+  );
+
+  it.effect("a prompt dropped by a restart of its turn told the agent nothing of a skip", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "first try")),
+      Story.turnStarts(t1, hears("first try")),
+      Story.when(Thread.restart(t1, "start over")),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.turnStarts(t1, hears("start over")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, /^go on$/),
+    ),
+  );
+
+  it.effect("a skip survives a server restart that finds its steer unread", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: new RegExp(skipNote) }),
+      Story.succeed(Provider.steerTurn),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1, new RegExp(skipNote)),
+    ),
+  );
+
+  it.effect("a resumed command brings no skip, so the next prompt does", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "/context")),
+      Story.turnStarts(t1, /^\/context$/),
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.when(Thread.continue(t1)),
+      Story.turnStarts(t1, /^\/context$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a prompt dropped by a restart with a command told the agent nothing of a skip", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "first try")),
+      Story.turnStarts(t1, hears("first try")),
+      Story.when(Thread.send(t1, "/context", { deliveryIntent: "restart" })),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.turnStarts(t1, /^\/context$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a skip long after a cleared conversation asked reaches it", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "a new task", { freshContext: true })),
+      Story.turnStarts(t1, /^a new task$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "ask me")),
+      Story.turnStarts(t1, /^ask me$/),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "something else")),
+      Story.turnStarts(t1, /something else/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(skipAsk),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "and on")),
+      Story.turnStarts(t1, /^and on$/),
+    ),
+  );
+
+  it.effect("a skip made during a scheduled run waits for the agent that asked", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(
+        Thread.send(t1, "check the build", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:build"),
+        }),
+      ),
+      Story.turnStarts(t1, /check the build$/),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: /^and check the disk$/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  const rewindTo = (ordinal: number) => [
+    Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
+    Story.call(Provider.rollbackThread, { threadId: t1 }),
+    Story.succeed(Provider.rollbackThread),
+  ];
+
+  it.effect("a rewind of the turn that told the agent of a skip tells it again", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "first try")),
+      Story.turnStarts(t1, hears("first try")),
+      Story.emit(Provider.turnCompleted(t1)),
+      ...rewindTo(1),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a rewind to before a skipped ask takes the skip along", () =>
+    receipts(
+      ...askedAndSkipped,
+      ...rewindTo(0),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, /^(?![\s\S]*t3_skipped_asks)[\s\S]*go on$/),
+    ),
+  );
+
+  it.effect("a cleared conversation never hears of a skip from before", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "a new task", { freshContext: true })),
+      Story.turnStarts(t1, /^a new task$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, /^go on$/),
+    ),
+  );
+
+  it.effect("clearing the conversation and switching its provider at once does both", () =>
+    Story.make({
+      name: "clear-and-switch",
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+    })(
+      ...askedAndSkipped,
+      Story.when(
+        Thread.send(t1, "a new task", {
+          freshContext: true,
+          modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "claude-test" },
+        }),
+      ),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+      Story.turnStarts(t1, /^a new task$/, { model: "claude-test" }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, /^go on$/, { model: "claude-test" }),
+    ),
+  );
+
+  it.effect("a skip in the turn that cleared the conversation reaches it", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "a new task", { freshContext: true })),
+      Story.turnStarts(t1, /^a new task$/),
+      Story.when(raiseAsk),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: new RegExp(skipNote) }),
+      Story.succeed(Provider.steerTurn),
+    ),
+  );
+
   for (const [why, provider] of [
     ["can't steer", { capabilities: { turns: { supportsActiveSteering: false } } }],
     [
@@ -1487,13 +1872,15 @@ describe("Fork: Objections To Decisions", () => {
       );
     });
 
-  it.effect("an objection the agent read before Stop stands", () =>
+  it.effect("the objections the agent read before Stop stand", () =>
     receipts(
       Story.runningTurn(t1, "keep the machines running"),
       ...steers("Merged it by hand", "Undo it"),
       Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      ...steers("Skipped the tests", "Run them"),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
       ...stop,
-      standing("Undo it"),
+      standing("Undo it", "Run them"),
     ),
   );
 

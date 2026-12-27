@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { type MessageId } from "@t3tools/contracts/baseSchemas";
 import { type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
 import * as Schema from "effect/Schema";
 import {
@@ -15,6 +16,7 @@ import {
   type HtmlRenderReference,
   type HtmlRenderVersionEntry,
 } from "@t3tools/shared/htmlRender";
+import { isBoundMessage } from "@t3tools/shared/composerContextReferences";
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
 import { HtmlRenderHostRefusal } from "../htmlRender/host.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -339,13 +341,16 @@ type CardRow = { readonly item: OrchestrationV2TurnItem };
 export interface PendingAskReply {
   readonly environmentId: string;
   readonly threadId: string;
-  readonly messageId: string;
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
 }
 
 /**
  * Accepted replies to an ask, and page sends the server binds, apart from any card, until their
  * stamp is read (`claim`), so the user hears of an older ask once the card is gone. The outbox
- * reports each delivered message (`accepted`). All are kept; the snapshot is the oldest `watches`.
+ * reports each message it delivered (`accepted`) before it drops it, so a page never sees an answer
+ * between the two. All are kept; the snapshot is the oldest `watches`.
  */
 export function makePendingAskReplies(watches = 8) {
   let pending: ReadonlyArray<PendingAskReply> = [];
@@ -360,19 +365,17 @@ export function makePendingAskReplies(watches = 8) {
   };
   return {
     getSnapshot: () => watched,
+    /** Every accepted reply that its thread has yet to show. */
+    all: () => pending,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    accepted: (
-      message: PendingAskReply & { readonly context?: OrchestrationMessageContext | undefined },
-    ) => {
-      const records = message.context?.records ?? [];
-      if (!records.some((record) => record.kind === "ask" || record.kind === "html-render")) return;
-      if (known.includes(message.messageId)) return;
-      known = [...known, message.messageId].slice(-256);
-      const { environmentId, threadId, messageId } = message;
-      changed([...pending, { environmentId, threadId, messageId }]);
+    accepted: ({ environmentId, threadId, messageId, text, context }: PendingAskReply) => {
+      if (!isBoundMessage({ context })) return;
+      if (known.includes(messageId)) return;
+      known = [...known, messageId].slice(-256);
+      changed([...pending, { environmentId, threadId, messageId, text, context }]);
     },
     /** Takes the reply once its stamp is read; false when it was taken already. */
     claim: (messageId: string) => {
@@ -384,10 +387,10 @@ export function makePendingAskReplies(watches = 8) {
 }
 
 /**
- * How the server stamped the ask a reply answers, read from the accepted message by id, which
+ * How the server stamped the asks a reply answers, read from the accepted message by id, which
  * the thread holds also while its run waits in the queue or after it was cancelled: `ended` with
- * the ask's line when the ask had ended on arrival, `open` when it had not, `gone` once the
- * thread was deleted, undefined until the message is there.
+ * the first ask that had ended on arrival, `open` when none had, `gone` once the thread was
+ * deleted, undefined until the message is there.
  */
 export function askReplyOutcome(
   thread: {
@@ -399,10 +402,10 @@ export function askReplyOutcome(
   if (thread.deleted) return "gone";
   const message = thread.messages.find((candidate) => candidate.id === messageId);
   if (message === undefined) return undefined;
-  const record = message.context?.records.find(isAskReplyRecord);
-  if (record === undefined || record.status === undefined || record.status === "open")
-    return "open";
-  return { ended: record.text };
+  const ended = message.context?.records
+    .filter(isAskReplyRecord)
+    .find(({ status }) => status !== undefined && status !== "open");
+  return ended === undefined ? "open" : { ended: ended.question ?? ended.text };
 }
 
 const isAskReplyRecord = Schema.is(AskReplyContextRecord);

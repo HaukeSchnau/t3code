@@ -297,7 +297,7 @@ describe("reconcileNeedsYouDeck", () => {
       "Yes",
     );
     // The thread holds the message from acceptance on, also while its run waits in the queue.
-    const message = (status: "open" | "replaced") => ({
+    const message = (status: "open" | "replaced" | "withdrawn") => ({
       id: MessageId.make("message:reply"),
       context: {
         ...sent.context,
@@ -309,6 +309,10 @@ describe("reconcileNeedsYouDeck", () => {
     expect(outcome([])).toBeUndefined();
     expect(outcome([message("open")])).toBe("open");
     expect(outcome([message("replaced")])).toEqual({ ended: "Approve the release?" });
+    // One of several answers in a message can come too late.
+    const records = [...message("open").context.records, ...message("withdrawn").context.records];
+    const both = { ...message("open"), context: { ...sent.context, records } };
+    expect(outcome([both])).toEqual({ ended: "Approve the release?" });
     // A deleted thread will not show it.
     expect(outcome([], true)).toBe("gone");
   });
@@ -334,7 +338,8 @@ describe("reconcileNeedsYouDeck", () => {
     const accepted = (messageId: string, context?: typeof bound.context) => ({
       environmentId: "e",
       threadId: "t",
-      messageId,
+      messageId: MessageId.make(messageId),
+      text: "Y",
       ...(context === undefined ? {} : { context }),
     });
     // A message bound to no ask and sent from no page is not watched.
@@ -345,6 +350,7 @@ describe("reconcileNeedsYouDeck", () => {
     pending.accepted(accepted("m3", bound.context));
     // Two are read at a time; the third waits for a slot, not dropped.
     expect(pending.getSnapshot().map((entry) => entry.messageId)).toEqual(["m1", "m2"]);
+    expect(pending.all()).toMatchObject([{ messageId: "m1", ...bound, text: "Y" }, {}, {}]);
     // Its stamp is told once, also when two readers see it at the same time.
     expect(pending.claim("m1")).toBe(true);
     expect(pending.claim("m1")).toBe(false);

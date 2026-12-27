@@ -13,7 +13,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { type NeedsYouStalled, type NeedsYouSubjectsSnapshot } from "@t3tools/contracts/needsYou";
-import { type ThreadAsk, threadAskLine } from "@t3tools/contracts/threadAsks";
+import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -933,7 +933,7 @@ export const make = Effect.gen(function* () {
     };
     // A reply from the push answers this ask, so its options and why travel with it.
     const ask = subjectOpenAsk(subject.id, shell);
-    const asked = ask === undefined ? {} : { askId: ask.id, askText: threadAskLine(ask.text) };
+    const asked = ask === undefined ? {} : { askId: ask.id, askText: ask.text };
     switch (subject.source) {
       case "ask":
         return { ...base, ...asked, body: ask ? askPushBody(ask) : (subject.text ?? "Input") };

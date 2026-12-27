@@ -112,7 +112,7 @@ export function threadNeedsYou(thread: ThreadNeedsYouInput): ThreadNeed | null {
 }
 
 /**
- * The ask a view of the thread shows, which its No reply needed ends. Null while a request of the
+ * The ask a view of the thread shows, which its Skip ends. Null while a request of the
  * thread's own hides its asks: the user can't end what they don't see.
  */
 export function shownAsk(thread: ThreadNeedsYouInput): ThreadOpenAsk | null {
