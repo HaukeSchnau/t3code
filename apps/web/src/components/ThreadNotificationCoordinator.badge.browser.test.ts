@@ -340,6 +340,7 @@ function setup() {
   TestNotification.sent = [];
   TestNotification.rejectNext = false;
   window.localStorage.removeItem("t3code:needs-you-claims");
+  window.localStorage.removeItem("t3code:needs-you-night");
   // This browser watched both environments before, so what they publish now is new.
   for (const id of ["one", "two"])
     window.localStorage.setItem(`t3code:needs-you-cursor:${id}`, "0");
@@ -691,34 +692,103 @@ it("archiving and unarchiving a thread presents nothing again, and an archived t
   expect(titles()).toEqual(["Input needed"]);
 });
 
-it("stays silent in the quiet hours, then says once what still waits", async () => {
-  await using app = setup();
+/**
+ * A browser with sound on whose quiet hours run from 05:00 to 07:30, on its own clock, at 07:06.
+ * Two threads have waited since the night. `until` runs each minute up to a time.
+ */
+function setupNight() {
+  const stack = new AsyncDisposableStack();
+  const app = stack.use(setup());
   const at = (time: string) => new Date(`2026-09-13T${time}Z`);
-  using _timers = fakeTimers({ now: at("07:06:00") });
-  // On this machine's own clock: they end an hour from now.
+  let now = at("07:06:00").getTime();
+  stack.use(fakeTimers({ now }));
   const clock = (time: string) => at(time).toTimeString().slice(0, 5);
-  state.quietHours = { enabled: true, start: clock("05:00"), end: clock("08:00") };
+  state.quietHours = { enabled: true, start: clock("05:00"), end: clock("07:30") };
   state.mode = "notifications-and-sound";
+  const waits = (id: string, since: string) =>
+    listed(id, { hasPendingApprovals: true }, DateTime.makeUnsafe(at(since)));
+  const night = [waits("first", "05:10:00"), waits("later", "07:05:00")];
+  registry.set(listedShellsAtom, night);
+  return {
+    ...app,
+    at,
+    waits,
+    night,
+    until: async (time: string) => {
+      for (; now < at(time).getTime(); now += 60_000) {
+        vi.advanceTimersByTime(60_000);
+        // Each tab's turn at the claims.
+        await claimsSettled();
+        await claimsSettled();
+      }
+    },
+    shown: () => TestNotification.sent.map(({ title, options }) => `${title}: ${options.body}`),
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+const TWO = "2 threads need you: Thread first\nThread later";
+
+it("stays silent in the quiet hours, then says once what still waits, and opens all it named", async () => {
+  await using app = setupNight();
   app.start();
   app.start();
   await publish("one", subject("request:q", 1));
-  registry.set(listedShellsAtom, [
-    listed("later", { hasPendingUserInput: true }, DateTime.makeUnsafe(at("07:05:00"))),
-    listed("first", { hasPendingApprovals: true }),
-  ]);
-  vi.advanceTimersByTime(53 * 60_000);
-  await claimsSettled();
-  expect(titles()).toEqual([]);
+  await app.until("07:29:00");
+  expect(app.shown()).toEqual([]);
   expect(state.sound).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(3 * 60_000);
-  // Each tab's turn at the claims.
-  await claimsSettled();
-  await claimsSettled();
-  expect(TestNotification.sent.map(({ title, options }) => [title, options.body])).toEqual([
-    ["2 threads need you", "Thread first\nThread later"],
-  ]);
+  await app.until("07:40:00");
+  expect(app.shown()).toEqual([TWO]);
+  expect(state.sound).toHaveBeenCalledOnce();
+  // The first was answered since, and a filter hides the other from the list.
+  registry.set(listedShellsAtom, app.night.slice(1));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["other"] });
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
   TestNotification.sent[0]!.dispatchEvent(new Event("click"));
-  expect(state.navigate).toHaveBeenCalledWith({ to: "/triage" });
+  expect(state.navigate.mock.calls).toEqual([[{ to: "/triage", search: { all: true } }]]);
+});
+
+it("owes the summary until the browser showed it, and changes it when a server adds to it", async () => {
+  await using app = setupNight();
+  app.start();
+  await app.until("07:20:00");
+  // No server answers at the end of the night, then the browser refuses the notification.
+  state.shells.set("one", { status: "connecting", snapshot: Option.none() });
+  state.shells.set("two", { status: "connecting", snapshot: Option.none() });
+  await app.until("08:20:00");
+  expect(app.shown()).toEqual([]);
+  TestNotification.rejectNext = true;
+  state.shells.set("one", shell());
+  await app.until("08:22:00");
+  expect(app.shown()).toEqual([TWO]);
+  // Another server connects with one from the night. What started since alerted on its own.
+  registry.set(listedShellsAtom, [...app.night, app.waits("third", "07:10:00")]);
+  await app.until("08:30:00");
+  registry.set(listedShellsAtom, [
+    ...app.night,
+    app.waits("third", "07:10:00"),
+    app.waits("fresh", "08:29:00"),
+  ]);
+  await app.until("08:40:00");
+  expect(app.shown()).toEqual([
+    TWO,
+    "3 threads need you: Thread first\nThread later\nThread third",
+  ]);
+  expect(new Set(TestNotification.sent.map(({ tag }) => tag)).size).toBe(1);
+});
+
+it("names what starts right after the night once, in the summary, and switching off ends it", async () => {
+  await using app = setupNight();
+  app.start();
+  await app.until("07:15:00");
+  state.quietHours = { ...state.quietHours, enabled: false };
+  app.changeSettings();
+  registry.set(listedShellsAtom, [...app.night, app.waits("thread", "07:15:10")]);
+  vi.setSystemTime(app.at("07:15:10"));
+  const startedAt = app.at("07:15:10").toISOString();
+  await publish("one", subject("request:q", 1, { at: startedAt, publishedAt: startedAt }));
+  await app.until("07:40:00");
+  expect(app.shown()).toEqual(["3 threads need you: Thread first\nThread later\nThread thread"]);
+  expect(state.sound).toHaveBeenCalledOnce();
 });
 
 it("changes a thread's one notification, and keeps it when an earlier alert ends", async () => {
@@ -734,6 +804,25 @@ it("changes a thread's one notification, and keeps it when an earlier alert ends
   expect(second!.tag).toBe(first!.tag);
   await publish("one", subject("request:q", 3, { resolved: true }));
   expect(second!.close).not.toHaveBeenCalled();
+});
+
+it("shows a thread's older need again, silently, when the one in its place ends", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  app.start();
+  const older = subject("ask:r-one", 1, { source: "ask" });
+  const newer = subject("ask:r-two", 2, { source: "ask" });
+  await publish("one", older, newer);
+  expect(state.sound).toHaveBeenCalledTimes(2);
+  // The server publishes the older one again as the newer ends.
+  await publish("one", { ...newer, version: 3, resolved: true }, { ...older, version: 4 });
+  const [, second, back] = TestNotification.sent;
+  expect(second!.close).toHaveBeenCalled();
+  expect(back?.tag).toBe(second!.tag);
+  expect(state.sound).toHaveBeenCalledTimes(2);
+  // A browser that shows neither stays as it is.
+  await publish("one", { ...older, version: 5 });
+  expect(TestNotification.sent).toHaveLength(3);
 });
 
 it("leaves a reminder, or an alert the browser would not show, to a tab that can present it, such as this one once focused, or a toast", async () => {

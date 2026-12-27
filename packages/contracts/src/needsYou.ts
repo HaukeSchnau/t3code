@@ -29,7 +29,7 @@ export type NeedsYouSubjectKind = typeof NeedsYouSubjectKind.Type;
  * Something that alerts once, recorded by the server from a committed event (a run's end, an ask,
  * a request, a guest's message) or from a schedule (a reminder). Every client presents the same
  * subjects, a thread's in the one place its notification has (patches/needs-you.md). Only servers
- * from before the morning summary send a `digest`, which clients ignore: each makes its own.
+ * from before the summary after a night send a `digest`, which clients ignore: each makes its own.
  */
 export const NeedsYouSubject = Schema.Struct({
   /**
@@ -84,7 +84,10 @@ export const NEEDS_YOU_WS_METHODS = {
 } as const;
 
 export const WsNeedsYouSubscribeRpc = Rpc.make(NEEDS_YOU_WS_METHODS.subscribe, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    /** The client keeps quiet hours itself. One that does not say so would sound in the night. */
+    keepsQuietHours: Schema.optional(Schema.Boolean),
+  }),
   success: NeedsYouSubjectsSnapshot,
   error: EnvironmentAuthorizationError,
   stream: true,

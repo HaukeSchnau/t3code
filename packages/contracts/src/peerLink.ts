@@ -127,8 +127,8 @@ export const PeerLinkNeedsYouThreads = Schema.Struct({
         id: ThreadId,
         title: Schema.String,
         text: Schema.String,
-        /** Epoch milliseconds. */
-        since: Schema.NullOr(Schema.Number),
+        /** When each of its needs started, in epoch milliseconds. */
+        needs: Schema.Array(Schema.Number),
       }),
     ),
   ),

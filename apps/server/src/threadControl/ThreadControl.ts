@@ -3,7 +3,9 @@
 import { AskReplyContextRecord } from "@t3tools/contracts/composerContext";
 import { CommandId, MessageId, ThreadAskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -22,7 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { askOfAlertReply } from "../agentAwareness/ApnsProvider.ts";
+import { alertReplyTarget } from "../agentAwareness/ApnsProvider.ts";
 import { type NeedsYouThread, needsYouThreads } from "../agentAwareness/needsYouRules.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -61,14 +63,14 @@ export class ThreadControl extends Context.Service<
   ThreadControl,
   {
     /**
-     * Decides what a free-text reply means: the answer to a single pending question, or the
-     * thread's next message. Retries with the same `replyId` deliver at most once.
+     * Decides what a free-text reply means: the answer to the question or ask its notification was
+     * about, or the thread's next message. Retries with the same `replyId` deliver at most once.
      */
     readonly reply: (input: {
       readonly threadId: ThreadId;
       readonly replyId: string;
       readonly text: string;
-      /** The alert the reply came from (`askOfAlertReply`), and the decision it showed. */
+      /** The alert the reply came from (`alertReplyTarget`), and the decision it showed. */
       readonly askId?: string | undefined;
       readonly askText?: string | undefined;
     }) => Effect.Effect<ThreadReplyResult, DispatchError>;
@@ -112,6 +114,7 @@ function phaseRank(phase: Phase): number {
 
 /** What a bound reply quotes when neither the thread nor the notification has the decision. */
 const UNKNOWN_ASK_TEXT = "An earlier ask";
+const UNKNOWN_QUESTION_TEXT = "An earlier question";
 const isAskReply = Schema.is(AskReplyContextRecord);
 
 /**
@@ -139,11 +142,28 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * What a notification or the watch can do about the thread's pending runtime requests: nothing
-   * pending, an approval (which needs the app), several questions or a multi-part one (which need
-   * the full client), or exactly one single-part question it can answer. The shell summarizes
-   * only the newest request, so every pending one is read.
+   * What a notification or the watch can do about these pending runtime requests of a thread:
+   * nothing pending, an approval (which needs the app), several questions or a multi-part one (which
+   * need the full client), or exactly one single-part question it can answer.
    */
+  const replyTargetOf = (
+    pending: ReadonlyArray<OrchestrationV2RuntimeRequest>,
+    turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  ) => {
+    const [request] = pending;
+    if (request === undefined) return { kind: "none" } as const;
+    if (pending.some((candidate) => candidate.kind !== "user_input")) {
+      return { kind: "approval" } as const;
+    }
+    const item = turnItems.find(
+      (candidate) => candidate.type === "user_input_request" && candidate.requestId === request.id,
+    );
+    if (pending.length !== 1 || item?.type !== "user_input_request" || item.questions.length !== 1)
+      return { kind: "needs_client" } as const;
+    return { kind: "question", requestId: request.id, question: item.questions[0]! } as const;
+  };
+
+  /** The shell summarizes only the newest request, so every pending one is read. */
   const pendingReplyTarget = Effect.fn("ThreadControl.pendingReplyTarget")(function* (
     shell: OrchestrationV2ThreadShell,
   ) {
@@ -152,20 +172,52 @@ const make = Effect.gen(function* () {
       ["runtimeRequests", "turnItems"],
       { turnItemTypes: ["user_input_request"] },
     );
-    const pending = runtimeRequests.filter(
-      (request) => request.status === "pending" && request.kind !== "auth_refresh",
+    return replyTargetOf(
+      runtimeRequests.filter(
+        (request) => request.status === "pending" && request.kind !== "auth_refresh",
+      ),
+      turnItems,
     );
-    if (pending.length === 0) return { kind: "none" } as const;
-    if (pending.some((request) => request.kind !== "user_input")) {
-      return { kind: "approval" } as const;
-    }
-    const [request] = pending;
-    const item = turnItems.find(
-      (candidate) => candidate.type === "user_input_request" && candidate.requestId === request!.id,
+  });
+
+  /**
+   * The question a notification was about, by its id: where it lives, which can be a side chat of
+   * the notified thread, and what it asked. A secret or link card waits like a question, but text
+   * cannot answer it, so a reply to one is a message.
+   */
+  const askedQuestion = Effect.fn("ThreadControl.askedQuestion")(function* (
+    notified: ThreadId,
+    requestId: string,
+  ) {
+    const child = (yield* threads.getShellSnapshot()).threads.find(
+      (candidate) => candidate.pendingRuntimeRequest?.id === requestId,
     );
-    if (pending.length !== 1 || item?.type !== "user_input_request" || item.questions.length !== 1)
-      return { kind: "needs_client" } as const;
-    return { kind: "question", requestId: request!.id, question: item.questions[0]! } as const;
+    const threadId = child?.id ?? notified;
+    const { thread, runtimeRequests, turnItems } = yield* threads.getThreadRecords(
+      threadId,
+      ["runtimeRequests", "turnItems"],
+      { turnItemTypes: ["user_input_request", "secret_request", "link_request"] },
+    );
+    const item = turnItems.find((candidate) =>
+      candidate.type === "user_input_request"
+        ? candidate.requestId === requestId
+        : candidate.id === requestId,
+    );
+    return {
+      id: requestId,
+      threadId,
+      target: replyTargetOf(
+        runtimeRequests.filter(({ id, status }) => id === requestId && status === "pending"),
+        turnItems,
+      ),
+      cardWaits: item?.type !== "user_input_request" && item?.status === "waiting",
+      text:
+        item?.type === "user_input_request"
+          ? item.questions.map(({ question }) => question).join("\n")
+          : (item?.title ?? UNKNOWN_QUESTION_TEXT),
+      // A run that failed takes its question with it, which then lives on as an ask.
+      ask: thread.asks?.find(({ lostQuestion }) => lostQuestion?.requestId === requestId),
+    };
   });
 
   // Shell rows never carry message bodies, so the excerpt comes from the latest run's messages.
@@ -199,8 +251,7 @@ const make = Effect.gen(function* () {
     function* (input) {
       const commandId = CommandId.make(threadReplyId(input));
       const messageId = MessageId.make(threadReplyId(input));
-      const answers = input.askId === undefined ? undefined : askOfAlertReply(input.askId);
-      const askId = answers === undefined ? undefined : ThreadAskId.make(answers);
+      const about = input.askId === undefined ? undefined : alertReplyTarget(input.askId);
       // A retry after a lost response finds the first attempt's receipt. This check comes first
       // because the answered question is gone by now, so planning again would decide differently.
       const receipt = yield* receipts.getByCommandId(commandId);
@@ -212,47 +263,60 @@ const make = Effect.gen(function* () {
       }
 
       const shell = yield* readShell(input.threadId);
-      // A reply from an ask's notification answers that ask, never a question or approval that
-      // came up since. Older apps send no ask, and their replies are routed as before.
-      if (askId === undefined) {
-        const pending = yield* pendingReplyTarget(shell);
-        if (pending.kind === "approval") {
+      const question =
+        about?.kind === "request" ? yield* askedQuestion(shell.id, about.id) : undefined;
+      // A reply answers what its notification was about, never what came up since. One that names no
+      // notification comes from the watch's thread view or an older server's alert.
+      const target =
+        about === undefined
+          ? yield* pendingReplyTarget(shell)
+          : (question?.target ?? ({ kind: "none" } as const));
+      switch (target.kind) {
+        case "approval":
           return { outcome: "rejected", reason: "approval_pending" } as const;
-        }
-        if (pending.kind === "needs_client") {
+        case "needs_client":
           return { outcome: "rejected", reason: "question_needs_client" } as const;
-        }
-        if (pending.kind === "question") {
-          const answer = matchUserInputAnswer(pending.question, input.text);
+        case "question": {
+          const answer = matchUserInputAnswer(target.question, input.text);
           if (answer === null) {
             return { outcome: "rejected", reason: "no_matching_option" } as const;
           }
           yield* threads.dispatch({
             type: "runtime-request.respond",
             commandId,
-            threadId: shell.id,
-            requestId: pending.requestId,
-            answers: { [pending.question.id]: answer },
+            threadId: question?.threadId ?? shell.id,
+            requestId: target.requestId,
+            answers: { [target.question.id]: answer },
           });
           return { outcome: "answered" } as const;
         }
+        case "none":
+          break;
       }
 
       // The record quotes the decision the notification showed, so a reply to a page's ask whose
-      // line changed since answers the earlier decision; older apps send no line.
+      // line changed since answers the earlier decision; older apps send no line. A question that
+      // ended is quoted the same way: the thread keeps no such ask, which stamps the reply as late.
       const asked =
-        askId === undefined
-          ? undefined
-          : (yield* threads.getThreadRecords(shell.id, [])).thread.asks?.find(
-              (candidate) => candidate.id === askId,
-            );
+        about?.kind === "ask"
+          ? (yield* threads.getThreadRecords(shell.id, [])).thread.asks?.find(
+              (candidate) => candidate.id === about.id,
+            )
+          : undefined;
+      const answered =
+        about?.kind === "ask"
+          ? {
+              id: ThreadAskId.make(about.id),
+              text: input.askText ?? asked?.text ?? UNKNOWN_ASK_TEXT,
+            }
+          : question === undefined || question.cardWaits
+            ? undefined
+            : (question.ask ?? {
+                id: ThreadAskId.make(`request:${question.id}`),
+                text: question.text,
+              });
       const message =
-        askId === undefined
-          ? { text: input.text }
-          : askReplyMessage(
-              { id: askId, text: input.askText ?? asked?.text ?? UNKNOWN_ASK_TEXT },
-              input.text,
-            );
+        answered === undefined ? { text: input.text } : askReplyMessage(answered, input.text);
       // Queues behind a running turn, or starts one when the thread is idle.
       yield* threads.dispatch({
         type: "message.dispatch",

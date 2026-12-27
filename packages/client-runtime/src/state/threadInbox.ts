@@ -9,7 +9,7 @@ import {
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 import type { ThreadAsk, ThreadOpenAsk, ThreadAskOption } from "@t3tools/contracts/threadAsks";
 import type { ThreadAskId } from "@t3tools/contracts/baseSchemas";
-import { olderQuestionsAt } from "@t3tools/shared/needsYouAge";
+import { needWaitsSince, olderQuestionsAt } from "@t3tools/shared/needsYouAge";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type M, type Msg, part, plural } from "gt-i18n";
 
@@ -207,12 +207,33 @@ export function needsYouOlderAt(thread: NeedsYouAgeInput): number | null {
       ...(thread.hasPendingUserInput ? [thread.pendingUserInputAt ?? request?.createdAt] : []),
       ...(thread.openAsks ?? []).map((ask) => ask.raisedAt),
     ],
-    {
-      snoozedAt: thread.snoozedAt,
-      snoozedUntil: thread.snoozedUntil,
-      lastSnoozeWakeAt: thread.source?.lastSnoozeWakeAt,
-    },
+    snoozeOf(thread),
   );
+}
+
+const snoozeOf = (thread: NeedsYouAgeInput) => ({
+  snoozedAt: thread.snoozedAt,
+  snoozedUntil: thread.snoozedUntil,
+  lastSnoozeWakeAt: thread.source?.lastSnoozeWakeAt,
+});
+
+/**
+ * When each of the thread's own needs started, or its snooze ended, in epoch milliseconds, as the
+ * server's `needStarts`. A subagent's request has its time in the subagent's shell.
+ */
+export function threadNeedStarts(thread: NeedsYouAgeInput): ReadonlyArray<number> {
+  const request = thread.source?.pendingRuntimeRequest;
+  const requestAt = request == null ? null : DateTime.formatIso(request.createdAt);
+  return [
+    thread.hasPendingApprovals || thread.hasPendingUserInput
+      ? (thread.pendingUserInputAt ?? requestAt)
+      : null,
+    (thread.pendingGuestMessageCount ?? 0) > 0 ? thread.source?.pendingGuestMessageAt : null,
+    ...(thread.openAsks ?? []).map((ask) => ask.raisedAt),
+  ].flatMap((time) => {
+    const since = time == null ? Number.NaN : Date.parse(time);
+    return Number.isNaN(since) ? [] : [needWaitsSince(since, snoozeOf(thread))];
+  });
 }
 
 /**

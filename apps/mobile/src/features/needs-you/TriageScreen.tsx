@@ -79,8 +79,9 @@ import { useIsAnswered } from "../threads/htmlRenderParts";
 const SWIPE_DISTANCE = 80;
 const SWIPE_VELOCITY = 600;
 
-/** The thread list's Needs you section, under the list's filters. */
-function useNeedsYouDeckThreads(include: TriageRouteParams | undefined) {
+/** The thread list's Needs you section, under the list's filters unless opened for all. */
+function useNeedsYouDeckThreads(params: TriageRouteParams | undefined) {
+  const include = params !== undefined && "threadId" in params ? params : undefined;
   const threads = useNavigationThreadShells();
   const projects = useProjects();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -95,15 +96,16 @@ function useNeedsYouDeckThreads(include: TriageRouteParams | undefined) {
     options,
     now,
     worldFiling,
+    all: params !== undefined && "all" in params,
     ...(include === undefined ? {} : { include }),
   });
 }
 
-type TriageRouteParams = {
+type TriageRouteParams =
   /** Opens the deck on this thread's card, dealing it while it needs the user. */
-  readonly environmentId: string;
-  readonly threadId: string;
-};
+  | { readonly environmentId: string; readonly threadId: string }
+  /** Opened from a summary, which named threads the list's filters can hide. */
+  | { readonly all: string };
 
 /** The threads that need you, one card at a time, oldest first. Swipe to move between them. */
 export function TriageScreen({ route }: StaticScreenProps<TriageRouteParams | undefined>) {
@@ -115,7 +117,7 @@ export function TriageScreen({ route }: StaticScreenProps<TriageRouteParams | un
   const keys = cards.map(needsYouDeckKey);
   const [stored, setStored] = useState(() => {
     const start = route.params;
-    return start === undefined
+    return start === undefined || !("threadId" in start)
       ? EMPTY_NEEDS_YOU_DECK
       : needsYouDeckAt({ environmentId: start.environmentId, id: start.threadId });
   });

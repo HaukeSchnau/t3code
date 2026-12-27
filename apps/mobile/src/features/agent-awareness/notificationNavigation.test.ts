@@ -162,7 +162,7 @@ describe("routeAgentNotificationResponseOnce for one thread's notification", () 
     tap("/threads/env/thread", 1);
     tap("/threads/env/thread", 2);
     tap("/triage", 3);
-    expect(navigations).toEqual(["/threads/env/thread", "/threads/env/thread", "/triage"]);
+    expect(navigations).toEqual(["/threads/env/thread", "/threads/env/thread", "/triage?all=1"]);
   });
 });
 

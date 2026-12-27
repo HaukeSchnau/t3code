@@ -2,9 +2,9 @@ import {
   AgentAwarenessServiceError,
   type AgentAwarenessRegistrationResult,
 } from "@t3tools/contracts/agentAwareness";
-import { type NeedsYouSubjectKind } from "@t3tools/contracts/needsYou";
+import { type NeedsYouSubjectKind, type NeedsYouSubjectSource } from "@t3tools/contracts/needsYou";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_QUIET_HOURS } from "@t3tools/contracts/quietHours";
+import { DEFAULT_QUIET_HOURS, NightRecord } from "@t3tools/contracts/quietHours";
 import {
   RelayAgentActivityAggregateState,
   type RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateType,
@@ -12,7 +12,8 @@ import {
   RelayDeviceRegistrationRequest,
   type RelayDeviceRegistrationRequest as RelayDeviceRegistrationRequestType,
 } from "@t3tools/contracts/relay";
-import { isQuietAt, quietHoursHold, quietHoursSummaryDay } from "@t3tools/shared/quietHours";
+import { keepHours, owedAfterNight, summarized, summaryCovers } from "@t3tools/shared/nightSummary";
+import { isQuietAt, quietHoursStartAfter } from "@t3tools/shared/quietHours";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ApnsProvider from "./ApnsProvider.ts";
 import { appIconBadgeSetting } from "./appIconBadgeSetting.ts";
 import type { NeedsYouDeliveryOutcome } from "./NeedsYouLedger.ts";
+import { needsYouSummary } from "./needsYouRules.ts";
 
 /** An alert for the phone. */
 export interface NeedsYouPush {
@@ -44,8 +46,8 @@ export interface NeedsYouPush {
   readonly standsForFailure?: true;
   /** Alerts that take one another's place on the phone share it, as a thread's alerts do. */
   readonly collapseKey: string;
-  /** When it happened. What happened in a device's quiet hours does not go to that device. */
-  readonly at?: number | undefined;
+  /** What it is about and when that happened; an alarm is about no thread. */
+  readonly subject?: { readonly source: NeedsYouSubjectSource; readonly at: number } | undefined;
   /**
    * Names the alert, for a reply from it. A thread's alerts share one place on the phone, and so
    * the id the phone gives a reply; this tells a second reply from a retry of the first.
@@ -53,25 +55,27 @@ export interface NeedsYouPush {
   readonly subjectId?: string | undefined;
 }
 
-/** A thread that needs the user, as the count and the morning summary know it. */
+/** A thread that needs the user, as the count and the summary after a night know it. */
 export interface WaitingThread {
   readonly id: ThreadId;
   /** The linked environment it lives in; absent for this server's own. */
   readonly environmentId?: EnvironmentId | undefined;
-  /** Absent for a thread on a linked server from before the summary, as are the rest. */
+  /** Absent for a thread on a linked server from before the summary, as is its text. */
   readonly title?: string | undefined;
   readonly text?: string | undefined;
-  readonly since?: number | null | undefined;
+  /** When each of its needs started; empty where a linked server from before it does not say. */
+  readonly needs: ReadonlyArray<number>;
 }
 
-/** A device that wants an alert, and the push token it has now. */
+/** A device that wants an alert, and its push token, unless APNs dropped the last one. */
 export interface AlertTarget {
   readonly deviceId: string;
-  readonly token: string;
+  readonly token: string | null;
 }
 
 export interface AlertDelivery<E> {
-  readonly token: string;
+  /** The device, or the push token it had, for a delivery recorded before 27 December 2026. */
+  readonly device: string;
   /** The alert as it goes out now, or null when it no longer does. */
   readonly prepare: Effect.Effect<
     {
@@ -87,6 +91,8 @@ const DEVICE_REGISTRATIONS_SECRET = "agent-awareness-devices-v1";
 const TERMINAL_DISPLAY_TTL_MS = 15 * 60 * 1_000;
 /** Badge-only pushes wait this long, so a burst of count changes sends one. */
 const BADGE_COALESCE_MS = 3_000;
+/** A summary APNs did not take goes out again after this. */
+const SUMMARY_RETRY_MS = 60_000;
 const RUNNING_STATE_TTL_MS = 2 * 60 * 60 * 1_000;
 const WAITING_STATE_TTL_MS = 24 * 60 * 60 * 1_000;
 const MAX_ACTIVITY_ROWS = 5;
@@ -100,6 +106,8 @@ const StoredDevice = Schema.Struct({
   lastAggregate: Schema.NullOr(RelayAgentActivityAggregateState),
   /** The count the app icon last got. Absent on registrations stored before badges. */
   lastBadge: Schema.optional(Schema.Int),
+  /** Absent on registrations stored before quiet hours. */
+  night: Schema.optional(NightRecord),
 });
 type StoredDevice = typeof StoredDevice.Type;
 
@@ -282,13 +290,20 @@ function preferenceAllows(
   }
 }
 
-/** An app from before quiet hours sends none: the default then, on this server's clock. */
-const quietHoursOf = (registration: RelayDeviceRegistrationRequestType) => {
+/**
+ * The device's night under the hours it registered. An app from before quiet hours sends none: the
+ * default then, on this server's clock.
+ */
+const nightOf = (
+  registration: RelayDeviceRegistrationRequestType,
+  before: NightRecord | undefined,
+  nowMs: number,
+) => {
   const { timeZone, ...hours } = registration.preferences.quietHours ?? {
     ...DEFAULT_QUIET_HOURS,
     timeZone: undefined,
   };
-  return { hours, timeZone };
+  return keepHours(before, hours, timeZone, nowMs);
 };
 
 // Questions and finished or failed work get a Reply action. Approvals stay tap-to-open.
@@ -361,7 +376,7 @@ export class LocalAgentAwareness extends Context.Service<
       readonly state: RelayAgentActivityState | null;
     }) => Effect.Effect<void, never>;
     /**
-     * The threads that need the user here, which the morning summary names; how many is the app
+     * The threads that need the user here, which the summary after a night names; how many is the app
      * icon badge and the Live Activity's count. Badge pushes coalesce for a few seconds and catch
      * up any device whose last one failed.
      */
@@ -374,22 +389,20 @@ export class LocalAgentAwareness extends Context.Service<
     readonly setLinkedNeedsYouThreads: (
       threads: ReadonlyArray<WaitingThread>,
     ) => Effect.Effect<void, never>;
-    /** The threads the count covers, each once. */
-    readonly waitingThreads: Effect.Effect<ReadonlyArray<WaitingThread>>;
     /**
-     * The devices whose quiet hours ended lately, with the local date their summary is for. None
-     * on a server set to `none`: the server that counts for it also sums up for it.
+     * Sends each device that a night left owing a need one summary of all that waits, until APNs
+     * took it. None from a server set to `none`: the one that counts for it also sums up for it.
      */
-    readonly summaryTargets: Effect.Effect<ReadonlyArray<AlertTarget & { readonly day: string }>>;
+    readonly deliverSummaries: (environmentId: EnvironmentId) => Effect.Effect<void>;
     /** Sends every device the count again, such as once another server stopped setting it. */
     readonly resendCount: Effect.Effect<void, never>;
-    /** The devices that want this kind of alert, with their push tokens. */
+    /** The devices that want this kind of alert, also while they have no push token. */
     readonly alertTargets: (
       kind: NeedsYouPush["kind"],
       standsForFailure?: true,
     ) => Effect.Effect<ReadonlyArray<AlertTarget>, never>;
     /**
-     * Sends one alert to the device with this push token, carrying the current count. `prepare`
+     * Sends one alert to the device, carrying the current count. `prepare`
      * runs once this alert holds the publication lock, right before the request, and returns the
      * alert or null when it no longer goes out ("cancelled").
      */
@@ -432,17 +445,27 @@ export const make = Effect.gen(function* () {
   });
   // A token taken before the server was set to none would let it update or end the card.
   const tokensDropped = !setsCount && initialDevices.some((device) => device.activityPushToken);
+  // Stored at once: a night that starts to count only at a later restart would be lost.
+  const nightsStarted = initialDevices.some((device) => device.night === undefined);
+  const startedAt = (yield* DateTime.now).epochMilliseconds;
   const devicesRef = yield* Ref.make(
     new Map(
-      initialDevices.map((device) => [
+      initialDevices.map((device): [string, StoredDevice] => [
         device.registration.deviceId,
-        setsCount ? device : { ...device, activityPushToken: null },
+        {
+          ...device,
+          night: nightOf(device.registration, device.night, startedAt),
+          ...(setsCount ? {} : { activityPushToken: null }),
+        },
       ]),
     ),
   );
   const statesRef = yield* Ref.make(new Map<string, RelayAgentActivityState>());
   const needsYouRef = yield* Ref.make<ReadonlyArray<WaitingThread> | null>(null);
-  const linkedNeedsYouRef = yield* Ref.make<ReadonlyArray<WaitingThread>>([]);
+  /** Null until the linked environments' last answers are loaded, on a server set to `sum`. */
+  const linkedNeedsYouRef = yield* Ref.make<ReadonlyArray<WaitingThread> | null>(null);
+  /** When each device's summary may be tried again after APNs did not take it. */
+  const summaryRetryAt = new Map<string, number>();
   let flushScheduled = false;
 
   /**
@@ -453,7 +476,7 @@ export const make = Effect.gen(function* () {
     const own = yield* Ref.get(needsYouRef);
     if (own === null || badgeSetting !== "sum") return own;
     const threads = new Map<ThreadId, WaitingThread>();
-    for (const thread of [...own, ...(yield* Ref.get(linkedNeedsYouRef))]) {
+    for (const thread of [...own, ...((yield* Ref.get(linkedNeedsYouRef)) ?? [])]) {
       if (!threads.has(thread.id)) threads.set(thread.id, thread);
     }
     return [...threads.values()];
@@ -477,9 +500,9 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  if (tokensDropped) {
+  if (tokensDropped || nightsStarted) {
     yield* persistDevices(yield* Ref.get(devicesRef)).pipe(
-      Effect.catch((cause) => Effect.logWarning("Could not drop Live Activity tokens", { cause })),
+      Effect.catch((cause) => Effect.logWarning("Could not update stored devices", { cause })),
     );
   }
 
@@ -574,6 +597,7 @@ export const make = Effect.gen(function* () {
           : current.registration;
         const lastBadge = sameToken ? updated.lastBadge : current.lastBadge;
         devices.set(current.registration.deviceId, {
+          ...(current.night === undefined ? {} : { night: current.night }),
           registration,
           activityPushToken:
             current.activityPushToken === before.activityPushToken
@@ -726,61 +750,35 @@ export const make = Effect.gen(function* () {
       Effect.map((devices) =>
         apns.configured
           ? [...devices.values()].flatMap((device) => {
-              const target = pushTargetOf(device);
-              return target !== null &&
+              const { deviceId, pushToken, bundleId, apsEnvironment } = device.registration;
+              return bundleId &&
+                apsEnvironment &&
                 alertAllowed(device.registration, {
                   kind,
                   ...(standsForFailure === true ? { standsForFailure } : {}),
                 })
-                ? [{ deviceId: device.registration.deviceId, token: target.token }]
+                ? [{ deviceId, token: pushToken ?? null }]
                 : [];
             })
           : [],
       ),
     );
 
-  const summaryTargets: LocalAgentAwareness["Service"]["summaryTargets"] = Effect.gen(function* () {
-    if (!setsCount) return [];
-    const devices = yield* Ref.get(devicesRef);
-    const nowMs = (yield* DateTime.now).epochMilliseconds;
-    return (yield* alertTargets("digest")).flatMap((target) => {
-      const { hours, timeZone } = quietHoursOf(devices.get(target.deviceId)!.registration);
-      const day = quietHoursSummaryDay(hours, nowMs, timeZone);
-      return day === null ? [] : [{ ...target, day }];
-    });
-  });
-
-  /** One alert to the device with this push token, carrying `badge` when there is one. */
-  const sendAlert = Effect.fnUntraced(function* (input: {
-    readonly token: string;
+  /** One request to a device, and what it said about the device's token and count. */
+  const send = Effect.fnUntraced(function* (input: {
+    readonly device: StoredDevice;
     readonly push: NeedsYouPush;
     readonly silent: boolean;
     readonly badge: number | undefined;
+    /** What else the device remembers once it took this. */
+    readonly night?: NightRecord | undefined;
   }) {
-    const { push, silent, badge } = input;
-    const device = [...(yield* Ref.get(devicesRef)).values()].find(
-      (candidate) => candidate.registration.pushToken === input.token,
-    );
-    const target = device === undefined ? null : pushTargetOf(device);
-    if (
-      !apns.configured ||
-      device === undefined ||
-      target === null ||
-      !alertAllowed(device.registration, push)
-    ) {
-      return "gone" as const;
-    }
-    // Held back for good: the summary at their end says what still waits. An alarm has no `at`
-    // and goes out then if alerts are still stuck.
-    const { hours, timeZone } = quietHoursOf(device.registration);
+    const { device, push, silent, badge } = input;
+    const target = pushTargetOf(device);
+    if (!apns.configured || target === null) return "failed" as const;
     const nowMs = (yield* DateTime.now).epochMilliseconds;
-    if (
-      push.at === undefined
-        ? isQuietAt(hours, nowMs, timeZone)
-        : quietHoursHold(hours, push.at, nowMs, timeZone)
-    ) {
-      return "gone" as const;
-    }
+    const quietFrom =
+      device.night && quietHoursStartAfter(device.night.hours, nowMs, device.night.timeZone);
     const urgent = (push.kind === "approval" || push.kind === "input") && !silent;
     const result = yield* apns
       .sendNotification({
@@ -797,6 +795,8 @@ export const make = Effect.gen(function* () {
         interruptionLevel: urgent ? "time-sensitive" : undefined,
         badge,
         silent,
+        // A phone that is offline until then hears of it from the summary instead.
+        expiration: quietFrom == null ? undefined : Math.floor(quietFrom / 1_000),
         collapseId: ApnsProvider.apnsCollapseId(push.collapseKey),
       })
       .pipe(
@@ -811,37 +811,97 @@ export const make = Effect.gen(function* () {
     // folds a second copy into the first on the phone.
     if (result === null) return "failed" as const;
     const dropToken = permanentTokenFailure(result);
-    if (dropToken || (result.ok && badge !== undefined)) {
+    if (dropToken || result.ok) {
       // Only what this send learned, onto the device as stored now: an alarm sends outside the
       // lock, so other deliveries may have saved meanwhile.
       yield* mutateDevices((devices) => {
         const current = devices.get(device.registration.deviceId);
-        if (current?.registration.pushToken === input.token) {
-          devices.set(
-            current.registration.deviceId,
-            dropToken
-              ? { ...current, registration: withPushToken(current.registration, undefined) }
-              : { ...current, lastBadge: badge },
-          );
-        }
+        if (current === undefined) return [undefined, devices];
+        const sameToken = current.registration.pushToken === target.token;
+        devices.set(current.registration.deviceId, {
+          ...current,
+          ...(dropToken && sameToken
+            ? { registration: withPushToken(current.registration, undefined) }
+            : {}),
+          ...(result.ok && sameToken && badge !== undefined ? { lastBadge: badge } : {}),
+          ...(result.ok && input.night && current.night
+            ? { night: { ...current.night, summary: input.night.summary } }
+            : {}),
+        });
         return [undefined, devices];
       }).pipe(
         Effect.catch((cause) => Effect.logWarning("Accountless device update failed", { cause })),
       );
     }
-    return deliveryOutcome(result);
+    // The device gets it on the token it registers next.
+    return dropToken ? ("tokenGone" as const) : deliveryOutcome(result);
   });
+
+  const isQuiet = ({ night }: StoredDevice, nowMs: number) =>
+    night !== undefined && isQuietAt(night.hours, nowMs, night.timeZone);
 
   const deliverAlert: LocalAgentAwareness["Service"]["deliverAlert"] = Effect.fn(
     "LocalAgentAwareness.deliverAlert",
-  )(function* <E>({ token, prepare }: AlertDelivery<E>) {
+  )(function* <E>(input: AlertDelivery<E>) {
     return yield* publicationLock.withPermits(1)(
       Effect.gen(function* () {
         // A badge or Live Activity request may have held the lock for seconds: decided now.
-        const prepared = yield* prepare;
+        const prepared = yield* input.prepare;
         if (prepared === null) return "cancelled" as const;
+        const { push, silent } = prepared;
+        const devices = yield* Ref.get(devicesRef);
+        const device =
+          devices.get(input.device) ??
+          [...devices.values()].find(({ registration }) => registration.pushToken === input.device);
+        if (device === undefined || !alertAllowed(device.registration, push)) return "gone";
+        const nowMs = (yield* DateTime.now).epochMilliseconds;
+        const covered =
+          !silent &&
+          push.subject !== undefined &&
+          device.night !== undefined &&
+          summaryCovers(device.night, { ...push.subject, threadId: push.threadId }, nowMs);
+        if (covered || isQuiet(device, nowMs)) return "gone";
         const badge = setsCount ? ((yield* badgeCount) ?? undefined) : undefined;
-        return yield* sendAlert({ token, ...prepared, badge });
+        const outcome = yield* send({ device, push, silent, badge });
+        return outcome === "tokenGone" ? "failed" : outcome;
+      }),
+    );
+  });
+
+  const deliverSummaries: LocalAgentAwareness["Service"]["deliverSummaries"] = Effect.fn(
+    "LocalAgentAwareness.deliverSummaries",
+  )(function* (environmentId) {
+    if (!setsCount || !apns.configured) return;
+    yield* publicationLock.withPermits(1)(
+      Effect.gen(function* () {
+        // Before that, a restart would name this server's alone and sound again for the others.
+        if (badgeSetting === "sum" && (yield* Ref.get(linkedNeedsYouRef)) === null) return;
+        const waiting = (yield* countedThreads) ?? [];
+        const summary = needsYouSummary(waiting, environmentId);
+        if (summary === null) return;
+        for (const device of (yield* Ref.get(devicesRef)).values()) {
+          const { deviceId, preferences } = device.registration;
+          const nowMs = (yield* DateTime.now).epochMilliseconds;
+          if (
+            device.night === undefined ||
+            !preferences.notificationsEnabled ||
+            pushTargetOf(device) === null ||
+            (summaryRetryAt.get(deviceId) ?? 0) > nowMs ||
+            owedAfterNight(device.night, waiting, nowMs).length === 0
+          ) {
+            continue;
+          }
+          const outcome = yield* send({
+            device,
+            push: { ...summary, kind: "digest", collapseKey: `summary:${environmentId}` },
+            silent: false,
+            badge: waiting.length,
+            night: summarized(device.night, waiting, nowMs),
+          });
+          if (outcome === "failed" || outcome === "rejected") {
+            summaryRetryAt.set(deviceId, nowMs + SUMMARY_RETRY_MS);
+          } else summaryRetryAt.delete(deviceId);
+        }
       }),
     );
   });
@@ -849,11 +909,18 @@ export const make = Effect.gen(function* () {
   const deliverAlarm: LocalAgentAwareness["Service"]["deliverAlarm"] = Effect.fn(
     "LocalAgentAwareness.deliverAlarm",
   )(function* ({ token, push }) {
-    return yield* sendAlert({ token, push, silent: false, badge: undefined });
+    const device = [...(yield* Ref.get(devicesRef)).values()].find(
+      ({ registration }) => registration.pushToken === token,
+    );
+    if (device === undefined || !alertAllowed(device.registration, push)) return "gone";
+    if (isQuiet(device, (yield* DateTime.now).epochMilliseconds)) return "gone";
+    const outcome = yield* send({ device, push, silent: false, badge: undefined });
+    return outcome === "tokenGone" ? "rejected" : outcome;
   });
 
   return LocalAgentAwareness.of({
     registerDevice: Effect.fn("LocalAgentAwareness.registerDevice")(function* (registration) {
+      const nowMs = (yield* DateTime.now).epochMilliseconds;
       yield* mutateDevices((devices) => {
         const previous = devices.get(registration.deviceId);
         // A new token has no count yet, so the next reconcile sends one.
@@ -865,6 +932,7 @@ export const make = Effect.gen(function* () {
           registration,
           activityPushToken: previous?.activityPushToken ?? null,
           lastAggregate: previous?.lastAggregate ?? null,
+          night: nightOf(registration, previous?.night, nowMs),
           ...(lastBadge === undefined ? {} : { lastBadge }),
         });
         return [undefined, devices];
@@ -915,12 +983,11 @@ export const make = Effect.gen(function* () {
     publish,
     setNeedsYouThreads,
     ownNeedsYouThreads: Ref.get(needsYouRef),
-    waitingThreads: countedThreads.pipe(Effect.map((threads) => threads ?? [])),
-    summaryTargets,
     setLinkedNeedsYouThreads,
     resendCount,
     alertTargets,
     deliverAlert,
+    deliverSummaries,
     deliverAlarm,
   });
 });

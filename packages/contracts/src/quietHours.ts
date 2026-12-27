@@ -15,3 +15,19 @@ export const QuietHours = Schema.Struct({
 export type QuietHours = typeof QuietHours.Type;
 
 export const DEFAULT_QUIET_HOURS: QuietHours = { enabled: true, start: "22:00", end: "08:00" };
+
+/** What a device remembers of its nights, to know what it is still owed after one. */
+export const NightRecord = Schema.Struct({
+  hours: QuietHours,
+  /** Absent for a device that named none: the clock of the machine that keeps this. */
+  timeZone: Schema.optional(Schema.String),
+  /** Since when it keeps these hours, in epoch milliseconds. An end before this was not a night. */
+  since: Schema.Number,
+  /** When the last night before `since` ended, also because the hours changed during it. */
+  endedBefore: Schema.NullOr(Schema.Number),
+  /** The last summary the device took, and the start of the newest need it named in each thread. */
+  summary: Schema.NullOr(
+    Schema.Struct({ at: Schema.Number, named: Schema.Record(Schema.String, Schema.Number) }),
+  ),
+});
+export type NightRecord = typeof NightRecord.Type;

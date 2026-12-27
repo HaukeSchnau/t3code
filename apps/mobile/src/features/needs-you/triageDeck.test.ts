@@ -52,8 +52,9 @@ describe("triageDeckThreads", () => {
         ],
       }),
     );
-    const deck = (selectedProjectKey: string | null) =>
+    const deck = (selectedProjectKey: string | null, all = false) =>
       triageDeckThreads({
+        all,
         threads,
         projects,
         options: {
@@ -67,6 +68,9 @@ describe("triageDeckThreads", () => {
         .sort();
 
     expect(deck(null)).toHaveLength(3);
+    // The summary after a night counted them all, so a tap on it deals them all.
+    expect(deck(derivePhysicalProjectKey(projects[2]!))).toHaveLength(1);
+    expect(deck(derivePhysicalProjectKey(projects[2]!), true)).toHaveLength(3);
     // A "No project" filter saved before scratch homes were shared names one host's scratch
     // project; Home reads it as every scratch thread, and so does triage.
     expect(deck(derivePhysicalProjectKey(projects[0]!))).toEqual([

@@ -119,13 +119,17 @@ const ALERT_REPLY_PREFIX = "alert:";
 const alertReplyToken = (subjectId: string) => `${ALERT_REPLY_PREFIX}${subjectId}`;
 
 /**
- * The ask a reply from an alert answers, if its alert was about one. Notifications from before
- * alerts named themselves carry the bare id of their ask.
+ * What a reply from an alert answers: its ask or its question, or nothing in particular, as from a
+ * Done. Notifications from before alerts named themselves carry the bare id of their ask.
  */
-export function askOfAlertReply(token: string): string | undefined {
-  if (!token.startsWith(ALERT_REPLY_PREFIX)) return token;
-  const needId = token.slice(ALERT_REPLY_PREFIX.length).replace(/^remind:/, "");
-  return needId.startsWith("ask:") ? needId.slice("ask:".length) : undefined;
+export function alertReplyTarget(token: string): {
+  readonly kind: "ask" | "request" | "thread";
+  readonly id: string;
+} {
+  if (!token.startsWith(ALERT_REPLY_PREFIX)) return { kind: "ask", id: token };
+  const [, source, id = ""] =
+    /^(?:remind:)?(ask|request):(.+)$/s.exec(token.slice(ALERT_REPLY_PREFIX.length)) ?? [];
+  return { kind: source === "ask" || source === "request" ? source : "thread", id };
 }
 
 export function makeNotificationPayload(input: {
@@ -191,8 +195,8 @@ export function makeApnsHeaders(input: {
   readonly pushType: "alert" | "liveactivity";
   readonly priority: "5" | "10";
   readonly collapseId?: string | undefined;
-  /** 0 delivers now or never, so an offline phone does not get it later. */
-  readonly expiration?: 0 | undefined;
+  /** Epoch seconds until which APNs keeps it for an offline phone; 0 delivers now or never. */
+  readonly expiration?: number | undefined;
 }): NodeHttp2.OutgoingHttpHeaders {
   return {
     ":method": "POST",
@@ -378,6 +382,8 @@ export class ApnsProvider extends Context.Service<
       readonly interruptionLevel?: "time-sensitive" | undefined;
       readonly badge?: number | undefined;
       readonly silent?: boolean | undefined;
+      /** Epoch seconds after which it no longer arrives, such as when quiet hours start. */
+      readonly expiration?: number | undefined;
       readonly collapseId: string;
     }) => Effect.Effect<ApnsDeliveryResult, ApnsProviderDeliveryError>;
     readonly sendBadge: (input: {
@@ -463,6 +469,7 @@ const make = Effect.gen(function* () {
         pushType: "alert",
         priority: "10",
         collapseId: input.collapseId,
+        expiration: input.expiration,
         payload: makeNotificationPayload(input),
       });
     }),

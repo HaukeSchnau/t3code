@@ -387,6 +387,63 @@ it.effect("delivers a reply from each alert that took the thread's one notificat
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a reply from a notification never answers a question it was not about", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    // Each notification's subject, then whether the phone hears that it had ended.
+    const cases = [
+      ["request:replaced", true],
+      ["remind:request:replaced", true],
+      ["run:done", false],
+      ["guest:hello", false],
+    ] as const;
+    for (const [subjectId, ended] of cases) {
+      const threadId = ThreadId.make(`thread:${subjectId}`);
+      const current = yield* seedPendingRequest(threadId, { questions: [question("runner")] });
+      const { askId } = ApnsProvider.makeNotificationPayload({
+        title: "",
+        body: "",
+        environmentId: "environment",
+        threadId,
+        deepLink: "/",
+        subjectId,
+      });
+      const reply = { threadId, replyId: "thread-notification", text: "Vitest", askId };
+      assert.deepEqual(yield* control.reply(reply), {
+        outcome: "sent",
+        ...(ended ? { olderAsk: true } : {}),
+      });
+      const { runtimeRequests, messages } = yield* projection(threadId);
+      assert.equal(runtimeRequests.find(({ id }) => id === current)?.status, "pending");
+      assert.include(messages.at(-1)?.text, "Vitest");
+      assert.equal(messages.at(-1)?.text === "Vitest", !ended);
+    }
+    // From the question's own notification it is the answer.
+    const threadId = ThreadId.make("thread:own-question");
+    const own = yield* seedPendingRequest(threadId, { questions: [question("runner")] });
+    const answer = { threadId, replyId: "own", text: "Vitest", askId: `alert:request:${own}` };
+    assert.deepEqual(yield* control.reply(answer), { outcome: "answered" });
+    assert.deepEqual(yield* control.reply(answer), { outcome: "already_delivered" });
+    // A side chat's question alerts on its parent; the answer goes to the side chat.
+    const parentId = ThreadId.make("thread:parent-of-side-chat");
+    yield* createThread(parentId);
+    const chatId = ThreadId.make("thread:side-chat");
+    const asked = yield* seedPendingRequest(chatId, { questions: [question("runner")] });
+    assert.deepEqual(
+      yield* control.reply({
+        threadId: parentId,
+        replyId: "parent",
+        text: "Vitest",
+        askId: `alert:request:${asked}`,
+      }),
+      { outcome: "answered" },
+    );
+    const { runtimeRequests } = yield* projection(chatId);
+    assert.deepEqual(runtimeRequests[0]?.answers, { runner: "vitest" });
+    assert.lengthOf((yield* projection(parentId)).messages, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("binds a reply from an ask's notification to that ask, also once it ended", () =>
   Effect.gen(function* () {
     const control = yield* ThreadControl.ThreadControl;

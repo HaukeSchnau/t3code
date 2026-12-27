@@ -114,7 +114,7 @@ function watchGuideRun(
         },
       });
     };
-    const mode = activeNotificationMode(getClientSettings(), Date.now());
+    const mode = activeNotificationMode(getClientSettings());
     if (hasNotificationSound(mode)) {
       void playNotificationSound(failure === null ? "completion" : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),

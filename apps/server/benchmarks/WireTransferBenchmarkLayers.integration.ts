@@ -357,6 +357,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       NeedsYouNotifications.NeedsYouNotifications,
       NeedsYouNotifications.NeedsYouNotifications.of({
         subjects: Stream.never,
+        subjectsByDay: Stream.never,
         recorded: Effect.fn("wireBench.NeedsYouNotifications.recorded")(() => Effect.void),
         settle: Effect.fn("wireBench.NeedsYouNotifications.settle")(() => Effect.void),
         stalled: Stream.make(null),

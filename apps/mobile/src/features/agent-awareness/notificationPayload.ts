@@ -56,11 +56,15 @@ function encodeThreadDeepLink(input: {
   }
 }
 
-/** The morning summary's link to Needs you; an app without it opens the alert's thread. */
+/**
+ * The link of the summary after a night to Needs you, which here opens without the list's filters:
+ * the server counted without them.
+ */
 const NEEDS_YOU_DEEP_LINK = "/triage";
+const ALL_NEEDS_YOU_ROUTE = "/triage?all=1";
 
 function normalizeDeepLink(value: string): string | null {
-  if (value === NEEDS_YOU_DEEP_LINK) return value;
+  if (value === NEEDS_YOU_DEEP_LINK) return ALL_NEEDS_YOU_ROUTE;
   if (
     value.trim() !== value ||
     value.startsWith("//") ||

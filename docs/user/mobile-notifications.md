@@ -43,7 +43,8 @@ question still waits when the turn ends, you get no separate "Done". If that que
 ended when your answer arrives, for example because the agent withdrew it, the answer still goes
 out, the agent is told which question it answers, and the phone tells you it went to an older
 question. A thread has one notification. When more happens in it, that notification changes and says how much
-more waits there. Each thing alerts once, also
+more waits there. When you settle what it shows, it changes back, without a sound, to what still
+waits. Each thing alerts once, also
 when the server restarts or you use several devices, and choosing **Skip** never brings
 back the "Done".
 
@@ -54,10 +55,13 @@ snooze ends, or an hour after you wake it.
 ### Quiet hours
 
 From 22:00 to 08:00 the phone gets no alerts at all, also not for an approval an agent is stopped
-on. At 08:00 one notification says what still waits for you. Whatever was settled in the night is
-not in it, and neither are turns that only finished. With one thread it says what that thread
+on. At 08:00 one notification says what still
+waits for you. If the server or the phone's connection is down at that moment, it comes as soon as
+both are back. It changes, with a sound, when a server that was offline brings more from the night.
+Whatever was settled in the night is not in it, and neither are turns that only finished. With one thread it says what that thread
 needs, and a tap opens it. With several it names those waiting longest, and a tap opens
-**Needs you**.
+**Needs you** with all of them, also those a filter hides from the list. If you switch quiet hours
+off before they end, it comes then.
 
 Change the times or switch quiet hours off in **Settings → Notifications**. They follow the
 phone's clock, also when you travel: open the app once in the new time zone. An app version without
@@ -96,7 +100,7 @@ threads as the badge.
 A question has an **Answer** action, and finished or failed work has **Reply**. Both work from the
 Lock Screen and from an Apple Watch without opening the app. To answer a question, name one of its
 options or answer in your own words. A reply to finished or failed work becomes the agent's next
-message. Approvals and questions with several parts still open the app. If a reply doesn't arrive,
+message. A reply never answers a question that came up after its notification. Approvals and questions with several parts still open the app. If a reply doesn't arrive,
 a **Reply not delivered** notification says why and offers **Retry** when it can help.
 
 Questions and approvals are Time Sensitive, so they reach you during a Focus. To stop that, turn

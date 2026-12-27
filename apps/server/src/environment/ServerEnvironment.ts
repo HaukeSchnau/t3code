@@ -245,6 +245,7 @@ export const make = Effect.gen(function* () {
     ...(publicMcpUrl === undefined ? {} : { publicMcpUrl }),
     capabilities: {
       repositoryIdentity: true,
+      quietHours: true,
       connectionProbe: true,
       attachmentUploads: true,
       accessTokenRenewal: true,

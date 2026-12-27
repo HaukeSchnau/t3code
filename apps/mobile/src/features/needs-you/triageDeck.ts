@@ -9,6 +9,8 @@ import type {
 import type { ResolvedHomeListOptions } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 
+const NO_FILTER = { selectedEnvironmentId: null, selectedProjectKey: null };
+
 /**
  * The thread list's Needs you section under the list's environment and project filters, taken
  * from the list's own layout. The list hides the section while it searches, so no search applies.
@@ -22,10 +24,13 @@ export function triageDeckThreads(input: {
   >;
   readonly now: string;
   readonly worldFiling?: WorldFiling;
+  /** Deals every thread that needs the user, whatever the list's filters hide. */
+  readonly all?: boolean;
   /** A thread opened from its ask line, dealt while it needs the user, also snoozed or filtered. */
   readonly include?: { readonly environmentId: string; readonly threadId: string };
 }) {
-  const { threads, projects, options, now } = input;
+  const { threads, projects, now } = input;
+  const options = input.all === true ? { ...input.options, ...NO_FILTER } : input.options;
   const projectScope = resolveHomeProjectFilterScope(
     buildHomeProjectScopes({
       projects,

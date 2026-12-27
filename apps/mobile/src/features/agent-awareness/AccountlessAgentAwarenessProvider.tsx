@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type ReactNode, useEffect, useMemo } from "react";
@@ -6,6 +7,7 @@ import {
   registerAgentAwarenessDevice,
   registerAgentAwarenessLiveActivity,
 } from "../../state/agent-awareness";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useWorkspaceEnvironments } from "../../state/workspace";
@@ -21,9 +23,15 @@ export function AccountlessAgentAwarenessProvider(props: { readonly children: Re
   const { isLoadingSavedConnection } = useSavedRemoteConnections();
   const environments = useWorkspaceEnvironments();
   const environmentKey = registrationEnvironmentIds(environments).join("|");
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  // Changes when a server connects, and when its config shows that an update taught it quiet hours.
   const connectedKey = registrationEnvironmentIds(
     environments.filter((environment) => environment.connectionState === "connected"),
-  ).join("|");
+  )
+    .map((id) =>
+      serverConfigs.get(id)?.environment.capabilities.quietHours === true ? `${id}+` : id,
+    )
+    .join("|");
   const environmentIds = useMemo(
     () => (environmentKey === "" ? [] : (environmentKey.split("|") as EnvironmentId[])),
     [environmentKey],

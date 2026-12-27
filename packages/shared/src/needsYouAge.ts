@@ -2,6 +2,8 @@ import type * as DateTime from "effect/DateTime";
 
 /** A question that waited this long moves to the folded "Older" group and leaves the count. */
 const OLDER_QUESTION_MS = 7 * 24 * 60 * 60_000;
+/** A need that still waits this long after it started, or after its snooze, reminds once. */
+export const REMINDER_AFTER_MS = 60 * 60_000;
 
 type Time = string | DateTime.Utc;
 

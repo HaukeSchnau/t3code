@@ -39,7 +39,7 @@ type Peer =
         readonly id: string;
         readonly title: string;
         readonly text: string;
-        readonly since: number | null;
+        readonly needs: ReadonlyArray<number>;
       }>;
       readonly appIconBadge?: AppIconBadge;
       readonly status?: number;
@@ -130,7 +130,9 @@ const sumServer = (secrets: ServerSecretStore.ServerSecretStore["Service"]) =>
     Effect.provide(
       ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_APP_ICON_BADGE: "sum" } })),
     ),
-    Effect.tap((awareness) => awareness.setNeedsYouThreads([{ id: ThreadId.make("own") }])),
+    Effect.tap((awareness) =>
+      awareness.setNeedsYouThreads([{ id: ThreadId.make("own"), needs: [2] }]),
+    ),
   );
 
 const pollWith = (
@@ -159,19 +161,12 @@ describe("LinkedNeedsYou", () => {
       yield* Ref.set(peers.peers, {
         "srv-1": {
           threadIds: ["a"],
-          threads: [{ id: "a", title: "Fix login", text: "Which one?", since: 1 }],
+          threads: [{ id: "a", title: "Fix login", text: "Which one?", needs: [1] }],
         },
         tower: { threadIds: ["b", "c"] },
       });
       yield* poll;
       expect(yield* appIconCount(awareness)).toBe(4);
-      // The morning summary names them; one from a server that sends only ids is counted.
-      expect(yield* awareness.waitingThreads).toEqual([
-        { id: "own" },
-        { id: "a", environmentId: "srv-1", title: "Fix login", text: "Which one?", since: 1 },
-        { id: "b", environmentId: "tower" },
-        { id: "c", environmentId: "tower" },
-      ]);
 
       // c moved from tower to srv-1, and tower went to sleep still listing it.
       yield* Ref.set(peers.peers, { "srv-1": { threadIds: ["a", "c"] } });

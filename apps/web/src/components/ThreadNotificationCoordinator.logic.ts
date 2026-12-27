@@ -2,12 +2,16 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { NEEDS_YOU_WS_METHODS, type NeedsYouSubject } from "@t3tools/contracts/needsYou";
 import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { NightRecord } from "@t3tools/contracts/quietHours";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 /** A subject published longer ago than this is history, such as one sent while no tab was open. */
 export const WEB_ALERT_FRESH_MS = 10 * 60_000;
 const CLAIMS_STORAGE_KEY = "t3code:needs-you-claims";
 const CURSOR_STORAGE_PREFIX = "t3code:needs-you-cursor:";
+const NIGHT_STORAGE_KEY = "t3code:needs-you-night";
 const CLAIM_RETENTION_MS = 2 * 24 * 60 * 60_000;
 
 /**
@@ -114,6 +118,20 @@ export function claimNeedsYouSubject(
     // Storage can be full or blocked; presenting twice beats never presenting.
   }
   return true;
+}
+
+const decodeNight = Schema.decodeUnknownOption(Schema.fromJsonString(NightRecord));
+
+/** What this browser remembers of its nights; undefined before its first. */
+export const readNight = (storage: Pick<Storage, "getItem"> | null): NightRecord | undefined =>
+  Option.getOrUndefined(decodeNight(storage?.getItem(NIGHT_STORAGE_KEY)));
+
+export function writeNight(storage: Pick<Storage, "setItem"> | null, night: NightRecord): void {
+  try {
+    storage?.setItem(NIGHT_STORAGE_KEY, JSON.stringify(night));
+  } catch {
+    // As with claims: a summary shown twice beats one never shown.
+  }
 }
 
 /** The last subject version this browser saw from an environment, kept across reloads. */

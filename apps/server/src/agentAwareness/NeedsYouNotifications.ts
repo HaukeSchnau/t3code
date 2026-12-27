@@ -3,7 +3,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type RunId,
-  ThreadId,
+  type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   isKnownOrchestrationV2EventType,
@@ -13,8 +13,10 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { type NeedsYouStalled, type NeedsYouSubjectsSnapshot } from "@t3tools/contracts/needsYou";
+import { DEFAULT_QUIET_HOURS } from "@t3tools/contracts/quietHours";
 import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import { isQuietAt } from "@t3tools/shared/quietHours";
 import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -50,7 +52,7 @@ import {
   failedRunSubjectId,
   isTopLevel,
   NEEDS_YOU_ALERT_WINDOW_MS,
-  needsYouSummary,
+  needStarts,
   needsYouThreads,
   othersWaiting,
   reminderDueAt,
@@ -256,6 +258,11 @@ export class NeedsYouNotifications extends Context.Service<
   {
     /** Subjects published or resolved in the alert window, again on each change. */
     readonly subjects: Stream.Stream<NeedsYouSubjectsSnapshot>;
+    /**
+     * The same outside the default quiet hours on this server's clock, for a browser from before
+     * them, which would sound: it gets none in the night.
+     */
+    readonly subjectsByDay: Stream.Stream<NeedsYouSubjectsSnapshot>;
     /** Waits until events through `sequence` and the due work are recorded. */
     readonly recorded: (sequence: number) => Effect.Effect<void>;
     /** Waits until events through `sequence` are recorded and every delivery is done. */
@@ -269,7 +276,7 @@ export class NeedsYouNotifications extends Context.Service<
 /**
  * Alerts come from committed events, read in order from a durable cursor: a run's end (a run the
  * user started, or a failure), an ask, a request, a guest's message, each recorded once as a
- * subject. Current state decides only the count, schedules (reminders, the summary), when held
+ * subject. Current state decides only the count, reminders, what a night left owed, when held
  * work frees a completion, and whether a subject still alerts right before each delivery.
  */
 export const make = Effect.gen(function* () {
@@ -314,10 +321,18 @@ export const make = Effect.gen(function* () {
   const recount = Effect.gen(function* () {
     const now = yield* nowMs;
     yield* awareness.setNeedsYouThreads(
-      needsYouThreads(shells.values(), now).flatMap(({ shell, need, snoozed, older }) =>
-        need === null || snoozed || older
-          ? []
-          : [{ id: shell.id, title: shell.title, text: need.text, since: need.since }],
+      needsYouThreads(shells.values(), now).flatMap(
+        ({ shell, childRequests, need, snoozed, older }) =>
+          need === null || snoozed || older
+            ? []
+            : [
+                {
+                  id: shell.id,
+                  title: shell.title,
+                  text: need.text,
+                  needs: needStarts(shell, childRequests),
+                },
+              ],
       ),
     );
   });
@@ -408,15 +423,15 @@ export const make = Effect.gen(function* () {
     if (verdict === "hold") return { state: "waiting" } as const;
     if (verdict === "drop") return { state: "dropped", superseded } as const;
     // Tasks delegated from another environment alert on web only; the phone counts this server's.
-    const tokens =
+    const devices =
       shell === null || announcesRunEnds(shell)
         ? (yield* awareness.alertTargets(subject.kind, standsForFailure(subject))).map(
-            (target) => target.token,
+            (target) => target.deviceId,
           )
         : [];
     return {
       state: "published",
-      tokens,
+      devices,
       quiet: shell !== null && arrivedWith(subject, shell),
     } as const;
   });
@@ -880,46 +895,13 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  /**
-   * One summary for each device whose quiet hours just ended, decided once a day: a need that
-   * starts after it alerts on its own.
-   */
-  const recordSummaries = Effect.gen(function* () {
-    const now = yield* nowMs;
-    for (const { deviceId, token, day } of yield* awareness.summaryTargets) {
-      const id = `digest:${day}:${deviceId}`;
-      if (yield* ledger.has(id)) continue;
-      const waits = (yield* awareness.waitingThreads).length > 0;
-      yield* ledger.record({
-        subjects: [
-          {
-            // It is about no one thread, which the ledger's columns ask for.
-            subject: {
-              id,
-              source: "digest",
-              kind: "digest",
-              threadId: ThreadId.make(id),
-              sourceThreadId: ThreadId.make(id),
-              at: now,
-            },
-            decision: waits
-              ? { state: "published", tokens: [token], quiet: false }
-              : { state: "dropped" },
-          },
-        ],
-        resolve: [],
-      });
-    }
-  });
-
-  // Snoozes end, held work ends without an event (a closed watch), reminders and summaries come
-  // due, and failed deliveries are due again.
+  // Snoozes and nights end, held work ends without an event (a closed watch), reminders come due,
+  // and failed deliveries are due again.
   const tick = Effect.gen(function* () {
     const now = yield* nowMs;
     yield* recount;
     yield* decideWaiting(true);
     yield* recordReminders(now);
-    yield* recordSummaries;
     yield* requestDelivery;
   });
 
@@ -941,7 +923,7 @@ export const make = Effect.gen(function* () {
       threadId: shell.id,
       deepLink: threadDeepLink(environmentId, shell.id),
       kind: subject.kind,
-      at: Math.max(subject.at, subject.heldUntil ?? 0),
+      subject: { source: subject.source, at: Math.max(subject.at, subject.heldUntil ?? 0) },
       subjectId: subject.id,
       ...(standsForFailure(subject) === true ? { standsForFailure: true as const } : {}),
       // A thread has one notification, also on the host it moves to.
@@ -982,36 +964,35 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  /** The summary as it stands when it goes out, or null when nothing waits any more. */
-  const summaryPush = (environmentId: EnvironmentId) =>
-    awareness.waitingThreads.pipe(
-      Effect.map((waiting): LocalAgentAwareness.NeedsYouPush | null => {
-        const summary = needsYouSummary(waiting, environmentId);
-        // Today's replaces yesterday's from this server.
-        return summary && { ...summary, kind: "digest", collapseKey: `summary:${environmentId}` };
-      }),
-    );
-
   /**
    * One delivery at a time, each decided under the lock badge and Live Activity requests take,
    * right before it goes out. Without an APNs answer it goes out again a minute later: a missed
-   * "your turn" costs more than a second buzz, and the collapse id folds the copies.
+   * "your turn" costs more than a second buzz, and the collapse id folds the copies. The summary
+   * after a night goes first, since what it names needs no alert of its own.
    */
   const deliverOpen = Effect.fn("NeedsYouNotifications.deliverOpen")(function* () {
     const environmentId = yield* serverEnvironment.getEnvironmentId;
+    yield* awareness.deliverSummaries(environmentId);
     while (true) {
-      const next = yield* ledger.nextDelivery((yield* nowMs) - NEEDS_YOU_ALERT_WINDOW_MS);
+      // One whose push token APNs dropped is owed its needs on the token it registers next.
+      const unreachable = (yield* awareness.alertTargets("alarm")).flatMap(({ deviceId, token }) =>
+        token === null ? [deviceId] : [],
+      );
+      const next = yield* ledger.nextDelivery(
+        (yield* nowMs) - NEEDS_YOU_ALERT_WINDOW_MS,
+        unreachable,
+      );
       if (next === null) return;
-      const key = { subjectId: next.subject.id, token: next.token, attemptedAt: next.attemptedAt };
+      const key = {
+        subjectId: next.subject.id,
+        device: next.device,
+        attemptedAt: next.attemptedAt,
+      };
       const prepare = Effect.gen(function* () {
         // Resolved, superseded, cancelled or sent again since it was picked.
         const delivery = yield* ledger.openDelivery(key);
         if (delivery === null) return null;
         const { subject } = delivery;
-        if (subject.source === "digest") {
-          const push = yield* summaryPush(environmentId);
-          return push && { push, silent: false };
-        }
         // A published completion stays published if background work starts again.
         const { verdict, shell } = yield* verdictOf({ ...subject, heldUntil: subject.publishedAt });
         if (verdict === "drop" || shell === null) return null;
@@ -1020,10 +1001,10 @@ export const make = Effect.gen(function* () {
           delivery.quiet ||
           arrivedWith(subject, shell) ||
           (subject.replaces !== undefined &&
-            (yield* ledger.accepted(subject.replaces, next.token)));
+            (yield* ledger.accepted(subject.replaces, next.device)));
         return { push: yield* pushFor(subject, shell, environmentId), silent };
       });
-      yield* ledger.settle(key, yield* awareness.deliverAlert({ token: next.token, prepare }));
+      yield* ledger.settle(key, yield* awareness.deliverAlert({ device: next.device, prepare }));
     }
   });
 
@@ -1160,6 +1141,7 @@ export const make = Effect.gen(function* () {
     for (const { deviceId, token } of yield* awareness.alertTargets("alarm")) {
       // The watch may have cleared it while APNs held the send to an earlier device.
       if (alarm !== current) return;
+      if (token === null) continue;
       const due = current.due.get(deviceId);
       if (current.refused.has(token) || (due !== undefined && due.at > (yield* nowMs))) continue;
       // Without an APNs answer it goes to that device again, backing off; the collapse id folds
@@ -1259,6 +1241,11 @@ export const make = Effect.gen(function* () {
 
   return NeedsYouNotifications.of({
     subjects,
+    subjectsByDay: subjects.pipe(
+      Stream.filterEffect(() =>
+        nowMs.pipe(Effect.map((now) => !isQuietAt(DEFAULT_QUIET_HOURS, now))),
+      ),
+    ),
     recorded,
     settle: Effect.fn("NeedsYouNotifications.settle")(function* (sequence: number) {
       yield* recorded(sequence);

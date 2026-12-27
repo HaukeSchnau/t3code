@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ClientSettings } from "@t3tools/contracts/settings";
-import { quietHoursHold } from "@t3tools/shared/quietHours";
+import { isQuietAt } from "@t3tools/shared/quietHours";
 import { msg, type Msg } from "gt-react";
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
@@ -22,14 +22,13 @@ export function hasDesktopNotifications(mode: NotificationMode) {
 }
 
 /**
- * How this device alerts about something that happened at `atMs`: not at all while its quiet
- * hours hold it. In-app toasts stay, since they make no sound and only show to someone looking.
+ * How this device alerts now: not at all in its quiet hours. In-app toasts stay, since they make no
+ * sound and only show to someone looking.
  */
 export function activeNotificationMode(
   settings: Pick<ClientSettings, "notificationMode" | "quietHours">,
-  atMs: number,
 ): NotificationMode {
-  return quietHoursHold(settings.quietHours, atMs, Date.now()) ? "off" : settings.notificationMode;
+  return isQuietAt(settings.quietHours, Date.now()) ? "off" : settings.notificationMode;
 }
 
 const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;

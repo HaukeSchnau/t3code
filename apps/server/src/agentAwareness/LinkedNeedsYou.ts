@@ -53,11 +53,11 @@ export const route = HttpRouter.add(
       HttpServerResponse.jsonUnsafe(
         {
           threadIds: threads.map((thread) => thread.id),
-          threads: threads.map(({ id, title = "", text = "", since = null }) => ({
+          threads: threads.map(({ id, title = "", text = "", needs }) => ({
             id,
             title,
             text,
-            since,
+            needs,
           })),
         } satisfies PeerLinkNeedsYouThreads,
         { headers: LinkThreadHttp.NO_STORE },
@@ -100,6 +100,7 @@ export const makePoll = Effect.gen(function* () {
       [...reads].flatMap(([environmentId, entry]) => {
         const known = new Map(entry.threads?.map((thread) => [thread.id, thread]));
         return entry.threadIds.map((id) => ({
+          needs: [],
           ...known.get(id),
           id,
           environmentId: EnvironmentId.make(environmentId),

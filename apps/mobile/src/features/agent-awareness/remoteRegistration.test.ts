@@ -59,7 +59,11 @@ const environmentConfigsMock = vi.hoisted(() => ({
     string,
     {
       environment: {
-        capabilities: { agentActivityPublishing?: boolean; appIconBadge?: "own" | "sum" | "none" };
+        capabilities: {
+          agentActivityPublishing?: boolean;
+          appIconBadge?: "own" | "sum" | "none";
+          quietHours?: boolean;
+        };
       };
     }
   >(),
@@ -311,6 +315,29 @@ describe("accountless agent awareness registration", () => {
     retryAgentAwarenessRegistration();
     await vi.waitFor(() => expect(environment.registerDevice).toHaveBeenCalledTimes(4));
     expect(vi.mocked(environment.registerDevice).mock.calls[3]?.[0]).toBe("env-c");
+  });
+
+  it("sends its quiet hours again once a server that did not know them does", async () => {
+    const environment = fleet("env-1");
+    const runs = (capabilities: { quietHours?: boolean }) =>
+      environmentConfigsMock.configs.set("env-1", { environment: { capabilities } });
+    runs({});
+    setAgentAwarenessEnvironmentTransport(environment);
+    await vi.waitFor(() => expect(registrationRecord.value).not.toBeNull());
+    const reconnect = async () => {
+      retryAgentAwarenessRegistration();
+      await runtime.runPromiseExit(updateAgentAwarenessRegistrationPreferences({}));
+    };
+    await reconnect();
+    expect(environment.registerDevice).toHaveBeenCalledTimes(1);
+    // It updates; until its config loads again, what it holds is unknown.
+    environmentConfigsMock.configs.clear();
+    await reconnect();
+    expect(environment.registerDevice).toHaveBeenCalledTimes(1);
+    runs({ quietHours: true });
+    await reconnect();
+    await reconnect();
+    expect(environment.registerDevice).toHaveBeenCalledTimes(2);
   });
 
   it("registers with a server that connects while another one's registration is under way", async () => {
