@@ -28,7 +28,9 @@ export function hasDesktopNotifications(mode: NotificationMode) {
 export function activeNotificationMode(
   settings: Pick<ClientSettings, "notificationMode" | "quietHours">,
 ): NotificationMode {
-  return isQuietAt(settings.quietHours, Date.now()) ? "off" : settings.notificationMode;
+  return isQuietAt({ enabled: settings.quietHours }, Date.now())
+    ? "off"
+    : settings.notificationMode;
 }
 
 const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;

@@ -43,13 +43,12 @@ question still waits when the turn ends, you get no separate "Done". If that que
 ended when your answer arrives, for example because the agent withdrew it, the answer still goes
 out, the agent is told which question it answers, and the phone tells you it went to an older
 question. A thread has one notification. When more happens in it, that notification changes and says how much
-more waits there. When you settle what it shows, it changes back, without a sound, to what still
-waits. Each thing alerts once, also
+more waits there. When you settle what it shows, the rest stays in **Needs you** and in the badge. Each thing alerts once, also
 when the server restarts or you use several devices, and choosing **Skip** never brings
 back the "Done".
 
 If a question, a guest's message or an agent's ask still waits an hour after it started, you get one
-reminder for it, also when the server was restarting at that moment. A snoozed thread reminds an hour after its
+reminder for it, also when the server was restarting at that moment. After 7 days it no longer alerts. A snoozed thread reminds an hour after its
 snooze ends, or an hour after you wake it.
 
 ### Quiet hours
@@ -59,15 +58,17 @@ on. At 08:00 one notification says what still
 waits for you. If the server or the phone's connection is down at that moment, it comes as soon as
 both are back. It changes, with a sound, when a server that was offline brings more from the night.
 Whatever was settled in the night is not in it, and neither are turns that only finished. With one thread it says what that thread
-needs, and a tap opens it. With several it names those waiting longest, and a tap opens
+needs, and a tap opens it. With several it has a line for each thing that waits, the newest first, and a tap opens
 **Needs you** with all of them, also those a filter hides from the list. If you switch quiet hours
 off before they end, it comes then.
 
-Change the times or switch quiet hours off in **Settings → Notifications**. They follow the
-phone's clock, also when you travel: open the app once in the new time zone. An app version without
+Switch quiet hours off in **Settings → Notifications**. They follow the
+phone's clock, also when you travel: open the app once in the new time zone. A server that is offline then
+keeps the old time zone until the app next connects to it. An app version without
 the setting is quiet from 22:00 to 08:00 on the server's clock.
 
-With several servers, the one set to `sum` sends the one notification for all of them. If you set
+With several servers, the one set to `sum` sends the one notification for all of them. A server it
+does not reach, or whose alerts it cannot send to this phone, sends its own. If you set
 none to `sum`, each server sends its own.
 
 If the server stops being able to alert you, for example because it cannot read what its agents
@@ -100,7 +101,7 @@ threads as the badge.
 A question has an **Answer** action, and finished or failed work has **Reply**. Both work from the
 Lock Screen and from an Apple Watch without opening the app. To answer a question, name one of its
 options or answer in your own words. A reply to finished or failed work becomes the agent's next
-message. A reply never answers a question that came up after its notification. Approvals and questions with several parts still open the app. If a reply doesn't arrive,
+message. A reply never answers a question that came up after its notification. Approvals, questions with several parts and requests for a secret still open the app. If a reply doesn't arrive,
 a **Reply not delivered** notification says why and offers **Retry** when it can help.
 
 Questions and approvals are Time Sensitive, so they reach you during a Focus. To stop that, turn

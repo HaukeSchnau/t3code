@@ -47,7 +47,7 @@ const registration = {
     notifyOnCompletion: true,
     notifyOnFailure: true,
     // The test clock starts at midnight.
-    quietHours: { enabled: false, start: "22:00", end: "08:00", timeZone: "UTC" },
+    quietHours: { enabled: false, timeZone: "UTC" },
   },
 } satisfies RelayDeviceRegistrationRequest;
 
@@ -114,6 +114,7 @@ describe("local agent-awareness aggregation", () => {
   const threads = (count: number, from = 0) =>
     Array.from({ length: count }, (_, index) => ({
       id: ThreadId.make(`thread-${from + index}`),
+      title: "",
       needs: [],
     }));
 
@@ -613,7 +614,7 @@ describe("local agent-awareness aggregation", () => {
       expect(yield* Ref.get(badges)).toEqual(["device-token:3"]);
       expect((yield* awareness.getSnapshot).aggregate?.attentionCount).toBe(3);
       // Linked environments read this server's own threads.
-      expect(yield* awareness.ownNeedsYouThreads).toEqual(threads(1));
+      expect(yield* awareness.handOver([])).toEqual(threads(1));
       yield* awareness.setLinkedNeedsYouThreads(threads(1, 1));
       yield* TestClock.adjust("3 seconds");
       yield* awareness.deliverAlert(alertTo("device-1"));
@@ -623,21 +624,20 @@ describe("local agent-awareness aggregation", () => {
   );
 
   it.effect(
-    "a phone's quiet hours let nothing arrive, and only the server that counts sums up",
+    "a phone's quiet hours let nothing arrive, and a server sums up unless another reaches the phone",
     () =>
       Effect.gen(function* () {
-        const quietHours = {
-          enabled: true,
-          start: "22:00",
-          end: "08:00",
-          timeZone: "Europe/Berlin",
-        };
+        const quietHours = { enabled: true, timeZone: "Europe/Berlin" };
         const phone = {
           ...registration,
           preferences: { ...registration.preferences, quietHours },
         };
         const at = (time: string) => Date.parse(`2026-12-28T${time}+01:00`);
-        for (const setting of ["sum", "none"] as const) {
+        for (const [setting, reachedBy] of [
+          ["sum", null],
+          ["none", "device-1"],
+          ["none", "another-phone"],
+        ] as const) {
           yield* TestClock.setTime(at("07:00:00"));
           const sent = yield* Ref.make<ReadonlyArray<readonly [string, number | undefined]>>([]);
           const { apns } = yield* recordingApns;
@@ -653,13 +653,19 @@ describe("local agent-awareness aggregation", () => {
           );
           yield* awareness.registerDevice(phone);
           yield* awareness.setNeedsYouThreads([
-            { id: ThreadId.make("t"), title: "Release", text: "Ship it?", needs: [at("07:30:00")] },
+            {
+              id: ThreadId.make("t"),
+              title: "Release",
+              needs: [{ id: "ask:ship", since: at("07:30:00"), text: "Ship it?" }],
+            },
           ]);
+          // The server that counts reads this one, and says which phones it reaches.
+          const read = reachedBy === null ? Effect.void : awareness.handOver([reachedBy]);
           const send = (time: string, happenedAt = time) =>
             Effect.gen(function* () {
               yield* TestClock.setTime(at(time));
               const { push } = yield* alertTo("device-1").prepare;
-              const subject = { source: "ask", at: at(happenedAt) } as const;
+              const subject = { id: "ask:other", source: "ask", at: at(happenedAt) } as const;
               return yield* awareness.deliverAlert({
                 device: "device-1",
                 prepare: Effect.succeed({ push: { ...push, subject }, silent: false }),
@@ -682,18 +688,25 @@ describe("local agent-awareness aggregation", () => {
           yield* awareness.setLinkedNeedsYouThreads([]);
           expect(yield* send("07:59:00")).toBe("gone");
           expect(yield* alarm()).toBe("gone");
+          yield* TestClock.adjust("5 minutes");
+          yield* TestClock.setTime(at("07:59:00"));
+          yield* read;
           yield* sumUp;
           expect(yield* Ref.get(sent)).toEqual([]);
           // Raised in the night and read after it: the summary's, not its own alert's.
           expect(yield* send("08:00:30", "07:59:30")).toBe("gone");
+          yield* read;
           yield* sumUp;
           yield* sumUp;
           expect(yield* alarm()).toBe("accepted");
+          // It took over what the night left, also when it stops asking later.
+          yield* TestClock.setTime(at("09:00:00"));
+          yield* sumUp;
           expect(yield* send("21:59:00")).toBe("accepted");
           // A phone that is offline gets none of them once its next quiet hours began.
           const night = at("22:00:00") / 1_000;
           expect(yield* Ref.get(sent)).toEqual([
-            ...(setting === "sum" ? [["1 thread needs you", night]] : []),
+            ...(reachedBy === "device-1" ? [] : [["1 thread needs you", night]]),
             ["Alerts are stuck", night],
             ["Accountless notifications", night],
           ]);

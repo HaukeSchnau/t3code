@@ -4,15 +4,13 @@ import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { DateTimePicker } from "@expo/ui/community/datetime-picker";
-import { DEFAULT_QUIET_HOURS } from "@t3tools/contracts/quietHours";
 import * as Notifications from "expo-notifications";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { Linking, Platform, View } from "react-native";
+import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   isAtomCommandInterrupted,
@@ -46,7 +44,6 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
-import { formatTimeOfDay, pickedTimeOfDay, timeOfDayPickerValue } from "./timeOfDay";
 
 const saveLocalPreference = (liveActivitiesEnabled: boolean) =>
   saveMobilePreferences.run(appAtomRegistry, { liveActivitiesEnabled });
@@ -127,14 +124,12 @@ export function SettingsNotificationsRouteScreen() {
     : true;
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const [savingAlerts, setSavingAlerts] = useState(false);
-  const [quietHoursPicker, setQuietHoursPicker] = useState<"start" | "end" | null>(null);
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const notificationsOnlyWhenNeeded =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.notificationsOnlyWhenNeeded === true;
   const quietHours =
-    (AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.quietHours : undefined) ??
-    DEFAULT_QUIET_HOURS;
+    !AsyncResult.isSuccess(preferencesResult) || preferencesResult.value.quietHours !== false;
 
   const environmentCount = Object.values(savedConnectionsById).filter(
     (connection) => connection.relayManaged !== true,
@@ -331,44 +326,11 @@ export function SettingsNotificationsRouteScreen() {
           <SettingsSwitchRow
             icon="moon"
             label={gt`Quiet hours`}
-            subtitle={gt`No alerts. When they end, one alert says what still waits for you.`}
+            subtitle={gt`No alerts from 22:00 to 08:00. Then one alert says what still waits for you.`}
             disabled={alertsDisabled}
-            value={quietHours.enabled}
-            onValueChange={(enabled) => void saveAlerts({ quietHours: { ...quietHours, enabled } })}
+            value={quietHours}
+            onValueChange={(value) => void saveAlerts({ quietHours: value })}
           />
-          {quietHours.enabled
-            ? (["start", "end"] as const).map((edge) => (
-                <View key={edge}>
-                  <SettingsRow
-                    icon="clock"
-                    label={
-                      edge === "start"
-                        ? gt({ context: "when quiet hours start" })`From`
-                        : gt({ context: "when quiet hours end" })`To`
-                    }
-                    value={formatTimeOfDay(quietHours[edge])}
-                    valuePosition="trailing"
-                    disabled={alertsDisabled}
-                    onPress={() => setQuietHoursPicker((open) => (open === edge ? null : edge))}
-                  />
-                  {quietHoursPicker === edge ? (
-                    <DateTimePicker
-                      value={timeOfDayPickerValue(quietHours[edge])}
-                      mode="time"
-                      display={Platform.OS === "ios" ? "spinner" : "default"}
-                      onDismiss={() => setQuietHoursPicker(null)}
-                      onValueChange={(_, selected) => {
-                        // Android shows a dialog that closes on pick; iOS stays inline.
-                        if (Platform.OS === "android") setQuietHoursPicker(null);
-                        void saveAlerts({
-                          quietHours: { ...quietHours, [edge]: pickedTimeOfDay(selected) },
-                        });
-                      }}
-                    />
-                  ) : null}
-                </View>
-              ))
-            : null}
           <SettingsSwitchRow
             disabled={
               !agentAwarenessPlatform.supported ||

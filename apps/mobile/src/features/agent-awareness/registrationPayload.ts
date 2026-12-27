@@ -1,6 +1,6 @@
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import type { AgentAwarenessDeviceRegistrationInput } from "@t3tools/contracts/agentAwareness";
-import { DEFAULT_QUIET_HOURS } from "@t3tools/contracts/quietHours";
+import { machineTimeZone } from "@t3tools/shared/quietHours";
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";
 
@@ -59,8 +59,8 @@ export function makeAgentAwarenessDeviceRegistrationInput(
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
       ...resolveThreadAlertKinds(input.preferences.notificationsOnlyWhenNeeded === true),
       quietHours: {
-        ...(input.preferences.quietHours ?? DEFAULT_QUIET_HOURS),
-        timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+        enabled: input.preferences.quietHours !== false,
+        timeZone: machineTimeZone(),
       },
     },
   };

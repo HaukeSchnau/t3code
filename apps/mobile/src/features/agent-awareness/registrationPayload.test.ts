@@ -50,8 +50,6 @@ describe("agent awareness registration payload", () => {
         notifyOnFailure: true,
         quietHours: {
           enabled: true,
-          start: "22:00",
-          end: "08:00",
           timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
       },

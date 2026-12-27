@@ -8,6 +8,7 @@ import {
   MessageId,
   ProjectId,
   ProviderSessionId,
+  RunId,
   RuntimeRequestId,
   ThreadAskId,
   ThreadId,
@@ -444,6 +445,131 @@ it.effect("a reply from a notification never answers a question it was not about
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a reply to a Done or a guest leaves the lost questions that came up since open", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    for (const subjectId of ["run:done", "guest:hello", "run:failed@1000"]) {
+      const threadId = ThreadId.make(`thread:lost:${subjectId}`);
+      yield* createThread(threadId);
+      const { thread } = yield* projection(threadId);
+      const now = yield* DateTime.now;
+      const lost = (id: string, failedAt: number) => ({
+        id: ThreadAskId.make(`lost_question:${id}`),
+        source: { type: "turn_end" as const, runId: RunId.make("failed") },
+        text: `Decide ${id}?`,
+        raisedAt: DateTime.formatIso(now),
+        status: "open" as const,
+        lostQuestion: {
+          requestId: RuntimeRequestId.make(id),
+          question: `Decide ${id}?`,
+          failedAt: DateTime.formatIso(DateTime.makeUnsafe(failedAt)),
+        },
+      });
+      yield* write(threadId, [
+        {
+          type: "thread.asks-updated",
+          threadId,
+          occurredAt: now,
+          // The failure's own notification stood for the first.
+          payload: { ...thread, asks: [lost("q1", 1_000), lost("q2", 2_000)] },
+        },
+      ]);
+      const failed = subjectId.startsWith("run:failed");
+      const reply = { threadId, replyId: "n", text: "Yes", askId: `alert:${subjectId}` };
+      assert.deepEqual(yield* control.reply(reply), {
+        outcome: "sent",
+        ...(failed ? {} : { olderAsk: true }),
+      });
+      assert.deepEqual(
+        (yield* projection(threadId)).thread.asks?.map((ask) => ask.status),
+        [failed ? "answered" : "open", "open"],
+      );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a reply to a secret card never reaches the chat", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const threadId = ThreadId.make("thread:secret-card");
+    yield* createThread(threadId);
+    const run = yield* startRun(threadId);
+    const now = yield* DateTime.now;
+    yield* write(threadId, [
+      {
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("card"),
+          type: "secret_request",
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          label: "Token",
+          reason: "Testing",
+          secretStatus: "pending",
+        },
+      },
+    ]);
+    // Named by its alert, and by the digest an older server's alert had.
+    for (const reply of [
+      { replyId: "thread-notification", askId: "alert:request:card" },
+      { replyId: ApnsProvider.apnsCollapseId("request:card") },
+    ]) {
+      assert.deepEqual(yield* control.reply({ threadId, text: "hunter2", ...reply }), {
+        outcome: "rejected",
+        reason: "question_needs_client",
+      });
+    }
+    assert.deepEqual(
+      (yield* projection(threadId)).messages.map((message) => message.text),
+      ["Set up tests"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a reply from before alerts named themselves answers only the one thing it showed", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const cases = [
+      ["the question it showed", "own", false, "answered"],
+      ["one that came up since", "request:earlier", false, "sent"],
+      ["one beside another ask", "own", true, "sent"],
+    ] as const;
+    for (const [name, shown, besideAsk, outcome] of cases) {
+      const threadId = ThreadId.make(`thread:${name}`);
+      const requestId = yield* seedPendingRequest(threadId, { questions: [question("runner")] });
+      if (besideAsk) {
+        yield* orchestrator.dispatch({
+          type: "thread.ask.raise",
+          commandId: CommandId.make("raise:beside"),
+          threadId,
+          askId: ThreadAskId.make("page:beside"),
+          source: { type: "page", renderId: "beside" },
+          text: "Release it?",
+        });
+      }
+      const replyId = ApnsProvider.apnsCollapseId(shown === "own" ? `request:${requestId}` : shown);
+      const result = yield* control.reply({ threadId, replyId, text: "Vitest" });
+      assert.equal(result.outcome, outcome, name);
+      const { runtimeRequests } = yield* projection(threadId);
+      assert.equal(runtimeRequests[0]?.status, outcome === "answered" ? "resolved" : "pending");
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("binds a reply from an ask's notification to that ask, also once it ended", () =>
   Effect.gen(function* () {
     const control = yield* ThreadControl.ThreadControl;
@@ -550,9 +676,16 @@ it.effect("answers a page's ask only with the whole question the notification sh
         text,
       });
     }
-    const reply = { threadId, text: "Yes, approve", askId, askText: staging };
+    // Both notifications had the thread's one place, and so one reply id.
+    const reply = {
+      threadId,
+      replyId: "thread-notification",
+      text: "Yes, approve",
+      askId: `alert:ask:${askId}`,
+      askText: staging,
+    };
 
-    assert.deepEqual(yield* control.reply({ ...reply, replyId: "reply-old-line" }), {
+    assert.deepEqual(yield* control.reply(reply), {
       outcome: "sent",
       olderAsk: true,
     });
@@ -564,11 +697,7 @@ it.effect("answers a page's ask only with the whole question the notification sh
       [[askId, "open"]],
     );
     // The line it shows now answers it.
-    yield* control.reply({
-      ...reply,
-      replyId: "reply-new-line",
-      askText: production,
-    });
+    yield* control.reply({ ...reply, askText: production });
     assert.deepEqual(
       (yield* projection(threadId)).thread.asks?.map((ask) => [ask.id, ask.status]),
       [[askId, "answered"]],

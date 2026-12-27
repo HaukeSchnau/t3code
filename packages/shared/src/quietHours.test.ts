@@ -1,9 +1,8 @@
-import { DEFAULT_QUIET_HOURS } from "@t3tools/contracts/quietHours";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { isQuietAt, quietHoursEndBefore, quietHoursStartAfter } from "./quietHours.ts";
 
-const BERLIN = "Europe/Berlin";
+const BERLIN = { enabled: true, timeZone: "Europe/Berlin" };
 const MINUTE = 60_000;
 
 describe("quiet hours", () => {
@@ -14,21 +13,14 @@ describe("quiet hours", () => {
   ])("run from 22:00 to 08:00 on the wall clock the night %s", (_, starts, ends) => {
     const start = Date.parse(starts);
     const end = Date.parse(ends);
-    expect(isQuietAt(DEFAULT_QUIET_HOURS, start - MINUTE, BERLIN)).toBe(false);
-    expect(isQuietAt(DEFAULT_QUIET_HOURS, start, BERLIN)).toBe(true);
-    expect(isQuietAt(DEFAULT_QUIET_HOURS, end - MINUTE, BERLIN)).toBe(true);
-    expect(isQuietAt(DEFAULT_QUIET_HOURS, end, BERLIN)).toBe(false);
+    expect(isQuietAt(BERLIN, start - MINUTE)).toBe(false);
+    expect(isQuietAt(BERLIN, start)).toBe(true);
+    expect(isQuietAt(BERLIN, end - MINUTE)).toBe(true);
+    expect(isQuietAt(BERLIN, end)).toBe(false);
     for (const at of [end, end + 13 * 60 * MINUTE + 30_000]) {
-      expect(quietHoursEndBefore(DEFAULT_QUIET_HOURS, at, BERLIN)).toBe(end);
+      expect(quietHoursEndBefore(BERLIN, at)).toBe(end);
     }
-    expect(quietHoursStartAfter(DEFAULT_QUIET_HOURS, start - MINUTE / 2, BERLIN)).toBe(start);
-    // Across the change itself.
-    const early = { ...DEFAULT_QUIET_HOURS, end: "01:00" };
-    const oneOClock = start + 3 * 60 * MINUTE;
-    expect(quietHoursEndBefore(early, end, BERLIN)).toBe(oneOClock);
-    expect(quietHoursStartAfter(DEFAULT_QUIET_HOURS, oneOClock, BERLIN)).toBe(
-      end + 14 * 60 * MINUTE,
-    );
+    expect(quietHoursStartAfter(BERLIN, start - MINUTE / 2)).toBe(start);
   });
 
   it("follow a machine that travels while the app runs", () => {
@@ -36,10 +28,10 @@ describe("quiet hours", () => {
     const zone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
     const inZone = (timeZone: string) => {
       zone.mockReturnValue({ timeZone } as Intl.ResolvedDateTimeFormatOptions);
-      return isQuietAt(DEFAULT_QUIET_HOURS, at);
+      return isQuietAt({ enabled: true }, at);
     };
     try {
-      expect([inZone(BERLIN), inZone("Asia/Tokyo"), inZone("America/New_York")]).toEqual([
+      expect([inZone("Europe/Berlin"), inZone("Asia/Tokyo"), inZone("America/New_York")]).toEqual([
         true,
         false,
         false,

@@ -10,7 +10,13 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { type ThreadAsk, threadAskLine, type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
-import { needWaitsSince, olderQuestionsAt, REMINDER_AFTER_MS } from "@t3tools/shared/needsYouAge";
+import {
+  isOlderNeed,
+  needWaitsSince,
+  olderQuestionsAt,
+  REMINDER_AFTER_MS,
+} from "@t3tools/shared/needsYouAge";
+import { guestNeedId, type NightSummary, type WaitingNeed } from "@t3tools/shared/nightSummary";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
@@ -24,8 +30,6 @@ import type { NewSubject } from "./NeedsYouLedger.ts";
 export const NEEDS_YOU_ALERT_WINDOW_MS = 10 * 60_000;
 /** A reminder due longer ago than this, such as after a long outage, no longer goes out. */
 const REMINDER_LATEST_MS = 24 * 60 * 60_000;
-/** Threads the morning summary names before it counts the rest. */
-const SUMMARY_TITLES = 3;
 /** Opens Needs you in the app; one that does not know it opens the alert's thread. */
 const NEEDS_YOU_DEEP_LINK = "/triage";
 const MAX_ANCESTOR_HOPS = 16;
@@ -138,19 +142,14 @@ export function childNeedsYouRequests(
   return requests;
 }
 
-export interface NeedsYouNeed {
-  readonly kind: "approval" | "input";
-  readonly text: string;
-}
-
 /**
  * What a listed thread needs from the user by the clients' `threadNeedsYou` rule: its own
- * request, then a child thread's, a guest's message, and the oldest ask.
+ * request, then a child thread's oldest, a guest's message, or an ask.
  */
 export function shellNeed(
   shell: Shell,
   childRequests: ReadonlyArray<NeedsYouRequest> = [],
-): NeedsYouNeed | null {
+): NeedsYouRequest["kind"] | null {
   if (!isOpen(shell) || !isTopLevel(shell)) return null;
   const request =
     ownNeedsYouRequest(shell) ??
@@ -158,43 +157,71 @@ export function shellNeed(
       (oldest, child) => (oldest === null || child.createdAt < oldest.createdAt ? child : oldest),
       null,
     );
-  if (request !== null) {
-    const card = shell.pendingRuntimeRequest?.card !== undefined;
-    return {
-      kind: request.kind,
-      text: card ? "Request" : request.kind === "input" ? "Question" : "Approval needed",
-    };
-  }
-  if ((shell.pendingGuestMessageCount ?? 0) > 0) {
-    return { kind: "input", text: "Guest message" };
-  }
-  const oldest = (shell.openAsks ?? []).reduce<ThreadOpenAsk | null>(
-    (current, ask) =>
-      current === null || Date.parse(ask.raisedAt) < Date.parse(current.raisedAt) ? ask : current,
-    null,
-  );
-  return oldest === null ? null : { kind: "input", text: oldest.text };
+  if (request !== null) return request.kind;
+  const waits = (shell.pendingGuestMessageCount ?? 0) > 0 || (shell.openAsks ?? []).length > 0;
+  return waits ? "input" : null;
 }
 
-/** When each need of a listed thread started, or its snooze ended. */
-export function needStarts(
+const requestText = (kind: NeedsYouRequest["kind"]) =>
+  kind === "input" ? "Question" : "Approval needed";
+
+/**
+ * Each need of a listed thread that still alerts, for the summary after a night, with when it
+ * started or its snooze ended. A guest's message stands for all of them, as in the shell.
+ */
+export function waitingNeeds(
   shell: Shell,
   childRequests: ReadonlyArray<NeedsYouRequest>,
-): ReadonlyArray<number> {
+  nowMs: number,
+): ReadonlyArray<WaitingNeed> {
+  const request = ownNeedsYouRequest(shell);
+  const guestAt =
+    (shell.pendingGuestMessageCount ?? 0) > 0 ? millis(shell.pendingGuestMessageAt) : null;
   const own = [
-    ownNeedsYouRequest(shell)?.createdAt,
-    (shell.pendingGuestMessageCount ?? 0) > 0 ? millis(shell.pendingGuestMessageAt) : null,
-    ...(shell.openAsks ?? []).map((ask) => millis(ask.raisedAt)),
-  ].flatMap((since) => (since == null ? [] : [needWaitsSince(since, shell)]));
-  // A child's request shows through its parent's snooze.
-  return [...own, ...childRequests.map((request) => request.createdAt)];
+    ...(request === null
+      ? []
+      : [
+          {
+            id: `request:${request.id}`,
+            since: request.createdAt,
+            text: isCard(shell, request.id)
+              ? "Request"
+              : (shell.pendingRuntimeRequest?.question?.text ?? requestText(request.kind)),
+          },
+        ]),
+    ...(guestAt === null
+      ? []
+      : [{ id: guestNeedId(guestAt), since: guestAt, text: "Guest message" }]),
+    ...(shell.openAsks ?? []).map((ask) => ({
+      id: `ask:${ask.id}`,
+      since: Date.parse(ask.raisedAt),
+      text: threadAskLine(ask.text),
+    })),
+  ].map((need) => ({
+    ...need,
+    // One without a readable time waits as if it had just started.
+    since: Number.isFinite(need.since) ? needWaitsSince(need.since, shell) : nowMs,
+  }));
+  return [
+    ...own,
+    // A child's request shows through its parent's snooze.
+    ...childRequests.map(({ id, kind, createdAt }) => ({
+      id: `request:${id}`,
+      since: createdAt,
+      text: requestText(kind),
+    })),
+  ].filter(({ since }) => !isOlderNeed(since, nowMs));
 }
+
+/** Whether the request is a secret or link card, which only the app can answer. */
+export const isCard = (shell: Pick<Shell, "pendingRuntimeRequest">, requestId: string) =>
+  shell.pendingRuntimeRequest?.id === requestId && shell.pendingRuntimeRequest.card !== undefined;
 
 export interface NeedsYouThread {
   readonly shell: Shell;
   /** Requests of its subagents and side chats, which it answers for. */
   readonly childRequests: ReadonlyArray<NeedsYouRequest>;
-  readonly need: NeedsYouNeed | null;
+  readonly need: NeedsYouRequest["kind"] | null;
   readonly snoozed: boolean;
   /** It waits only on questions a week old: in the lists' "Older" group, and not counted. */
   readonly older: boolean;
@@ -224,16 +251,15 @@ function shellIsOlder(
 export function othersWaiting(
   subjectId: string,
   { shell, childRequests }: Pick<NeedsYouThread, "shell" | "childRequests">,
+  nowMs: number,
 ): number {
   const needId = subjectId.replace(/^remind:/, "");
-  const own = ownNeedsYouRequest(shell);
-  const waiting = [
-    ...(shell.openAsks ?? []).map((ask) => `ask:${ask.id}`),
-    ...(own === null ? [] : [`request:${own.id}`]),
-    ...childRequests.map((request) => `request:${request.id}`),
-  ].filter((id) => id !== needId).length;
   const guests = shell.pendingGuestMessageCount ?? 0;
-  return waiting + (needId.startsWith("guest:") ? Math.max(0, guests - 1) : guests);
+  const waiting = waitingNeeds(shell, childRequests, nowMs).reduce(
+    (count, { id }) => count + (id === needId ? 0 : id.startsWith("guest@") ? guests : 1),
+    0,
+  );
+  return needId.startsWith("guest:") ? Math.max(0, waiting - 1) : waiting;
 }
 
 /** The part of an alert that says the thread waits on more than the alert shows. */
@@ -279,43 +305,19 @@ export function reminderDueAt(
   return needWaitsSince(since, shell) + REMINDER_AFTER_MS;
 }
 
-/**
- * What still waits once a device's quiet hours ended, or null when nothing does. One thread is
- * named with what it needs and opens on a tap; several are listed, the one waiting longest first,
- * and open Needs you.
- */
-export function needsYouSummary(
-  threads: ReadonlyArray<WaitingThread>,
+/** The push of the summary after a night. It opens the one thread it names, or Needs you. */
+export function summaryPush(
+  { threads, body }: NightSummary<WaitingThread>,
   ownEnvironmentId: EnvironmentId,
 ) {
-  // One whose start a linked server does not say comes last.
-  const since = ({ needs }: WaitingThread) => Math.min(...needs);
-  const [first, ...rest] = threads.toSorted((left, right) => {
-    const [a, b] = [since(left), since(right)];
-    return a === b ? 0 : a - b;
-  });
-  if (first === undefined) return null;
-  const environmentId = first.environmentId ?? ownEnvironmentId;
-  const place = { environmentId, threadId: first.id };
-  if (rest.length === 0) {
-    return {
-      ...place,
-      title: "1 thread needs you",
-      body: first.title ? `${first.title}: ${threadAskLine(first.text ?? "")}` : "Open it to see.",
-      deepLink: threadDeepLink(environmentId, first.id),
-    };
-  }
-  const titles = [first, ...rest].flatMap(({ title }) => (title ? [title] : []));
-  const named = titles.slice(0, SUMMARY_TITLES);
-  const more = threads.length - named.length;
+  const [{ id: threadId, environmentId = ownEnvironmentId }] = threads;
+  const one = threads.length === 1;
   return {
-    ...place,
-    title: `${threads.length} threads need you`,
-    body: [
-      ...named,
-      ...(more > 0 ? [named.length > 0 ? `and ${more} more` : "Open to see."] : []),
-    ].join("\n"),
-    deepLink: NEEDS_YOU_DEEP_LINK,
+    environmentId,
+    threadId,
+    title: one ? "1 thread needs you" : `${threads.length} threads need you`,
+    body,
+    deepLink: one ? threadDeepLink(environmentId, threadId) : NEEDS_YOU_DEEP_LINK,
   };
 }
 
@@ -400,6 +402,10 @@ export function subjectVerdict(
 ): "alert" | "hold" | "drop" {
   const { shell } = state;
   if (shell === null || !isOpen(shell)) return "drop";
+  if (subject.source !== "run") {
+    const start = subject.source === "reminder" ? subject.at - REMINDER_AFTER_MS : subject.at;
+    if (isOlderNeed(needWaitsSince(start, shell), nowMs)) return "drop";
+  }
   // A child's request wakes a snoozed parent, as it does in the lists.
   const snoozed = !state.childWaits && !failureWakes(subject, shell) && isSnoozed(shell, nowMs);
   if (subject.source === "reminder") {

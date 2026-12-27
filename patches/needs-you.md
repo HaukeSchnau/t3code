@@ -470,7 +470,9 @@ declare what they need, and nothing reads their messages for questions.
   collapse id (`thread:<thread id>`) and web notification tag, also from the host a thread moved to.
   It shows the newest alert and says how much more waits in the thread (`othersWaiting`), since an
   ask it no longer shows still waits. Each new alert sounds. An older alert of a thread waits while a
-  newer one that still stands has or takes that place on the device (`nextDelivery`), so a burst sends its newest alone and a retry never puts an old alert over a new one. When the newest need ends, the newest one still open takes the place again: with a sound if the device never got it, silently if it did (the ledger publishes it once more, which also tells browsers). An ask that takes a failure's place is quiet on a device whose APNs
+  newer one that still stands has or takes that place on the device (`nextDelivery`), so a burst sends its newest alone and a retry never puts an old alert over a new one. An alert that was
+  replaced does not come back when the newer one ends: what it was about stays in Needs you, in the count and
+  in the next summary. One the device never got is still owed, and goes out then. An ask that takes a failure's place is quiet on a device whose APNs
   accepted that failure. When a
   need ends (an ask answered or dismissed, a request resolved), its deliveries that have not gone
   out are cancelled. When APNs does not answer or no longer knows the push token, the delivery counts as failed and goes out again a minute later, to the token the device has then: a missed "your turn" costs more than a second buzz, and
@@ -489,46 +491,55 @@ declare what they need, and nothing reads their messages for questions.
   opened again, also when the service reads the answer and the cancellation together, with or
   without the raise. Needs that were open before the first start do not remind.
 - **A need is owed to a device until a notification that names it was accepted.** Needs are asks,
-  requests and guests' messages; what is owed is never stored as sent or not sent, but read each
-  time from what waits now and what the device was told. So an outage, a restart or a new push
-  token delays a need and never loses it, and one answered meanwhile is owed no more. A Done or a
+  requests and guests' messages. Being told is a property of each need, never of its thread: an old
+  question that was told says nothing about a new one beside it. What was accepted counts as told in memory at
+  once, whatever the disk says, and is saved when the disk takes it (`NeedsYouLedger.settle`, `learn`
+  in `LocalAgentAwareness`), so a full disk repeats no sound. A Done or a
   failure is news, not a need: it alerts within its ten minutes or not at all.
   - By day each need goes out as its own alert, as above, and is tried again each minute until APNs
     took it, however long that lasts. Its delivery belongs to the device, not to the push token.
   - In a device's quiet hours nothing goes out. What waits when they end is owed again, also what
-    alerted before them, and goes out as one summary, the first notification after them. Naming a
-    thread in it settles all the thread needed by then: no alert of its own follows, and no reminder
-    for what began before the end. A summary APNs did not take is sent a minute later, also hours after the end.
+    alerted before them, and goes out as one summary, the first notification after them. No alert of its own
+    follows for what it named, and no reminder for what began before the end. A summary APNs did not
+    take is sent a minute later, also hours after the end.
+  - The summary has a line for each need, `<thread>: <what it asks>`: those still owed first, the
+    newest of them on top. Only a need with a line counts as told. A push holds about 2,800 bytes of
+    lines (some 30 needs); what does not fit stays owed and leads the summary a minute later.
   - A need from the night that appears later, such as when a sleeping linked server answers again,
     is owed too: the same notification (`summary:<environment id>`, or the browser's tag) goes out
     again with all that waits. Without such an addition it is not sent again, so each send sounds.
-  - What starts after the end alerts on its own. A summary that is late names it as well, since it
-    lists what the badge counts, but never goes out because of it.
-- Quiet hours, 22:00 to 08:00 unless the user changes or switches them off, belong to a device and
-  run on its own clock: the phone sends them with its time zone when it registers (`quietHours` in
-  the registration's preferences), and again when either changed or a server that took them before it
-  knew of them says it does now (the `quietHours` capability). A browser keeps them in its client
-  settings and asks for its time zone each time. An app from before them gets the default on the
-  server's clock, and a browser from before them gets no subjects during the default on the server's
+  - What starts after the end alerts on its own. A summary that is late names it as well, but never
+    goes out because of it.
+  - A need that has waited for 7 days takes no part in alerts, reminders and summaries. An approval, a card or a
+    guest's message that old stays in Needs you and in the count, since only questions move to Older.
+- Quiet hours are 22:00 to 08:00 on a device's own clock, on or off, on by default. The phone sends
+  the switch with its time zone when it registers (`quietHours` in
+  the registration's preferences). It remembers what each server accepted, and sends it again
+  when they connect while that differs, also to a server that took it before it
+  knew of quiet hours and says it does now (the `quietHours` capability). A server that sleeps while the phone travels
+  keeps the old zone until they connect. A browser keeps the switch in its client
+  settings and asks for its time zone each time. An app from before them gets them on the
+  server's clock, and a browser from before them gets no subjects during them on the server's
   clock, since it would sound. Approvals, failures, Dones and reminders are silent too, though a
   focused tab still shows its toasts. An alert sent before they start expires at APNs when they do;
   the summary covers one that never arrived. "Alerts are stuck" is asked again each minute and goes
   out once they end, if alerts are still stuck. All of it reads the wall clock, so a clock change
   needs no rule of its own.
-- The device's night (`NightRecord`) is all that is kept for this: its hours and since when it keeps
-  them, when the night before a change of them ended, and what the last summary named, per thread
-  the start of its newest need. Switching quiet hours off, or landing in a zone where it is day, ends
+- The device's night (`NightRecord`) is all that is kept for this: its switch and zone and since when it keeps
+  them, when the night before a change of them ended, and which needs were told since the last end.
+  Switching quiet hours off, or landing in a zone where it is day, ends
   the night at that moment. Hours only end nights that began to count after they were set, so a new
   phone, the first start of this version, or switching them on at noon sums up nothing. The server
   keeps it beside the registration, a browser in `localStorage`, both in the same shape and by the
   same rules (`packages/shared/src/nightSummary.ts`).
-- The summary covers the threads the count covers, from the same read: with one it names the thread
-  and its need and opens it, with several it lists the three waiting longest and opens Needs you
-  without the list's filters, since it counted without them. Only the server that sets the count
-  sends it: a `sum` server names the linked servers' threads (`threads` in `PeerLinkNeedsYouThreads`;
-  one from a server before it is counted, but owed by that server) and a `none` server sends none
-  and leaves its night to the `sum` server. So the fleet sends one. Servers that set no
-  `T3CODE_APP_ICON_BADGE` don't know of each other and each send their own.
+- The summary covers the threads the count covers, from the same read. When it names one thread it
+  opens it, else it opens Needs you without the list's filters, since it counted without them.
+- **A server leaves its needs to another only when that one says it reaches this very device.** A
+  `sum` server names the devices it can push to when it reads a linked server's threads
+  (`PEER_LINK_REACHES_DEVICES_HEADER`). The linked server then counts what it hands over after a night as told, and the `sum` server owes it. Without such a read for five minutes that it was awake, it
+  sends its own summary: the `sum` server is down, or the phone is not registered there. So the fleet sends one. A `sum` server that is down across 08:00
+  for longer than that repeats those needs once it is back. Servers no `sum` server reads
+  don't know of each other and each send their own. One from before this change is counted, and alerts for itself.
 - Web and desktop present the same subjects. Each environment streams the subjects it published or
   resolved in the last ten minutes (`needsYou.subscribe`); a failed read of them is retried,
   never sent as none. A browser presents each subject at most
@@ -671,7 +682,8 @@ Fork-owned files:
   asks, and `isUserReply`, a user turn with text, an attachment or context.
 - `apps/web/src/state/htmlRenderOpenRequest.ts`: lets the ask line open a page's full-screen
   dialog, which the page's frame owns with the bridge the page answers through.
-- `packages/shared/src/nightSummary.ts`: what a device is owed after its night, for server and browser.
+- `packages/shared/src/nightSummary.ts`: what a device is owed after its night, need by need, and the
+  summary's lines, for server and browser.
 - `packages/contracts/src/quietHours.ts` and `packages/shared/src/quietHours.ts`: the setting and
   its wall-clock rules. `packages/shared/src/needsYouAge.ts`: when a question becomes "Older".
 - `apps/server/src/agentAwareness/NeedsYouNotifications.ts`: the event consumer that records
@@ -1123,7 +1135,7 @@ dismiss paths.
   on its parent; a failed delivery not retried once the need ended, also a guest's message sent
   before the service read it while another waits; start retried until the
   cursor is seeded; nothing for the past on a deploy; a restart between recording and sending,
-  and one before the cursor moved; reminders after a restart, a snooze and a wake; a silent night with one summary at its end, across a restart at 07:59; the summary owed through an APNs outage, a server down until 11:00, a new push token and quiet hours switched off early; one that changes when a linked server adds to it; a need named once around 08:00; a need owed by day past ten minutes; the older need back in its thread's place, with or without a sound; a second ask in the thread's one place;
+  and one before the cursor moved; reminders after a restart, a snooze and a wake; a silent night with one summary at its end, across a restart at 07:59; the summary owed through an APNs outage, a server down until 11:00, a new push token and quiet hours switched off early; one that changes when a linked server adds to it; a need named once around 08:00; a need owed by day past ten minutes; a replaced alert that stays away once the newer one ends, and one never sent that then goes out; a week-old question that hides no new one beside it; a full disk that repeats no alert and holds none back; a second ask in the thread's one place;
   the count before alerts and never waiting on APNs; archive and unarchive; a failed batch, stream
   or return stamp read again from the cursor; a page ask covering its run's Done; a run that ends
   again under its id; a reopened ask reminding, also when its answer and cancellation, or its
@@ -1150,7 +1162,7 @@ dismiss paths.
   the tab's thread shows it open, a failure on a snoozed
   thread, resolved subjects, also when the resolution, the thread's load and a snapshot without
   the subject queue behind the claims, a waiting subject a snapshot leaves out, archive and
-  unarchive, a night without a sound, its summary owed until the browser showed it, changed by a late server and opened past the list's filter, an older need back without a sound, a thread's notification kept when an
+  unarchive, a night without a sound, its summary owed until the browser showed it, changed by a late server, shown once while storage is full and opened past the list's filter, a thread's notification kept when an
   earlier alert ends, a reminder and an alert the browser refused left to a tab
   that can present them, or shown as a toast in a focused one), `LocalAgentAwareness.test.ts`
   (rows never alert, a push token that changed while a Live Activity registered, a refused end sent

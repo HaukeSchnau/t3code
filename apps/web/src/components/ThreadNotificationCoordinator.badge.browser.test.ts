@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
   onlyWhenNeeded: false,
-  quietHours: { enabled: false, start: "22:00", end: "08:00" },
+  quietHours: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -326,7 +326,7 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.onlyWhenNeeded = false;
-  state.quietHours = { enabled: false, start: "22:00", end: "08:00" };
+  state.quietHours = false;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
@@ -693,21 +693,20 @@ it("archiving and unarchiving a thread presents nothing again, and an archived t
 });
 
 /**
- * A browser with sound on whose quiet hours run from 05:00 to 07:30, on its own clock, at 07:06.
+ * A browser with sound on, in its quiet hours at 07:36 on its own clock.
  * Two threads have waited since the night. `until` runs each minute up to a time.
  */
 function setupNight() {
   const stack = new AsyncDisposableStack();
   const app = stack.use(setup());
-  const at = (time: string) => new Date(`2026-09-13T${time}Z`);
-  let now = at("07:06:00").getTime();
+  const at = (time: string) => new Date(`2026-09-13T${time}`);
+  let now = at("07:36:00").getTime();
   stack.use(fakeTimers({ now }));
-  const clock = (time: string) => at(time).toTimeString().slice(0, 5);
-  state.quietHours = { enabled: true, start: clock("05:00"), end: clock("07:30") };
+  state.quietHours = true;
   state.mode = "notifications-and-sound";
   const waits = (id: string, since: string) =>
     listed(id, { hasPendingApprovals: true }, DateTime.makeUnsafe(at(since)));
-  const night = [waits("first", "05:10:00"), waits("later", "07:05:00")];
+  const night = [waits("first", "05:40:00"), waits("later", "07:35:00")];
   registry.set(listedShellsAtom, night);
   return {
     ...app,
@@ -726,17 +725,17 @@ function setupNight() {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
-const TWO = "2 threads need you: Thread first\nThread later";
+const TWO = "2 threads need you: Thread later: Approval\nThread first: Approval";
 
 it("stays silent in the quiet hours, then says once what still waits, and opens all it named", async () => {
   await using app = setupNight();
   app.start();
   app.start();
   await publish("one", subject("request:q", 1));
-  await app.until("07:29:00");
+  await app.until("07:59:00");
   expect(app.shown()).toEqual([]);
   expect(state.sound).not.toHaveBeenCalled();
-  await app.until("07:40:00");
+  await app.until("08:10:00");
   expect(app.shown()).toEqual([TWO]);
   expect(state.sound).toHaveBeenCalledOnce();
   // The first was answered since, and a filter hides the other from the list.
@@ -750,28 +749,29 @@ it("stays silent in the quiet hours, then says once what still waits, and opens 
 it("owes the summary until the browser showed it, and changes it when a server adds to it", async () => {
   await using app = setupNight();
   app.start();
-  await app.until("07:20:00");
+  await app.until("07:50:00");
   // No server answers at the end of the night, then the browser refuses the notification.
   state.shells.set("one", { status: "connecting", snapshot: Option.none() });
   state.shells.set("two", { status: "connecting", snapshot: Option.none() });
-  await app.until("08:20:00");
+  await app.until("08:50:00");
   expect(app.shown()).toEqual([]);
   TestNotification.rejectNext = true;
   state.shells.set("one", shell());
-  await app.until("08:22:00");
+  await app.until("08:52:00");
   expect(app.shown()).toEqual([TWO]);
   // Another server connects with one from the night. What started since alerted on its own.
-  registry.set(listedShellsAtom, [...app.night, app.waits("third", "07:10:00")]);
-  await app.until("08:30:00");
+  registry.set(listedShellsAtom, [...app.night, app.waits("third", "07:40:00")]);
+  await app.until("09:00:00");
   registry.set(listedShellsAtom, [
     ...app.night,
-    app.waits("third", "07:10:00"),
-    app.waits("fresh", "08:29:00"),
+    app.waits("third", "07:40:00"),
+    app.waits("fresh", "08:59:00"),
   ]);
-  await app.until("08:40:00");
+  await app.until("09:10:00");
   expect(app.shown()).toEqual([
     TWO,
-    "3 threads need you: Thread first\nThread later\nThread third",
+    // What it adds comes first.
+    "3 threads need you: Thread third: Approval\nThread later: Approval\nThread first: Approval",
   ]);
   expect(new Set(TestNotification.sent.map(({ tag }) => tag)).size).toBe(1);
 });
@@ -779,16 +779,40 @@ it("owes the summary until the browser showed it, and changes it when a server a
 it("names what starts right after the night once, in the summary, and switching off ends it", async () => {
   await using app = setupNight();
   app.start();
-  await app.until("07:15:00");
-  state.quietHours = { ...state.quietHours, enabled: false };
+  await app.until("07:45:00");
+  state.quietHours = false;
   app.changeSettings();
-  registry.set(listedShellsAtom, [...app.night, app.waits("thread", "07:15:10")]);
-  vi.setSystemTime(app.at("07:15:10"));
-  const startedAt = app.at("07:15:10").toISOString();
-  await publish("one", subject("request:q", 1, { at: startedAt, publishedAt: startedAt }));
-  await app.until("07:40:00");
-  expect(app.shown()).toEqual(["3 threads need you: Thread first\nThread later\nThread thread"]);
+  const fresh = app.waits("thread", "07:45:10");
+  registry.set(listedShellsAtom, [...app.night, fresh]);
+  const request = `request:${fresh.source.pendingRuntimeRequest!.id}`;
+  vi.setSystemTime(app.at("07:45:10"));
+  const startedAt = app.at("07:45:10").toISOString();
+  await publish("one", subject(request, 1, { at: startedAt, publishedAt: startedAt }));
+  await app.until("08:10:00");
+  expect(app.shown()).toEqual([
+    "3 threads need you: Thread later: Approval\nThread first: Approval\nThread thread: Approval",
+  ]);
   expect(state.sound).toHaveBeenCalledOnce();
+});
+
+it("shows the summary once while the browser cannot save that it did", async () => {
+  await using app = setupNight();
+  app.start();
+  await app.until("07:50:00");
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    await app.until("08:06:00");
+    expect(app.shown()).toEqual([TWO]);
+  } finally {
+    full.mockRestore();
+  }
+  // Saved once it can be, so another tab does not show it either.
+  await app.until("08:08:00");
+  app.start();
+  await app.until("08:12:00");
+  expect(app.shown()).toEqual([TWO]);
 });
 
 it("changes a thread's one notification, and keeps it when an earlier alert ends", async () => {
@@ -804,25 +828,6 @@ it("changes a thread's one notification, and keeps it when an earlier alert ends
   expect(second!.tag).toBe(first!.tag);
   await publish("one", subject("request:q", 3, { resolved: true }));
   expect(second!.close).not.toHaveBeenCalled();
-});
-
-it("shows a thread's older need again, silently, when the one in its place ends", async () => {
-  await using app = setup();
-  state.mode = "notifications-and-sound";
-  app.start();
-  const older = subject("ask:r-one", 1, { source: "ask" });
-  const newer = subject("ask:r-two", 2, { source: "ask" });
-  await publish("one", older, newer);
-  expect(state.sound).toHaveBeenCalledTimes(2);
-  // The server publishes the older one again as the newer ends.
-  await publish("one", { ...newer, version: 3, resolved: true }, { ...older, version: 4 });
-  const [, second, back] = TestNotification.sent;
-  expect(second!.close).toHaveBeenCalled();
-  expect(back?.tag).toBe(second!.tag);
-  expect(state.sound).toHaveBeenCalledTimes(2);
-  // A browser that shows neither stays as it is.
-  await publish("one", { ...older, version: 5 });
-  expect(TestNotification.sent).toHaveLength(3);
 });
 
 it("leaves a reminder, or an alert the browser would not show, to a tab that can present it, such as this one once focused, or a toast", async () => {

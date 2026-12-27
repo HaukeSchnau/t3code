@@ -340,6 +340,42 @@ describe("accountless agent awareness registration", () => {
     expect(environment.registerDevice).toHaveBeenCalledTimes(2);
   });
 
+  it("tells a server that slept while the phone travelled its new time zone once they connect", async () => {
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
+    const travelTo = (timeZone: string) =>
+      zone.mockReturnValue({ timeZone } as Intl.ResolvedDateTimeFormatOptions);
+    let asleep = false;
+    const environment = fleet("sum", "worker");
+    vi.mocked(environment.registerDevice).mockImplementation((environmentId) =>
+      asleep && environmentId === "worker"
+        ? Promise.reject(new Error("It sleeps."))
+        : Promise.resolve({ accepted: true as const, deliveryConfigured: true }),
+    );
+    const reconnect = async () => {
+      retryAgentAwarenessRegistration();
+      await runtime.runPromiseExit(updateAgentAwarenessRegistrationPreferences({}));
+      return vi
+        .mocked(environment.registerDevice)
+        .mock.calls.splice(0)
+        .map(([id, input]) => [id, input.preferences.quietHours?.timeZone]);
+    };
+    try {
+      travelTo("Europe/Berlin");
+      setAgentAwarenessEnvironmentTransport(environment);
+      await reconnect();
+      asleep = true;
+      travelTo("America/Los_Angeles");
+      expect(new Set((await reconnect()).map(([, sent]) => sent))).toEqual(
+        new Set(["America/Los_Angeles"]),
+      );
+      asleep = false;
+      expect(await reconnect()).toEqual([["worker", "America/Los_Angeles"]]);
+      expect(await reconnect()).toEqual([]);
+    } finally {
+      zone.mockRestore();
+    }
+  });
+
   it("registers with a server that connects while another one's registration is under way", async () => {
     let awake = false;
     let answerB!: () => void;

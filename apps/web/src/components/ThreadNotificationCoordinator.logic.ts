@@ -126,11 +126,14 @@ const decodeNight = Schema.decodeUnknownOption(Schema.fromJsonString(NightRecord
 export const readNight = (storage: Pick<Storage, "getItem"> | null): NightRecord | undefined =>
   Option.getOrUndefined(decodeNight(storage?.getItem(NIGHT_STORAGE_KEY)));
 
-export function writeNight(storage: Pick<Storage, "setItem"> | null, night: NightRecord): void {
+/** Whether it was saved, for this browser's other tabs and the next page. */
+export function writeNight(storage: Pick<Storage, "setItem"> | null, night: NightRecord): boolean {
+  if (storage === null) return false;
   try {
-    storage?.setItem(NIGHT_STORAGE_KEY, JSON.stringify(night));
+    storage.setItem(NIGHT_STORAGE_KEY, JSON.stringify(night));
+    return true;
   } catch {
-    // As with claims: a summary shown twice beats one never shown.
+    return false;
   }
 }
 

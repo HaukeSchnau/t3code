@@ -38,8 +38,11 @@ type Peer =
       readonly threads?: ReadonlyArray<{
         readonly id: string;
         readonly title: string;
-        readonly text: string;
-        readonly needs: ReadonlyArray<number>;
+        readonly needs: ReadonlyArray<{
+          readonly id: string;
+          readonly since: number;
+          readonly text: string;
+        }>;
       }>;
       readonly appIconBadge?: AppIconBadge;
       readonly status?: number;
@@ -52,7 +55,11 @@ const makePeers = Effect.gen(function* () {
   const peers = yield* Ref.make<Readonly<Record<string, Peer>>>({});
   const resolveOptions = yield* Ref.make<ReadonlyArray<boolean | undefined>>([]);
   const requests = yield* Ref.make<
-    ReadonlyArray<{ readonly connection: string | undefined; readonly redirect: unknown }>
+    ReadonlyArray<{
+      readonly connection: string | undefined;
+      readonly redirect: unknown;
+      readonly reaches: string | undefined;
+    }>
   >([]);
   const renewals = yield* Ref.make<ReadonlyArray<string>>([]);
   const links = PeerLinks.PeerLinks.of({
@@ -94,6 +101,7 @@ const makePeers = Effect.gen(function* () {
         {
           connection: request.headers.connection,
           redirect: Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit)?.redirect,
+          reaches: request.headers["t3-reaches-devices"],
         },
       ]);
       const host = new URL(request.url).hostname.replace(/\.test$/, "");
@@ -131,7 +139,7 @@ const sumServer = (secrets: ServerSecretStore.ServerSecretStore["Service"]) =>
       ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_APP_ICON_BADGE: "sum" } })),
     ),
     Effect.tap((awareness) =>
-      awareness.setNeedsYouThreads([{ id: ThreadId.make("own"), needs: [2] }]),
+      awareness.setNeedsYouThreads([{ id: ThreadId.make("own"), title: "Own", needs: [] }]),
     ),
   );
 
@@ -161,7 +169,9 @@ describe("LinkedNeedsYou", () => {
       yield* Ref.set(peers.peers, {
         "srv-1": {
           threadIds: ["a"],
-          threads: [{ id: "a", title: "Fix login", text: "Which one?", needs: [1] }],
+          threads: [
+            { id: "a", title: "Fix login", needs: [{ id: "ask:a", since: 1, text: "Which?" }] },
+          ],
         },
         tower: { threadIds: ["b", "c"] },
       });
@@ -229,11 +239,37 @@ describe("LinkedNeedsYou", () => {
     Effect.gen(function* () {
       const peers = yield* makePeers;
       const secrets = makeMemorySecretStore();
-      const poll = yield* pollWith(peers, yield* sumServer(secrets), secrets);
+      const awareness = yield* sumServer(secrets);
+      const poll = yield* pollWith(peers, awareness, secrets);
       yield* Ref.set(peers.peers, { "srv-1": { threadIds: ["a"] } });
       yield* poll;
       expect(yield* Ref.get(peers.resolveOptions)).toEqual([false, false]);
-      expect(yield* Ref.get(peers.requests)).toEqual([{ connection: "close", redirect: "manual" }]);
+      const read = { connection: "close", redirect: "manual" };
+      expect(yield* Ref.get(peers.requests)).toEqual([{ ...read, reaches: undefined }]);
+
+      // It names the phones it can push to, and no other: the environment tells those itself.
+      const phone = (deviceId: string, pushToken?: string) =>
+        awareness.registerDevice({
+          deviceId,
+          label: "iPhone",
+          platform: "ios",
+          iosMajorVersion: 27,
+          bundleId: "app",
+          apsEnvironment: "sandbox",
+          ...(pushToken === undefined ? {} : { pushToken }),
+          preferences: {
+            liveActivitiesEnabled: false,
+            notificationsEnabled: true,
+            notifyOnApproval: true,
+            notifyOnInput: true,
+            notifyOnCompletion: true,
+            notifyOnFailure: true,
+          },
+        });
+      yield* phone("reached", "token");
+      yield* phone("no-token");
+      yield* poll;
+      expect((yield* Ref.get(peers.requests)).at(-1)).toEqual({ ...read, reaches: "reached" });
     }),
   );
 

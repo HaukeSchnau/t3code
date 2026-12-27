@@ -1,7 +1,10 @@
 import type * as DateTime from "effect/DateTime";
 
-/** A question that waited this long moves to the folded "Older" group and leaves the count. */
-const OLDER_QUESTION_MS = 7 * 24 * 60 * 60_000;
+/**
+ * A need that waited this long takes no part in alerts and summaries. A thread that waits only on
+ * such questions moves to the folded "Older" group and leaves the count.
+ */
+const OLDER_AFTER_MS = 7 * 24 * 60 * 60_000;
 /** A need that still waits this long after it started, or after its snooze, reminds once. */
 export const REMINDER_AFTER_MS = 60 * 60_000;
 
@@ -37,6 +40,10 @@ export function needWaitsSince(since: number, snooze: NeedSnooze): number {
   return start;
 }
 
+/** Whether a need that waits since then, by `needWaitsSince`, is too old to alert. */
+export const isOlderNeed = (waitsSince: number, nowMs: number) =>
+  waitsSince + OLDER_AFTER_MS <= nowMs;
+
 /**
  * When a thread that waits only on these questions becomes one of the "Older": a week after the
  * newest of them. Null when it waits on none, or on one without a readable time. Age closes none.
@@ -51,5 +58,5 @@ export function olderQuestionsAt(
     if (since === null) return null;
     newest = Math.max(newest ?? since, needWaitsSince(since, snooze));
   }
-  return newest === null ? null : newest + OLDER_QUESTION_MS;
+  return newest === null ? null : newest + OLDER_AFTER_MS;
 }

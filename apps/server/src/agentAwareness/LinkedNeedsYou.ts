@@ -2,6 +2,7 @@ import { AppIconBadge } from "@t3tools/contracts/environment";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PEER_LINK_NEEDS_YOU_ROUTE,
+  PEER_LINK_REACHES_DEVICES_HEADER,
   type PeerLinkError,
   PeerLinkNeedsYouThreads,
 } from "@t3tools/contracts/peerLink";
@@ -15,6 +16,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -46,19 +48,17 @@ export const route = HttpRouter.add(
     const session = yield* LinkThreadHttp.admitLinkSession;
     if (HttpServerResponse.isHttpServerResponse(session)) return session;
     const awareness = yield* LocalAgentAwareness.LocalAgentAwareness;
-    const threads = yield* awareness.ownNeedsYouThreads;
+    const { headers } = yield* HttpServerRequest.HttpServerRequest;
+    const threads = yield* awareness.handOver(
+      headers[PEER_LINK_REACHES_DEVICES_HEADER]?.split(",") ?? [],
+    );
     // Not counted yet after a start: the reader keeps what it had.
     if (threads === null) return LinkThreadHttp.refusal(503, "not_counted");
     return LinkThreadHttp.withLinkExpiry(
       HttpServerResponse.jsonUnsafe(
         {
           threadIds: threads.map((thread) => thread.id),
-          threads: threads.map(({ id, title = "", text = "", needs }) => ({
-            id,
-            title,
-            text,
-            needs,
-          })),
+          threads: threads.map(({ id, title, needs }) => ({ id, title, needs })),
         } satisfies PeerLinkNeedsYouThreads,
         { headers: LinkThreadHttp.NO_STORE },
       ),
@@ -100,6 +100,7 @@ export const makePoll = Effect.gen(function* () {
       [...reads].flatMap(([environmentId, entry]) => {
         const known = new Map(entry.threads?.map((thread) => [thread.id, thread]));
         return entry.threadIds.map((id) => ({
+          title: "",
           needs: [],
           ...known.get(id),
           id,
@@ -117,7 +118,10 @@ export const makePoll = Effect.gen(function* () {
   );
 
   /** What the environment says now; `ended` once its link no longer reads it. */
-  const read = Effect.fn("LinkedNeedsYou.read")(function* (environmentId: EnvironmentId) {
+  const read = Effect.fn("LinkedNeedsYou.read")(function* (
+    environmentId: EnvironmentId,
+    reachable: ReadonlyArray<string>,
+  ) {
     const resolved = yield* links.resolve(environmentId, { keepAlive: false }).pipe(Effect.result);
     if (resolved._tag === "Failure") {
       return accessEnded(resolved.failure) ? ("ended" as const) : ("unknown" as const);
@@ -134,6 +138,9 @@ export const makePoll = Effect.gen(function* () {
             // A machine that suspends when idle, such as the fleet's tower, counts an open
             // connection as activity; a socket kept alive after each read would hold it awake.
             connection: "close",
+            ...(reachable.length === 0
+              ? {}
+              : { [PEER_LINK_REACHES_DEVICES_HEADER]: reachable.join(",") }),
           }),
         ),
       )
@@ -153,6 +160,7 @@ export const makePoll = Effect.gen(function* () {
 
   return Effect.gen(function* () {
     const linked = links.disabled === undefined ? yield* links.stored : [];
+    const reachable = yield* awareness.reachableDevices;
     const before = new Map(reads);
     const current = new Set<string>(linked.map((link) => link.environmentId));
     for (const environmentId of reads.keys()) {
@@ -162,7 +170,7 @@ export const makePoll = Effect.gen(function* () {
     yield* Effect.forEach(
       linked,
       (link) =>
-        read(link.environmentId).pipe(
+        read(link.environmentId, reachable).pipe(
           Effect.orElseSucceed(() => "unknown" as const),
           Effect.tap((outcome) =>
             Effect.sync(() => {

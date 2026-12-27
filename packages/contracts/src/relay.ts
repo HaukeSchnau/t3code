@@ -53,10 +53,8 @@ export const RelayAgentAwarenessPreferences = Schema.Struct({
   notifyOnInput: Schema.Boolean,
   notifyOnCompletion: Schema.Boolean,
   notifyOnFailure: Schema.Boolean,
-  /** On the device's own clock. An app from before them leaves them out and gets the default. */
-  quietHours: Schema.optional(
-    Schema.Struct({ ...QuietHours.fields, timeZone: TrimmedNonEmptyString }),
-  ),
+  /** On the device's own clock. An app from before them leaves them out and gets them switched on. */
+  quietHours: Schema.optional(QuietHours),
 });
 export type RelayAgentAwarenessPreferences = typeof RelayAgentAwarenessPreferences.Type;
 

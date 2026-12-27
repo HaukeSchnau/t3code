@@ -113,24 +113,33 @@ export function makeLiveActivityPayload(input: {
   };
 }
 
-const ALERT_REPLY_PREFIX = "alert:";
+/** Starts what an alert carries for a reply, since alerts name themselves. */
+export const ALERT_REPLY_PREFIX = "alert:";
 
 /** What an alert carries for a reply to send back: which alert it answers. */
 const alertReplyToken = (subjectId: string) => `${ALERT_REPLY_PREFIX}${subjectId}`;
 
 /**
- * What a reply from an alert answers: its ask or its question, or nothing in particular, as from a
- * Done. Notifications from before alerts named themselves carry the bare id of their ask.
+ * What a reply from an alert answers: its ask, its request, or nothing that waits, as from a Done.
+ * Notifications from before alerts named themselves carry the bare id of their ask.
  */
 export function alertReplyTarget(token: string): {
-  readonly kind: "ask" | "request" | "thread";
+  readonly kind: "ask" | "request" | "news";
   readonly id: string;
 } {
   if (!token.startsWith(ALERT_REPLY_PREFIX)) return { kind: "ask", id: token };
-  const [, source, id = ""] =
-    /^(?:remind:)?(ask|request):(.+)$/s.exec(token.slice(ALERT_REPLY_PREFIX.length)) ?? [];
-  return { kind: source === "ask" || source === "request" ? source : "thread", id };
+  const subjectId = token.slice(ALERT_REPLY_PREFIX.length);
+  const [, source, id = ""] = /^(?:remind:)?(ask|request):(.+)$/s.exec(subjectId) ?? [];
+  return source === "ask" || source === "request"
+    ? { kind: source, id }
+    : { kind: "news", id: subjectId };
 }
+
+/** Whether the digest is that of the alert, or its reminder, about this request (`apnsCollapseId`). */
+export const isAlertAbout = (collapseId: string, requestId: string) =>
+  [`request:${requestId}`, `remind:request:${requestId}`].some(
+    (subjectId) => apnsCollapseId(subjectId) === collapseId,
+  );
 
 export function makeNotificationPayload(input: {
   readonly title: string;

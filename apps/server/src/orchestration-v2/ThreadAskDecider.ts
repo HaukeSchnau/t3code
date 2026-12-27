@@ -486,7 +486,7 @@ export function withPageAskBinding<
  * An ask T3 raised itself, about a failed run or a lost question. Any message settles it: it restarts
  * the run, or carries the question to the agent.
  */
-const isOwnAsk = (ask: ThreadAsk) => ask.source.type === "turn_end" && !isDeclaredAsk(ask);
+export const isOwnAsk = (ask: ThreadAsk) => ask.source.type === "turn_end" && !isDeclaredAsk(ask);
 
 /** A reply that names no ask answers only T3's own. The agent closes the others it answers. */
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>

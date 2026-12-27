@@ -84,7 +84,6 @@ import {
   McpServerProjectOverrides,
   McpServers,
 } from "./agentTools.ts";
-import { DEFAULT_QUIET_HOURS, QuietHours } from "./quietHours.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -582,7 +581,8 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationsOnlyWhenNeeded: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  quietHours: QuietHours.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIET_HOURS))),
+  /** No sounds or system notifications from 22:00 to 08:00, then one summary. */
+  quietHours: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),

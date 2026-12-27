@@ -13,7 +13,6 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { type NeedsYouStalled, type NeedsYouSubjectsSnapshot } from "@t3tools/contracts/needsYou";
-import { DEFAULT_QUIET_HOURS } from "@t3tools/contracts/quietHours";
 import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { isQuietAt } from "@t3tools/shared/quietHours";
@@ -50,9 +49,9 @@ import {
   askReplacedFailure,
   childNeedsYouRequests,
   failedRunSubjectId,
+  isCard,
   isTopLevel,
   NEEDS_YOU_ALERT_WINDOW_MS,
-  needStarts,
   needsYouThreads,
   othersWaiting,
   reminderDueAt,
@@ -61,6 +60,7 @@ import {
   subjectOpenAsk,
   subjectVerdict,
   threadDeepLink,
+  waitingNeeds,
 } from "./needsYouRules.ts";
 
 const TICK_MS = 60_000;
@@ -259,7 +259,7 @@ export class NeedsYouNotifications extends Context.Service<
     /** Subjects published or resolved in the alert window, again on each change. */
     readonly subjects: Stream.Stream<NeedsYouSubjectsSnapshot>;
     /**
-     * The same outside the default quiet hours on this server's clock, for a browser from before
+     * The same outside the quiet hours on this server's clock, for a browser from before
      * them, which would sound: it gets none in the night.
      */
     readonly subjectsByDay: Stream.Stream<NeedsYouSubjectsSnapshot>;
@@ -329,8 +329,7 @@ export const make = Effect.gen(function* () {
                 {
                   id: shell.id,
                   title: shell.title,
-                  text: need.text,
-                  needs: needStarts(shell, childRequests),
+                  needs: waitingNeeds(shell, childRequests, now),
                 },
               ],
       ),
@@ -900,8 +899,9 @@ export const make = Effect.gen(function* () {
   const tick = Effect.gen(function* () {
     const now = yield* nowMs;
     yield* recount;
-    yield* decideWaiting(true);
-    yield* recordReminders(now);
+    // What they cannot write, such as on a full disk, holds back nothing that is already owed.
+    yield* logged("needs-you held completions failed", decideWaiting(true));
+    yield* logged("needs-you reminders failed", recordReminders(now));
     yield* requestDelivery;
   });
 
@@ -917,14 +917,20 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
   ): Effect.fn.Return<LocalAgentAwareness.NeedsYouPush> {
     const project = yield* projectTitle(shell.projectId);
+    const needId = subject.id.replace(/^remind:/, "");
+    const asker = shells.get(subject.sourceThreadId) ?? shell;
     const base = {
       title: shell.title,
       environmentId,
       threadId: shell.id,
       deepLink: threadDeepLink(environmentId, shell.id),
       kind: subject.kind,
-      subject: { source: subject.source, at: Math.max(subject.at, subject.heldUntil ?? 0) },
-      subjectId: subject.id,
+      subject: {
+        id: subject.id,
+        source: subject.source,
+        at: Math.max(subject.at, subject.heldUntil ?? 0),
+      },
+      ...(isCard(asker, needId.replace(/^request:/, "")) ? { card: true as const } : {}),
       ...(standsForFailure(subject) === true ? { standsForFailure: true as const } : {}),
       // A thread has one notification, also on the host it moves to.
       collapseKey: `thread:${shell.id}`,
@@ -932,10 +938,11 @@ export const make = Effect.gen(function* () {
     // A reply from the push answers this ask, so its options and why travel with it.
     const ask = subjectOpenAsk(subject.id, shell);
     const asked = ask === undefined ? {} : { askText: ask.text };
-    const others = othersWaiting(subject.id, {
-      shell,
-      childRequests: childNeedsYouRequests(shells.values()).get(shell.id) ?? [],
-    });
+    const others = othersWaiting(
+      subject.id,
+      { shell, childRequests: childNeedsYouRequests(shells.values()).get(shell.id) ?? [] },
+      yield* nowMs,
+    );
     switch (subject.source) {
       case "ask":
         return {
@@ -1243,7 +1250,7 @@ export const make = Effect.gen(function* () {
     subjects,
     subjectsByDay: subjects.pipe(
       Stream.filterEffect(() =>
-        nowMs.pipe(Effect.map((now) => !isQuietAt(DEFAULT_QUIET_HOURS, now))),
+        nowMs.pipe(Effect.map((now) => !isQuietAt({ enabled: true }, now))),
       ),
     ),
     recorded,
