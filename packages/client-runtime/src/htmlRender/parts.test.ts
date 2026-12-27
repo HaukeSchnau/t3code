@@ -75,11 +75,10 @@ async function select(ask: ThreadAsk, pick: HtmlRenderPick) {
   const outgoing: Array<OutgoingPageMessage> = [];
   await sendSelections(
     unsentSelections({ ...thread, selections }, mSource),
-    { ...thread, selections },
+    selections,
     mSource,
     async (message) => {
       outgoing.push({ ...message, messageId: MessageId.make("sent") });
-      return true;
     },
     () => {},
   );
@@ -149,6 +148,12 @@ describe("ask", () => {
     });
     expect(ask({ outgoing, connected: false })).toMatchObject({
       outcome: "You: Timeline. It goes out once T3 is connected.",
+    });
+    const refused = outgoing.map((message) => ({ ...message, refused: true }));
+    expect(ask({ outgoing: refused })).toMatchObject({
+      state: "closed",
+      outcome: "You: Timeline. Not delivered.",
+      picked: ["Timeline"],
     });
     const answered = { ...inbox, status: "answered" as const, answeredBy: MessageId.make("m") };
     expect(ask({ asks: [{ ...answered, answer: { choiceIds: ["2"] } }] })).toMatchObject({
@@ -308,13 +313,11 @@ it("remembers an objection, also while its message waits to go out", () => {
   expect(objected({})).toEqual({ label: "Object", picked: false });
   const page = { renderId: "status", attachmentId: "status-2", title: "Status" };
   const none = makePageSelectionStore().read("thread");
-  const selections = selectedOnPage({ asks: [], outgoing: [], selections: none }, page, {
-    decision,
-  });
+  const selections = selectedOnPage({ asks: [], selections: none }, page, { decision });
   expect(objected({ selections })).toEqual({ label: "Object", picked: true });
   expect(objected({ selections, outgoing })).toEqual({ label: "Sending…" });
-  const refused = outgoing.map((message) => ({ ...message, refusedEntry: 1 }));
-  expect(objected({ outgoing: refused })).toEqual({ label: "Object", picked: true });
+  const refused = outgoing.map((message) => ({ ...message, refused: true }));
+  expect(objected({ outgoing: refused })).toEqual({ label: "Not delivered" });
   expect(objected({ outgoing, connected: false })?.label).toBe("Goes out once connected");
   expect(objected({ objections: [{ decision, messageId: MessageId.make("m") }] })).toEqual({
     label: "Agent told",

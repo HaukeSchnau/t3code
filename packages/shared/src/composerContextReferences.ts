@@ -545,6 +545,16 @@ export function withOnlyAskReply<
   return { ...message, ...(ask === null ? unbound : withAskReply(unbound, ask)) };
 }
 
+const bindsMessage = ({ kind }: { readonly kind: ComposerContextKind }) =>
+  kind === "ask" || kind === "html-render";
+
+/** Whether a message says which ask it answers, or which page sent it to answer or object. */
+export const isBoundMessage = ({
+  context,
+}: {
+  readonly context?: OrchestrationMessageContext | undefined;
+}): boolean => context?.records.some(bindsMessage) === true;
+
 /**
  * A message whose words the user changed is their own from then on: it keeps its words, and no
  * longer says which ask it answers, what it picked, or which page sent it to object.
@@ -553,15 +563,13 @@ export function asOwnMessage<
   M extends { readonly text: string; readonly context?: OrchestrationMessageContext | undefined },
 >(message: M): M {
   const { context } = message;
-  const binds = ({ kind }: { readonly kind: ComposerContextKind }) =>
-    kind === "ask" || kind === "html-render";
-  if (context === undefined || !context.records.some(binds)) return message;
+  if (context === undefined || !isBoundMessage(message)) return message;
   return {
     ...message,
     text: replaceComposerContextReferences(message.text, (occurrence) =>
-      binds(occurrence) ? occurrence.label : occurrence.source,
+      bindsMessage(occurrence) ? occurrence.label : occurrence.source,
     ),
-    context: { ...context, records: context.records.filter((record) => !binds(record)) },
+    context: { ...context, records: context.records.filter((record) => !bindsMessage(record)) },
   };
 }
 
@@ -670,7 +678,7 @@ const ASK_ENDED_AS = {
 
 // The "Yes, approve" that answered a stale ask got applied to another pending step; this says so.
 function askReplyProviderText(record: AskReplyContextRecord, quote?: LostQuestionQuote): string {
-  const ask = JSON.stringify(record.text);
+  const ask = JSON.stringify(record.question ?? record.text);
   // The user wrote elsewhere, so the message may be about something else.
   if (quote?.fromAsk === false) {
     return [

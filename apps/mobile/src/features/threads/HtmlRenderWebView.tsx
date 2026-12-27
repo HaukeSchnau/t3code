@@ -64,6 +64,7 @@ import { useMarkHtmlRenderSeenInView } from "../pages/useHtmlRenderSeen";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { HtmlRenderParts, queuePageMessage, selectOnPage } from "./htmlRenderParts";
 import { PageSelectionBar } from "./PageSelectionBar";
+import { RefusedAnswers } from "./RefusedAnswers";
 import * as Clipboard from "expo-clipboard";
 import * as Predicate from "effect/Predicate";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -499,7 +500,10 @@ function HtmlRenderPage(
         />
       ) : null}
       {props.nested || props.bridge === undefined ? null : (
-        <PageSelectionBar threadRef={props.bridge} />
+        <>
+          <RefusedAnswers threadRef={props.bridge} />
+          <PageSelectionBar threadRef={props.bridge} />
+        </>
       )}
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {props.onCite && selected ? (

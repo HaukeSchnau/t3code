@@ -284,6 +284,8 @@ import { threadFindStartInRows } from "./thread-find-feed";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useThreadFind } from "./use-thread-find";
 import { PageSelectionBar } from "./PageSelectionBar";
+import { RefusedAnswers } from "./RefusedAnswers";
+import { readThreadAsks } from "./htmlRenderParts";
 import { ThreadFrontPage, ThreadViewSwitch } from "./ThreadFrontPage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -1823,10 +1825,17 @@ function ThreadDetailBody(
     return messageId;
   };
 
+  const focusEditedMessage = () => {
+    onCloseFind();
+    requestAnimationFrame(() => composerEditorRef.current?.focus());
+  };
+
   const handleEditPendingMessage = async (message: QueuedThreadMessage) => {
     if (pendingMessageEditBlocked) return;
     const scope = threadScope.current.signal;
-    const edited = await settlePromise(() => editPendingThreadMessage(message));
+    const edited = await settlePromise(() =>
+      editPendingThreadMessage(message, readThreadAsks(message)),
+    );
     if (AsyncResult.isFailure(edited)) {
       const error = squashAtomCommandFailure(edited);
       Dialog.alert(
@@ -1840,8 +1849,7 @@ function ThreadDetailBody(
       !scope.aborted &&
       selectedThreadKey === scopedThreadKey(message.environmentId, message.threadId)
     ) {
-      onCloseFind();
-      requestAnimationFrame(() => composerEditorRef.current?.focus());
+      focusEditedMessage();
     }
   };
 
@@ -2448,11 +2456,19 @@ function ThreadDetailBody(
                       </Animated.View>
                     ) : null}
                     {props.selectedThreadDetailRef === null ? null : (
-                      <PageSelectionBar
-                        key={selectedThreadKey}
-                        threadRef={props.selectedThreadDetailRef}
-                        className="shrink-0 px-4"
-                      />
+                      <>
+                        <RefusedAnswers
+                          key={`refused:${selectedThreadKey}`}
+                          threadRef={props.selectedThreadDetailRef}
+                          onEditInComposer={focusEditedMessage}
+                          className="shrink-0 px-4"
+                        />
+                        <PageSelectionBar
+                          key={selectedThreadKey}
+                          threadRef={props.selectedThreadDetailRef}
+                          className="shrink-0 px-4"
+                        />
+                      </>
                     )}
                   </ComposerPanels>
                 </View>

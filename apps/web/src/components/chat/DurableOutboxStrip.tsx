@@ -1,5 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isBoundMessage } from "@t3tools/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
@@ -15,10 +17,14 @@ import {
   durableCommandOutbox,
   restoredComposerContent,
   useDurableCommandOutbox,
+  useOutboxEntries,
   type DurableComposerEntry,
   type RestoredComposerContent,
 } from "../../durableCommandOutbox";
+import { appendToThreadDraft } from "../../questionAttachments";
+import { useConnectedEnvironmentIds } from "../../state/environments";
 import { readThreadShell } from "../../state/entities";
+import { selectAgain } from "../../state/pageSelections";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn, randomUUID } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -56,6 +62,13 @@ export function DurableOutboxDelivery() {
   };
   useDurableCommandOutbox(onRejected);
   return null;
+}
+
+/** What the composer gets of a message the user edits. A page's answers are selected again instead. */
+function contentToEdit(entry: DurableComposerEntry): RestoredComposerContent | null {
+  if (!entry.command.fromPage) return restoredComposerContent(entry);
+  const rest = selectAgain(entry.command);
+  return rest === "" ? null : { text: rest, images: [], files: [], createsThread: false };
 }
 
 interface DurableOutboxStripProps {
@@ -132,10 +145,10 @@ export const DurableOutboxStrip = memo(function DurableOutboxStrip({
                     id: String(entry.id),
                     variant: view.rejected ? "error" : "info",
                     icon: null,
-                    title: view.preview,
+                    title: view.pageWords === null ? view.preview : view.status,
                     description: (
                       <>
-                        {view.status}
+                        {view.pageWords === null ? view.status : null}
                         {countdown === null ? null : ` ${countdown}.`}
                       </>
                     ),
@@ -168,7 +181,8 @@ export const DurableOutboxStrip = memo(function DurableOutboxStrip({
                         onClick={() =>
                           void run(entry.id, async () => {
                             const removed = await durableCommandOutbox().discard(entry.id);
-                            if (removed) onRestore(restoredComposerContent(removed));
+                            const content = removed && contentToEdit(removed);
+                            if (content) onRestore(content);
                           })
                         }
                       >
@@ -193,6 +207,11 @@ export const DurableOutboxStrip = memo(function DurableOutboxStrip({
                   ) : null}
                 </ComposerBanner.Actions>
               </ComposerBanner.Row>
+              {view.pageWords === null ? null : (
+                <ComposerBanner.Children className="whitespace-pre-line text-foreground wrap-anywhere">
+                  {view.pageWords}
+                </ComposerBanner.Children>
+              )}
             </ComposerBanner.Root>
           );
         })}
@@ -208,3 +227,32 @@ export const DurableOutboxStrip = memo(function DurableOutboxStrip({
     </div>
   );
 });
+
+/**
+ * The thread's refused answers, for a place that shows its page or its asks apart from the
+ * composer. What Edit gives the composer waits there, in the thread.
+ */
+export function RefusedAnswers(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onEditInComposer: () => void;
+}) {
+  const { environmentId, threadId } = props.threadRef;
+  const connected = useConnectedEnvironmentIds().includes(environmentId);
+  const entries = useOutboxEntries().filter(
+    ({ command, state }) =>
+      state._tag === "Rejected" &&
+      command.environmentId === environmentId &&
+      command.threadId === threadId &&
+      isBoundMessage(command),
+  );
+  return (
+    <DurableOutboxStrip
+      entries={entries}
+      connected={connected}
+      onRestore={({ text }) => {
+        appendToThreadDraft(environmentId, threadId, text);
+        props.onEditInComposer();
+      }}
+    />
+  );
+}

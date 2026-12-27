@@ -16,7 +16,6 @@ import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { pageSelectionStore } from "../../state/page-selections";
-import { clearThreadComposerError } from "../../state/thread-composer-error";
 import { queuePageMessage, usePageThread } from "./htmlRenderParts";
 
 const END_SLACK = 4;
@@ -68,18 +67,12 @@ export function PageSelectionBar(props: {
   const send = async () => {
     setSending(true);
     setError(null);
-    // What an earlier try failed with is no longer true.
-    clearThreadComposerError(threadKey);
     try {
       await sendSelections(
         entries,
-        pageThread,
+        pageThread.selections,
         resolve,
-        async (message) => {
-          // When the server refuses it, what it said returns to this bar.
-          await queuePageMessage(threadRef, { ...message, restoreToDraft: false });
-          return true;
-        },
+        (message) => queuePageMessage(threadRef, { ...message, fromPage: true }),
         (change) => pageSelectionStore.update(threadKey, change),
       );
     } catch (cause) {

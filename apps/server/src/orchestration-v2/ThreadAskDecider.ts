@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- an option id is a synchronous sha256 inside a pure decider
+import * as NodeCrypto from "node:crypto";
 import {
   AskReplyContextRecord,
   HtmlRenderContextRecord,
@@ -111,10 +113,14 @@ const resolve = (
 ): ThreadAsk => ({ ...ask, status, resolvedAt: DateTime.formatIso(now) });
 
 /**
- * The options with their ids. The label makes the id, so an answer on its way still means what the
- * user picked after its agent took that option back and offered another. An option the ask already
- * has keeps its id, which was a number until 27 December 2026.
+ * An option's id: 48 bits of its label's hash. An answer on its way so still means what the user
+ * picked after its agent took that option back and offered another. It is a number because a server
+ * from before 27 December 2026 counts on from the highest one.
  */
+const choiceIdOf = (label: string) =>
+  String(parseInt(NodeCrypto.createHash("sha256").update(label).digest("hex").slice(0, 12), 16));
+
+/** The options with their ids. An option the ask already has keeps the one it was offered with. */
 const askChoices = (
   options: ReadonlyArray<ThreadAskOption>,
   known: ThreadAsk | undefined,
@@ -123,7 +129,7 @@ const askChoices = (
     ...option,
     id:
       known?.choices?.find((choice) => choice.label === option.label)?.id ??
-      `option:${option.label}`,
+      choiceIdOf(option.label),
   }));
 
 /**
@@ -560,13 +566,17 @@ export function threadAfterCancelledReply(
     .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt));
   const stillQueued = (message: ReplyMessage) =>
     transcript.runs.find((run) => run.id === message.runId)?.status === "queued";
+  const kept = edited === undefined ? undefined : boundAskReplies(edited.context);
   const stillAnswers = (ask: ThreadAsk) =>
-    edited !== undefined &&
-    isAskAnswer(edited) &&
-    replyAnswers(boundAskReplies(edited.context), ask);
+    edited !== undefined && isAskAnswer(edited) && replyAnswers(kept, ask);
   let changed = false;
   const next = asks.map((ask, index): ThreadAsk => {
-    if (ask.status !== "answered" || ask.answeredBy !== messageId || stillAnswers(ask)) return ask;
+    if (ask.status !== "answered" || ask.answeredBy !== messageId) return ask;
+    if (stillAnswers(ask)) {
+      // In the user's new words, which no longer pick what the reply picked before.
+      if (ask.answer !== undefined) changed = true;
+      return answeredWith(ask, messageId, kept);
+    }
     // Asks are kept in the order they were raised.
     if (asks.slice(index + 1).some((other) => sameSlot(ask, other))) return ask;
     changed = true;

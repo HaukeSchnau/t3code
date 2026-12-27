@@ -17,10 +17,10 @@ import {
   askChoices,
   askDraft,
   decideText,
-  objectionDrafts,
-  objectionIsOutgoing,
   objectLabel,
   outgoingAnswer,
+  outgoingObjection,
+  type OutgoingPageMessage,
   type PageThread,
 } from "../state/pageSelections.ts";
 import { isThreadRunWorking, threadNeedsYou } from "../state/threadInbox.ts";
@@ -138,7 +138,8 @@ function askPart(
     const sending = outgoingAnswer(input.outgoing, ask);
     if (sending === undefined) return openAskPart(input, ask, offline);
     const answer = sending.decide === true ? decideText(resolve) : sending.text;
-    if (answer === "") return closed(sending, outgoingText(input));
+    if (answer === "") return closed(sending, outgoingText(input, sending));
+    if (sending.refused) return closed(sending, resolve(msg`You: ${{ answer }}. Not delivered.`));
     return closed(
       sending,
       connected
@@ -169,8 +170,13 @@ function askPart(
   );
 }
 
-const outgoingText = ({ connected, resolve }: PagePartsInput) =>
-  connected ? resolve(msg("Sending…")) : resolve(msg("Goes out once connected"));
+function outgoingText(
+  { connected, resolve }: PagePartsInput,
+  { refused }: Pick<OutgoingPageMessage, "refused">,
+) {
+  if (refused === true) return resolve(msg("Not delivered"));
+  return connected ? resolve(msg("Sending…")) : resolve(msg("Goes out once connected"));
+}
 
 function openAskPart(
   input: PagePartsInput,
@@ -178,7 +184,7 @@ function openAskPart(
   offline: string | undefined,
 ): HtmlRenderAskPart {
   const { resolve } = input;
-  const draft = askDraft(input, ask);
+  const draft = askDraft(input.selections, ask);
   const choices = askChoices(ask).map((choice) => ({
     ...choice,
     picked: draft.choiceIds?.includes(choice.id) === true,
@@ -294,13 +300,14 @@ function pullRequestState(
 }
 
 function decisionPart(input: PagePartsInput, decision: string): HtmlRenderDecisionPart {
-  const { objections, outgoing, resolve } = input;
+  const { objections, outgoing, resolve, selections } = input;
   if (objections?.some((objection) => objection.decision === decision) === true) {
     return { label: resolve(msg("Agent told")) };
   }
-  if (objectionIsOutgoing(outgoing, decision)) return { label: outgoingText(input) };
+  const sending = outgoingObjection(outgoing, decision);
+  if (sending !== undefined) return { label: outgoingText(input, sending) };
   return {
     label: objectLabel(resolve),
-    picked: objectionDrafts(input).has(decision),
+    picked: selections.objections.has(decision),
   };
 }

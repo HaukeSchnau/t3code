@@ -1,4 +1,6 @@
+import { type PageSelections, takeBack } from "@t3tools/client-runtime/state/page-selections";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { asOwnMessage } from "@t3tools/shared/composerContextReferences";
 import { getMessages, msg } from "gt-react-native";
 
@@ -9,6 +11,7 @@ import {
   threadOutboxRevision,
   type QueuedThreadMessage,
 } from "./thread-outbox";
+import { pageSelectionStore } from "./page-selections";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   flushComposerDrafts,
@@ -25,8 +28,15 @@ import {
   releaseEditingQueuedMessage,
 } from "./use-thread-outbox";
 
-/** Take delivery ownership before any await; the durable draft then takes ownership of the files. */
-export async function editPendingThreadMessage(message: QueuedThreadMessage): Promise<boolean> {
+/**
+ * Take delivery ownership before any await; the durable draft then takes ownership of the files.
+ * What T3's bar sent for a page is selected again, as far as the thread's `asks` still take it.
+ * Resolves to whether the composer got anything.
+ */
+export async function editPendingThreadMessage(
+  message: QueuedThreadMessage,
+  asks?: ReadonlyArray<ThreadAsk>,
+): Promise<boolean> {
   if (
     message.creation ||
     appAtomRegistry.get(dispatchingQueuedMessageIdsAtom)[message.messageId] ||
@@ -36,6 +46,10 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
   }
   holdEditingQueuedMessage(message.messageId);
   const draftKey = scopedThreadKey(message.environmentId, message.threadId);
+  const takenBack = (selections: PageSelections) => takeBack({ asks, selections }, message);
+  const content = message.fromPage
+    ? { text: takenBack(pageSelectionStore.read(draftKey)).rest, attachments: [] }
+    : asOwnMessage(message);
   let rollback: {
     snapshot: ReturnType<typeof getComposerDraftSnapshot>;
     merged: ReturnType<typeof getComposerDraftSnapshot>;
@@ -55,7 +69,7 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
       );
     }
     try {
-      await mergeComposerDraftContent(draftKey, asOwnMessage(message));
+      await mergeComposerDraftContent(draftKey, content);
     } finally {
       rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     }
@@ -69,7 +83,9 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     await flushComposerDrafts();
     if (!(await removeThreadOutboxMessage(message, revision))) return false;
     rollback = null;
-    return true;
+    if (!message.fromPage) return true;
+    pageSelectionStore.update(draftKey, (selections) => takenBack(selections).selections);
+    return content.text !== "";
   } finally {
     try {
       if (rollback) await undoComposerDraftMerge(draftKey, rollback.snapshot, rollback.merged);

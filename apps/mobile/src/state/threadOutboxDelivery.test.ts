@@ -29,6 +29,7 @@ const harness = vi.hoisted(() => ({
   >,
   removePersistedFile: vi.fn(async () => undefined),
   removeOutboxMessage: vi.fn(async (_message: QueuedThreadMessage) => undefined),
+  writeOutboxMessage: vi.fn(async (_message: QueuedThreadMessage) => undefined),
   prepareTurnAttachments: vi.fn<typeof import("../lib/attachmentUpload").prepareTurnAttachments>(),
   draftFile: (() => {
     let document = "";
@@ -143,7 +144,7 @@ vi.mock("./thread-outbox", async () => {
     registry: appAtomRegistry,
     storage: {
       load: async () => ({ messages: [], errors: [] }),
-      write: async () => undefined,
+      write: (message) => harness.writeOutboxMessage(message),
       remove: (message) => harness.removeOutboxMessage(message),
     },
   });
@@ -162,11 +163,14 @@ import * as Option from "effect/Option";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { pendingAskReplies } from "./ask-replies";
-import { pageSelectionStore } from "./page-selections";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
-import type { QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 import * as composerDrafts from "./use-composer-drafts";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
@@ -434,24 +438,24 @@ describe("thread outbox delivered creation recovery", () => {
 });
 
 describe("thread outbox recovery rollback", () => {
-  it.effect(
-    "puts a refused answer from a page back into the page's bar, also after a relaunch",
-    () =>
-      Effect.gen(function* () {
-        const ask = { id: ThreadAskId.make("meeting"), text: "Where do we meet?" };
-        const message = {
-          ...queuedMessage({ messageId: "page-answer", text: "" }),
-          ...askReplyMessage(ask, "On the terrace"),
-          restoreToDraft: false,
-        };
-        yield* Effect.promise(() => harness.manager.enqueue(message));
-        expect(yield* restoreRejectedQueuedMessage(message, "Rejected")).toBe("restored");
-        expect(remainingMessages()).toEqual([]);
-        const threadKey = scopedThreadKey(message.environmentId, message.threadId);
-        expect([...pageSelectionStore.read(threadKey).answers.values()]).toEqual([
-          { text: "On the terrace" },
-        ]);
-      }),
+  it.effect("keeps a refused answer on disk with its reason, for the user to act on", () =>
+    Effect.gen(function* () {
+      const message = {
+        ...queuedMessage({ messageId: "page-answer", text: "" }),
+        ...askReplyMessage(
+          { id: ThreadAskId.make("meeting"), text: "Where do we meet?" },
+          "On the terrace",
+        ),
+        fromPage: true,
+      };
+      yield* Effect.promise(() => harness.manager.enqueue(message));
+      expect(yield* restoreRejectedQueuedMessage(message, "Rejected")).toBe("restored");
+      const refused = { ...message, refused: "Rejected" };
+      expect(remainingMessages()).toEqual([refused]);
+      expect(harness.writeOutboxMessage).toHaveBeenLastCalledWith(refused);
+      expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(refused))).toEqual(refused);
+      expect(appAtomRegistry.get(composerDrafts.composerDraftsAtom)).toEqual({});
+    }),
   );
 
   it("reopens a rejected task with setup edits and every attachment, even above the send cap", async () => {

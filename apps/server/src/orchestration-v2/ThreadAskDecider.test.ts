@@ -166,13 +166,19 @@ describe("decideThreadAskCommand", () => {
     const changed = decide(current, raise("a", turnEnd("run-now"), "Ship on Monday?"));
     expect(changed.asks).toEqual([{ ...asked, text: "Ship on Monday?" }]);
     expect(changed.returnedAt).toBe(current.returnedAt);
-    // An id from before labels made them stays with its label, for the answers that name it.
+    // The answers on their way name an option by its id, so a retired one's goes to no other label,
+    // and one from before labels made them stays with its own.
     const numbered = thread({ asks: [{ ...asked, choices: [{ id: "2", label: "Cards" }] }] });
-    const offered = decide(
-      numbered,
-      raise("a", turnEnd("run-now"), "Which layout?", ["Timeline", "Cards"]),
-    );
-    expect(offered.asks?.[0]?.choices?.map(({ id }) => id)).toEqual(["option:Timeline", "2"]);
+    const ids = (from: OrchestrationV2AppThread, ...labels: ReadonlyArray<string>) =>
+      decide(from, raise("a", turnEnd("run-now"), "Which layout?", labels)).asks![0]!.choices!.map(
+        ({ id }) => id,
+      );
+    const [timeline, cards] = ids(numbered, "Timeline", "Cards");
+    expect(cards).toBe("2");
+    expect(ids(thread({ asks: [asked] }), "Grid", "Timeline")[1]).toBe(timeline);
+    expect(ids(thread({ asks: [asked] }), "Grid")[0]).not.toBe(timeline);
+    // A server from before then counts on from the highest id, as far as numbers are exact.
+    expect(Number.isSafeInteger(Number(timeline) + 10)).toBe(true);
     const answered = thread({ asks: [{ ...asked, status: "answered" }] });
     expect(decide(answered, raise("a", turnEnd("run-now"), "Ship on Monday?"))).toBe(answered);
   });

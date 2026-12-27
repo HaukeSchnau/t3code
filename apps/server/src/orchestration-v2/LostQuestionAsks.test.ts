@@ -25,7 +25,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
-import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
+import { askRepliesMessage, askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -785,14 +785,20 @@ it.effect(
         const { failed, reply } = yield* queueReplyBehind("next");
         yield* reactor.handle(failed);
         const [ask] = yield* threadAsks;
-        const fromAsk = askReplyMessage(ask!, "Tonight at 22:00");
+        const fromAsk = askRepliesMessage([
+          { ask: ask!, text: "Tonight at 22:00", choiceIds: [ask!.choices![1]!.id] },
+        ]);
         const sent = yield* queueReply("from-ask", fromAsk.context, fromAsk.text);
         // The user opened the edit while the other reply answered the ask.
         const editing = (yield* messageOf("from-ask")).context!;
         yield* cancel(reply);
         assert.deepEqual(yield* askStates, [["answered", MessageId.make("from-ask")]]);
+        assert.isDefined((yield* threadAsks)[0]?.answer);
         yield* editQueued(sent, fromAsk.text.replace("22:00", "22:30"), editing);
         assert.deepEqual((yield* messageOf("from-ask")).context?.records, []);
+        // It still answers the question, but no longer with the option it picked.
+        assert.deepEqual(yield* askStates, [["answered", MessageId.make("from-ask")]]);
+        assert.isUndefined((yield* threadAsks)[0]?.answer);
         yield* deliver("from-ask");
         const [turn] = yield* turns;
         assert.include(turn, "Tonight at 22:30");

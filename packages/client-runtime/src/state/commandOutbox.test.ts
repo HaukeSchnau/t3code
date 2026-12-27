@@ -30,12 +30,10 @@ function memoryStore() {
   const rows = new Map<number, CommandOutboxEntry<TestCommand>>();
   const store: CommandOutboxStore<TestCommand> = {
     list: async () => [...rows.values()],
-    add: async (entry, replaces) => {
+    add: async (entry) => {
       if ([...rows.values()].some((row) => row.command.commandId === entry.command.commandId)) {
         throw new Error(`Command ${entry.command.commandId} is already in the outbox.`);
       }
-      if (!replaces.every((id) => rows.get(id)?.state._tag === "Rejected")) return null;
-      for (const id of replaces) rows.delete(id);
       const stored = { ...entry, id: nextId++ };
       rows.set(stored.id, stored);
       return stored;
@@ -152,25 +150,6 @@ describe("command outbox", () => {
     expect(classify(new TypeError("x is undefined"))).toBe("permanent");
   });
 
-  it("puts a message in the place of refused ones in one step, or not at all", async () => {
-    const { controller, server } = setup();
-    server.script(() => {
-      throw new Error("The thread was busy.");
-    });
-    await controller.enqueue(command("refused"));
-    await controller.wake();
-    expect(states(controller)).toEqual([["refused", "Rejected"]]);
-    server.setReachable(false);
-    const [{ id }] = controller.entries() as [CommandOutboxEntry<TestCommand>];
-    expect(await controller.enqueue(command("again"), { replaces: [id] })).not.toBeNull();
-    expect(states(controller)).toEqual([["again", "Pending"]]);
-    // One that Retry or another tab already took on stays the only copy.
-    const [again] = controller.entries();
-    expect(await controller.enqueue(command("twice"), { replaces: [again!.id] })).toBeNull();
-    expect(await controller.enqueue(command("twice"), { replaces: [id] })).toBeNull();
-    expect(states(controller)).toEqual([["again", "Pending"]]);
-  });
-
   it("keeps a message sent while offline and delivers it after reconnecting", async () => {
     const { controller, server } = setup();
     server.setReachable(false);
@@ -213,7 +192,7 @@ describe("command outbox", () => {
     server.setReachable(false);
 
     const entry = await controller.enqueue(command("hello"), { acknowledgementLost: true });
-    expect(await controller.discard(entry!.id)).toBeNull();
+    expect(await controller.discard(entry.id)).toBeNull();
 
     server.setReachable(true);
     await controller.wake();

@@ -110,8 +110,8 @@ import type { useLocalDispatchState } from "./useLocalDispatchState";
 import type { TimelineEntry } from "../../session-logic";
 import { requestHtmlRenderVersion } from "../../state/htmlRenderOpenRequest";
 import { askPageVersion } from "./htmlRenderVersionTarget";
-import { failAskOption, startAskOption } from "../needsYou/askOptionOnce";
 import { replyToAsk } from "../needsYou/askReply";
+import { useIsAnswered } from "~/state/pageSelections";
 import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
 import { runInNewLayoutTab } from "../../layout/layoutStore";
 
@@ -829,23 +829,23 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastThreadActionFailure("Failed to end the ask"),
     );
   };
-  // The asks whose option went out, so a double click sends one reply and the options wait.
-  const [answering, setAnswering] = useState<ReadonlySet<ThreadAskId>>(() => new Set());
+  const answered = useIsAnswered(activeThreadRef, input.threadAsks, openAsk);
+  // Until the outbox has the reply, so a double click sends one.
+  const [savingReply, setSavingReply] = useState(false);
   const answerAsk = (ask: ThreadOpenAsk, option: string) => {
-    if (activeThreadRef === null || !activeThreadShell) return;
-    const next = startAskOption(answering, ask.id);
-    if (next === null) return;
-    setAnswering(next);
-    replyToAsk(activeThreadRef, activeThreadShell, ask, option).catch((error: unknown) => {
-      setAnswering((current) => failAskOption(current, ask.id));
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: messages(msg("Could not send the reply")),
-          description: thrownErrorMessage(error, messages) ?? messages(msg("An error occurred.")),
-        }),
-      );
-    });
+    if (activeThreadRef === null || !activeThreadShell || answered || savingReply) return;
+    setSavingReply(true);
+    void replyToAsk(activeThreadRef, activeThreadShell, ask, option)
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: messages(msg("Could not send the reply")),
+            description: thrownErrorMessage(error, messages) ?? messages(msg("An error occurred.")),
+          }),
+        );
+      })
+      .finally(() => setSavingReply(false));
   };
   const askNow =
     openAsk === null
@@ -861,7 +861,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             onJumpToPage: (renderId, attachmentId) => showAskPage(renderId, attachmentId, false),
             onDismiss: dismissAsk,
             onAnswer: answerAsk,
-            answering: answering.has(openAsk.id),
+            answering: answered || savingReply,
           },
           messages,
         );

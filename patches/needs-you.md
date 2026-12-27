@@ -251,8 +251,8 @@ declare what they need, and nothing reads their messages for questions.
   composer. On web a `turn_end` ask shows its text; a page ask reads "<page title> is waiting for
   you" with Open (the page's full-screen dialog) and Jump to it when the loaded timeline holds the
   page, and "A page" otherwise. A `turn_end` ask's why is the web line's detail, and its options
-  are buttons that send the option as the reply to that ask, once: the options wait while it goes
-  out. The mobile pill shows the ask's text
+  are buttons that send the option as the reply to that ask, once: the options wait until the user
+  discards it or the ask ends (`isAnswered`, patches/front-page.md). The mobile pill shows the ask's text
   with a page or question icon, and tapping it opens the thread's Needs you card with the why,
   the options and a reply box, also for a snoozed thread or one the list's filter hides. Both offer No reply needed for that one ask. On mobile, background work the user can stop keeps
   the pill until it ends, because the pill holds its only Stop.

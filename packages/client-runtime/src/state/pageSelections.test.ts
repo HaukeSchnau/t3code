@@ -6,14 +6,16 @@ import type { HtmlRenderPick } from "../htmlRender/host.ts";
 import {
   askDraft,
   hasUnreadRow,
+  isAnswered,
   makePageSelectionStore,
   type OutgoingPageMessage,
   type PageThread,
   selectedOnPage,
+  messageWords,
   sendSelections,
+  takeBack,
   unsentSelections,
   withoutSelection,
-  withRefusedMessage,
 } from "./pageSelections.ts";
 
 const ask = (id: string, overrides: Partial<ThreadAsk> = {}): ThreadAsk => ({
@@ -45,18 +47,16 @@ function setup(asks: ReadonlyArray<ThreadAsk> = [inbox, note]) {
     selections: store.read("thread"),
     ...overrides,
   });
-  /** Presses Send in the bar, and returns what would go out and the refused entries it replaces. */
-  const send = async (overrides?: Partial<PageThread>, save = async () => true) => {
-    const sent: Array<OutgoingPageMessage & { readonly replaces: ReadonlyArray<number> }> = [];
+  /** Presses Send in the bar, and returns what would go out. */
+  const send = async (save = async () => {}) => {
+    const sent: Array<OutgoingPageMessage> = [];
     await sendSelections(
-      bar(overrides),
-      thread(overrides),
+      bar(),
+      thread().selections,
       mSource,
-      async (message, replaces) => {
-        const saved = await save();
-        const messageId = MessageId.make(`sent-${sent.length + 1}`);
-        if (saved) sent.push({ ...message, messageId, replaces });
-        return saved;
+      async (message) => {
+        await save();
+        sent.push({ ...message, messageId: MessageId.make(`sent-${sent.length + 1}`) });
       },
       (change) => store.update("thread", change),
     );
@@ -117,7 +117,7 @@ describe("a tap in a page", () => {
     const { store, tap } = setup();
     tap({ askId: "inbox", choiceId: "4" });
     const drafted = (next: Partial<ThreadAsk>) =>
-      askDraft({ outgoing: [], selections: store.read("thread") }, { ...inbox, ...next });
+      askDraft(store.read("thread"), { ...inbox, ...next });
     expect(drafted({ choices: inbox.choices!.toReversed() })).toEqual({ choiceIds: ["4"] });
     expect(drafted({ choices: inbox.choices!.slice(0, 2) })).toEqual({ choiceIds: [] });
     expect(drafted({ text: "Which inbox should I delete?" })).toEqual({});
@@ -147,7 +147,7 @@ describe("T3's bar", () => {
     for (const row of bar()) store.update("thread", (now) => withoutSelection(now, row));
     expect(rows()).toEqual([]);
     // The page empties its field on this, also while the user is in it.
-    expect(askDraft({ outgoing: [], selections: store.read("thread") }, note).text).toBe("");
+    expect(askDraft(store.read("thread"), note).text).toBe("");
   });
 
   it("leaves out what has ended, what is on its way and what the agent knows", async () => {
@@ -167,66 +167,21 @@ describe("T3's bar", () => {
     ).toEqual([]);
   });
 
-  it("sends what was refused once more, in place of the refused messages", async () => {
-    const { tap, rows, send } = selected();
-    const outgoing = (await send()).map((message, index) => ({ ...message, refusedEntry: index }));
-    const said = [
-      "What about the inbox? Timeline",
-      "What about the note? The terrace",
-      `Object ${decision}`,
-    ];
-    expect(rows({ outgoing })).toEqual(said);
-    // The messages alone say it, so another tab and a reload show the same.
-    const fresh = setup();
-    expect(fresh.rows({ outgoing })).toEqual(said);
-    const [, , objection] = fresh.bar({ outgoing });
-    fresh.store.update("thread", (now) => withoutSelection(now, objection!));
-    expect(fresh.rows({ outgoing })).toEqual(said.slice(0, 2));
-    fresh.store.update("thread", (now) =>
-      selectedOnPage({ asks: [], outgoing, selections: now }, page, { decision }),
-    );
-    expect(fresh.rows({ outgoing })).toEqual(said);
-
-    tap({ askId: "inbox", choiceId: "2" }, { askId: "note", text: "The roof" });
-    const changed = ["What about the inbox? Cards", "What about the note? The roof", said[2]];
-    // Nothing is lost when the device can't save it, or when Retry in the outbox was quicker.
+  it("keeps the selections when the device can't save the message", async () => {
+    const { rows, send } = selected();
+    const before = rows();
     const full = async () => {
       throw new Error("Out of space");
     };
-    await expect(send({ outgoing }, full)).rejects.toThrow("Out of space");
-    expect(await send({ outgoing }, async () => false)).toEqual([]);
-    expect(rows({ outgoing })).toEqual(changed);
-    const again = await send({ outgoing });
-    expect(again.map(({ replaces }) => replaces)).toEqual([[0], [1]]);
-    expect(again[0]?.context?.records).toMatchObject([
-      { askId: "inbox", choiceIds: ["2"] },
-      { askId: "note" },
-    ]);
-    expect(rows()).toEqual([]);
+    await expect(send(full)).rejects.toThrow("Out of space");
+    expect(rows()).toEqual(before);
   });
 
   it("keeps what the user changes while the answer is being saved", async () => {
     const { tap, rows, send } = setup([note]);
     tap({ askId: "note", text: "The terrace" });
-    await send({}, async () => {
-      tap({ askId: "note", text: "The roof" });
-      return true;
-    });
+    await send(async () => tap({ askId: "note", text: "The roof" }));
     expect(rows()).toEqual(["What about the note? The roof"]);
-  });
-
-  it("takes back what a phone's outbox no longer holds, except what the user chose since", async () => {
-    const [answers, objection] = await selected().send();
-    const relaunched = setup();
-    relaunched.tap({ askId: "note", text: "The roof" });
-    for (const message of [answers!, objection!]) {
-      relaunched.store.update("thread", (now) => withRefusedMessage(now, message));
-    }
-    expect(relaunched.rows()).toEqual([
-      "What about the inbox? Timeline",
-      "What about the note? The roof",
-      `Object ${decision}`,
-    ]);
   });
 
   it("knows a row the user has yet to read", () => {
@@ -260,6 +215,65 @@ describe("T3's bar", () => {
       ],
       objection(decision),
       objection("Deleted the old branch"),
+    ]);
+  });
+});
+
+describe("a refused message", () => {
+  const refused = async () => {
+    const { tap, send } = setup();
+    tap({ decision }, { askId: "note", text: "The terrace" }, { pick: "inbox:Timeline" });
+    const [answers, objection] = (await send()).map((message) => ({ ...message, refused: true }));
+    return { answers: answers!, objection: objection! };
+  };
+
+  it("keeps what it says, and shows all of it", async () => {
+    const { answers, objection } = await refused();
+    const outgoing = [answers, objection];
+    // Another tab, or this one after a reload.
+    const fresh = setup();
+    expect(fresh.rows({ outgoing })).toEqual([]);
+    fresh.tap({ pick: "inbox:Cards" });
+    expect(fresh.rows({ outgoing })).toEqual([]);
+    expect(messageWords(answers)).toBe(
+      "What about the inbox? Timeline\n\nWhat about the note? The terrace",
+    );
+    expect(isAnswered({ asks: [note], outgoing }, note)).toBe(true);
+    expect(isAnswered({ asks: [note], outgoing: [] }, note)).toBe(false);
+    // A thread list that still calls it open is behind the thread.
+    expect(isAnswered({ asks: [{ ...note, status: "answered" }], outgoing: [] }, note)).toBe(true);
+  });
+
+  it("is selected again when the user edits it, and what no longer fits is theirs to word", async () => {
+    const { answers, objection } = await refused();
+    const edited = (asks: ReadonlyArray<ThreadAsk>, ...picks: ReadonlyArray<HtmlRenderPick>) => {
+      const { store, rows, tap } = setup(asks);
+      tap(...picks);
+      const rest = [answers, objection].map((message) => {
+        const taken = takeBack({ asks, selections: store.read("thread") }, message);
+        store.update("thread", () => taken.selections);
+        return taken.rest;
+      });
+      return [rows(), rest.join("")];
+    };
+    const [timeline, terrace, object] = [
+      "What about the inbox? Timeline",
+      "What about the note? The terrace",
+      `Object ${decision}`,
+    ];
+    expect(edited([inbox, note])).toEqual([[timeline, terrace, object], ""]);
+    // It says what the user sent last, not what a page selected behind it.
+    expect(edited([inbox, note], { pick: "inbox:Cards" })).toEqual([
+      [timeline, terrace, object],
+      "",
+    ]);
+    expect(edited([inbox, { ...note, text: "Where on Monday?" }])).toEqual([
+      [timeline, object],
+      terrace,
+    ]);
+    expect(edited([{ ...inbox, choices: inbox.choices!.slice(0, 2) }, note])).toEqual([
+      [terrace, object],
+      timeline,
     ]);
   });
 });

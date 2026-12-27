@@ -988,17 +988,18 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         options: ["Ship it", "Hold it"],
         choices: [
           {
-            id: "option:Ship it",
+            id: expect.stringMatching(/^\d+$/),
             label: "Ship it",
             description: "It goes out now.",
             recommended: true,
           },
-          { id: "option:Hold it", label: "Hold it", description: "I ask again tomorrow." },
+          { label: "Hold it", description: "I ask again tomorrow." },
         ],
         why: "Two PRs wait for it. Nothing ships until you answer.",
         status: "open",
       },
     ]);
+    const offered = (yield* stored)![0]!.choices!;
     const context = { header: "Short name", background: "Nothing changes until you answer." };
     const token = raised(yield* ask({ ...context, ask: "Rotate the token?" }));
     expect(token.openAsks.map(({ text }) => text)).toEqual([
@@ -1022,10 +1023,9 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       }),
     );
     // An id stands for one label, so an answer on its way can't become another option's.
-    expect((yield* stored)?.[0]?.choices?.map(({ id, label }) => [id, label])).toEqual([
-      ["option:Never", "Never"],
-      ["option:Ship it", "Ship it"],
-    ]);
+    const [never, shipIt] = (yield* stored)![0]!.choices!;
+    expect(shipIt?.id).toBe(offered[0]?.id);
+    expect(offered.map(({ id }) => id)).not.toContain(never?.id);
     expect(changed.openAsks.map(({ text }) => text)).toEqual([
       "Release on Monday?",
       "Rotate the token?",

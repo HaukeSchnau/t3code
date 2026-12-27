@@ -28,6 +28,7 @@ import { useThreadActions } from "~/hooks/useThreadActions";
 import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { useProject, useQuietThreadProjection, useThreadVisibleTurnItems } from "~/state/entities";
 import { useConnectedEnvironmentIds } from "~/state/environments";
+import { useIsAnswered } from "~/state/pageSelections";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useEnvironmentQuery } from "~/state/query";
 import { appendToThreadDraft } from "~/questionAttachments";
@@ -48,6 +49,7 @@ import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { queuePageMessage, replyToAsk } from "./askReply";
 import { isTriageEscape, triageKeyAction, triageKeyTarget, triageReplySends } from "./triageKeys";
+import { RefusedAnswers } from "../chat/DurableOutboxStrip";
 import { PageSelectionBar } from "../chat/PageSelectionBar";
 import { LinkedText } from "../LinkedText";
 import { AskOptionText } from "./AskOptionText";
@@ -218,8 +220,10 @@ export function TriageCard(props: {
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
   };
+  // Also once it went out, until the thread's lists hear that the ask is closed.
+  const answered = useIsAnswered(threadRef, structure?.projection.thread.asks, ask);
   const pickAskOption = (option: string) => {
-    if (!sending && ask !== null) void props.send(() => queueReply(option, ask));
+    if (!sending && !answered && ask !== null) void props.send(() => queueReply(option, ask));
   };
 
   const openThread = () =>
@@ -298,7 +302,7 @@ export function TriageCard(props: {
                   className="w-full justify-start"
                   size="multiline"
                   variant="secondary"
-                  disabled={optionsDisabled}
+                  disabled={optionsDisabled || answered}
                   onClick={() => pickAskOption(option.label)}
                 >
                   <AskOptionText option={option} />
@@ -393,6 +397,7 @@ export function TriageCard(props: {
       </div>
       <footer className="shrink-0 border-t border-divider px-5 py-3">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+          <RefusedAnswers threadRef={threadRef} onEditInComposer={openThread} />
           <PageSelectionBar threadRef={threadRef} />
           {target?.kind === "ended" ? (
             <p className="text-meta text-muted-foreground">

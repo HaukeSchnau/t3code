@@ -966,14 +966,14 @@ it.effect("a queued message whose words the user edits answers and objects to no
     yield* send(orchestrator, "picked", {
       queued: true,
       ...askRepliesMessage([
-        { ask: ask("layout"), text: "Timeline", choiceIds: ["option:Timeline"] },
+        { ask: ask("layout"), text: "Timeline", choiceIds: ["1"] },
         { ask: ask("color"), text: "You decide", decide: true },
       ]),
     });
     // Saving it as it was, or with another model, leaves the answers alone.
     yield* edit("picked", (text) => text);
     assert.deepEqual(yield* answers, [
-      ["answered", { choiceIds: ["option:Timeline"] }],
+      ["answered", { choiceIds: ["1"] }],
       ["answered", { decide: true }],
     ]);
     const prompt = yield* edit("picked", (text) => text.replace("You decide", "Blue"), "2");

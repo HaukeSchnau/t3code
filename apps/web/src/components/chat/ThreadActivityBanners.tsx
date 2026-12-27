@@ -148,7 +148,7 @@ export function askNowItem(
     readonly onDismiss: (askId: ThreadAskId) => void;
     /** Sends one of the ask's options as the reply to it. */
     readonly onAnswer: (ask: ThreadOpenAsk, option: string) => void;
-    /** An option of the ask went out; the others wait until the ask ends or the send failed. */
+    /** The ask has an answer on its way, so its options wait. */
     readonly answering?: boolean;
   },
   resolve: MessageResolver = mSource,

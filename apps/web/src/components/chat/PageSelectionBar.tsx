@@ -69,10 +69,9 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
     try {
       await sendSelections(
         entries,
-        pageThread,
+        pageThread.selections,
         resolve,
-        ({ text, context }, replaces) =>
-          queueThreadReply(threadRef, thread, text, context, replaces),
+        ({ text, context }) => queueThreadReply(threadRef, thread, text, context, true),
         (change) => pageSelectionStore.update(threadKey, change),
       );
     } catch (cause) {

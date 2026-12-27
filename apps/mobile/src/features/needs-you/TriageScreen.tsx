@@ -73,6 +73,8 @@ import { olderAskNoticeBody } from "./AskReplyNotices";
 import { replyToAsk, triageDrafts } from "./triageSession";
 import { LinkedText } from "../../components/ui/LinkedText";
 import { PageSelectionBar } from "../threads/PageSelectionBar";
+import { RefusedAnswers } from "../threads/RefusedAnswers";
+import { useIsAnswered } from "../threads/htmlRenderParts";
 
 const SWIPE_DISTANCE = 80;
 const SWIPE_VELOCITY = 600;
@@ -317,8 +319,11 @@ function TriageCard(props: {
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
   };
+  // Also once it went out, until the thread's lists hear that the ask is closed.
+  const answered = useIsAnswered(threadRef, detail?.thread.asks, ask);
+  const askOptionsDisabled = optionsDisabled || answered;
   const pickAskOption = (option: string) => {
-    if (!sending && ask !== null) void props.send(() => queueReply(option, ask));
+    if (!sending && !answered && ask !== null) void props.send(() => queueReply(option, ask));
   };
 
   // Pushed on Android too, so Back from the thread returns to the deck.
@@ -425,9 +430,9 @@ function TriageCard(props: {
                     ]
                       .filter(Boolean)
                       .join(". ")}
-                    disabled={optionsDisabled}
+                    disabled={askOptionsDisabled}
                     className="rounded-2xl border border-border bg-card px-4 py-3"
-                    style={({ pressed }) => ({ opacity: pressed || optionsDisabled ? 0.6 : 1 })}
+                    style={({ pressed }) => ({ opacity: pressed || askOptionsDisabled ? 0.6 : 1 })}
                     onPress={() => pickAskOption(option.label)}
                   >
                     <View className="flex-row flex-wrap items-center gap-x-2">
@@ -539,9 +544,8 @@ function TriageCard(props: {
             className="gap-2 border-t border-border px-5 pt-3"
             style={{ paddingBottom: Math.max(insets.bottom, 12) }}
           >
-            <PageSelectionBar
-              threadRef={{ environmentId: thread.environmentId, threadId: thread.id }}
-            />
+            <RefusedAnswers threadRef={threadRef} onEditInComposer={openThread} />
+            <PageSelectionBar threadRef={threadRef} />
             {target?.kind === "ended" ? (
               <Text className="text-sm text-foreground-secondary">
                 {gt`The question this answer was for has ended. Clear it to reply to what waits now.`}

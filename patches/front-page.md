@@ -25,9 +25,10 @@ but none that stands for its thread.
   Seeing it is no activity: the server records it as a visit, which older apps decode.
 - An answered ask keeps what the user picked (`ThreadAsk.answer`: the choices' ids, or that they left
   it to the agent), so every device can show the answer once the thread no longer holds the message
-  that carried it. An option's id comes from its label. A counter would give a removed option's id to
-  the next new one, and turn an answer on its way into an option the user never saw. An option keeps
-  the id it has, so a pick made before the update to label ids still names it.
+  that carried it. An option's id is a number made from its label. A counter would give a removed
+  option's id to the next new one, and turn an answer on its way into an option the user never saw.
+  It stays a number because a server from before counts on from the highest id, so a rollback works.
+  An option keeps the id it has, so a pick made before the update to label ids still names it.
 - A reply names its whole question (`AskReplyContextRecord.question`), and a notification carries it.
   Otherwise an answer closes another question that starts alike.
 - A queued message whose words the user edits is their own from then on (`asOwnMessage`): it keeps its
@@ -68,11 +69,15 @@ but none that stands for its thread.
   then as the thread's message that the ask names (`answeredBy`). No timer guesses when it arrived.
   Sending moves the selection into the message, once the outbox has saved it. What is selected is
   therefore a draft that no part calls sent, and a message the user edits or discards leaves no copy.
-- What a refused message said stands in the bar again. The web's outbox keeps that message for its
-  Retry, and the bar reads it from there, also after a reload and in another tab. Send saves the new
-  message and takes the refused one out in one step, or does neither when Retry was quicker or the
-  device can't save it. The phone's outbox drops a refused message, so the phone puts what it said
-  back into the selections (`withRefusedMessage`), which last until the app is closed.
+- A refused answer or objection has one place, the outbox, on the web and on the phone, also after a
+  relaunch. The bar doesn't list it, and the page shows it as not delivered, in the message's words.
+  Two places with a button each sent it twice, out of order, or lost half of a batch. A card above the
+  composer, and at each other place that has the bar, shows all it says. Retry sends the same message
+  in its old place, and what the user wrote after it waits. Discard ends it. Edit takes it out and
+  selects its answers again (`takeBack`), and an answer whose question or options changed since goes
+  to the composer in the user's words.
+- Every place that offers an ask's options asks `isAnswered` first, so none offers a second answer
+  while one is on its way, refused, or already in though the thread's lists still call the ask open.
 - What a page can do: while the user is using it, its script can select anything, also what the user
   never tapped, and word a decision as it likes. It can't send an answer or an objection, press
   Send, or change or cover the bar. That leaves the user reading the bar as the check, so the bar
@@ -126,8 +131,9 @@ but none that stands for its thread.
   `packages/shared/src/htmlRenderParts.ts` (what the app and the page exchange, and the publish
   check), `packages/client-runtime/src/htmlRender/parts.ts` (what each part shows),
   `packages/client-runtime/src/state/pageSelections.ts` (the selections, the bar's rows and what
-  they send), web `files/HtmlRenderParts.tsx` and `chat/PageSelectionBar.tsx`, mobile
-  `features/threads/htmlRenderParts.ts` and `PageSelectionBar.tsx`.
+  they send and take back), web `files/HtmlRenderParts.tsx`, `chat/PageSelectionBar.tsx` and
+  `chat/DurableOutboxStrip.tsx`, mobile `features/threads/htmlRenderParts.ts`,
+  `PageSelectionBar.tsx` and `RefusedAnswers.tsx`.
 - The view: `packages/client-runtime/src/state/frontPage.ts` (what a thread opens on), web
   `chat/ThreadFrontPage.tsx` and `ChatView.tsx`, mobile `features/threads/ThreadFrontPage.tsx` and
   `useThreadView.ts`, with the switch in `floating-working-control.tsx`.

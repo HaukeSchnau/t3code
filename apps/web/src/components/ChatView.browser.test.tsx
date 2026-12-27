@@ -1967,6 +1967,92 @@ it("names what a page selected and sends it only for a press that could have see
     context: { records: [{ kind: "ask", askId: ask.id, choiceIds: ["2"] }] },
   });
   await expect.element(bar).not.toBeInTheDocument();
+  // The outbox delivers one message at a time, so an unanswered one would hold the next test's.
+  await rejectPendingCommand("The test is over");
+});
+
+it("keeps a refused answer in the outbox alone, and offers no second one meanwhile", async () => {
+  await page.viewport(1400, 900);
+  const day: ThreadAsk = {
+    id: ThreadAskId.make("day"),
+    source: { type: "turn_end", runId: RunId.make("run") },
+    text: "Which day?",
+    options: ["Monday", "Friday"],
+    choices: [
+      { id: "1", label: "Monday" },
+      { id: "2", label: "Friday" },
+    ],
+    raisedAt: "2026-12-25T19:40:00.000Z",
+    status: "open",
+  };
+  const { options: _options, choices: _choices, ...rest } = day;
+  const place: ThreadAsk = {
+    ...rest,
+    id: ThreadAskId.make("place"),
+    text: "Where should I meet you?",
+    raisedAt: "2026-12-25T19:41:00.000Z",
+  };
+  const thread = { ...threadWithHistory("refused-answer", 1), asks: [day, place] };
+  let hold = true;
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => hold && command.type === "message.dispatch",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const messages = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch" ? [command.text] : [],
+    );
+  const bar = page.getByRole("group", { name: "Selected on the page, not sent yet" });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const refused = page.getByText("Not delivered: The thread was busy");
+  const select = (pick: HtmlRenderPick) =>
+    act(() =>
+      selectOnPage(
+        scopeThreadRef(ENVIRONMENT_ID, thread.id),
+        { renderId: "status", attachmentId: "status-1", title: "Status" },
+        pick,
+      ),
+    );
+
+  // An option in the chat that the user takes back is on offer again.
+  await userEvent.click(button("Monday"));
+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
+  await rejectPendingCommand("The thread was busy");
+  await expect.element(refused).toBeVisible();
+  await expect.element(button("Friday")).toBeDisabled();
+  await userEvent.click(button("Discard saved message"));
+  await expect.element(button("Friday")).toBeEnabled();
+
+  await select({ askId: "day", choiceId: "1" });
+  await select({ askId: "place", text: "The garden" });
+  await userEvent.click(button("Send all 2"));
+  await vi.waitFor(() => expect(messages()).toHaveLength(2));
+  await rejectPendingCommand("The thread was busy");
+  // All that Discard would end.
+  await expect
+    .element(page.getByText("Which day? Monday Where should I meet you? The garden"))
+    .toBeVisible();
+  await expect.element(bar).not.toBeInTheDocument();
+
+  await userEvent.click(button("Edit"));
+  await expect.element(refused).not.toBeInTheDocument();
+  await userEvent.click(button("Take back: Where should I meet you?"));
+  await userEvent.click(button("Send"));
+  await vi.waitFor(() => expect(messages()).toHaveLength(3));
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Book the date I just picked{Enter}");
+  await rejectPendingCommand("The thread was busy");
+  await expect.element(refused).toBeVisible();
+  hold = false;
+  await userEvent.click(button("Retry"));
+  await vi.waitFor(() => expect(messages()).toHaveLength(5));
+  expect(messages()[3]).toContain("Monday");
+  expect(messages()[3]).not.toContain("The garden");
+  expect(messages()[4]).toBe("Book the date I just picked");
+  // The server has it, but the thread has yet to say so.
+  await expect.element(page.getByText("Sending.")).not.toBeInTheDocument();
+  await expect.element(button("Friday")).toBeDisabled();
 });
 
 /** Previews add a parameter to a page's address, which a `blob:` address can't carry. */

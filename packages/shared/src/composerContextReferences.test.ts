@@ -715,6 +715,12 @@ describe("askReplyMessage", () => {
     expect(projectComposerContextForProvider({ text: message.text, records: stamped })).toContain(
       "When it arrived, that ask was replaced by a newer ask.",
     );
+    // A question tells its agent apart from a later one by its end.
+    const long = { id: ThreadAskId.make("a"), text: `${"All checks passed. ".repeat(9)}Staging?` };
+    const reply = askReplyMessage(long, "Yes");
+    expect(
+      projectComposerContextForProvider({ text: reply.text, records: reply.context.records }),
+    ).toContain(`from your open ask ${JSON.stringify(long.text)}`);
   });
 
   it("tells the agent to decide itself when the user leaves the decision to it", () => {

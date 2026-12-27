@@ -3754,7 +3754,8 @@ function useThreadFeedPresentation(
       locale,
     ),
     props.feed,
-    props.queuedMessages,
+    // A refused one stands above the composer alone.
+    props.queuedMessages.filter(({ refused }) => refused === undefined),
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun, feedCache);
   return { presentation, failedRunIds };
@@ -4942,14 +4943,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
+  const heldByRefusal = props.queuedMessages.some(({ refused }) => refused !== undefined);
   const presentedFeed = useMemo(
     () =>
       appendGuestPendingMessages(
-        appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
+        heldByRefusal
+          ? basePresentedFeed
+          : appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
         guestShare,
         m,
       ),
-    [appendPendingTurn, basePresentedFeed, props.toolCallVisibility, m, guestShare],
+    [appendPendingTurn, basePresentedFeed, heldByRefusal, props.toolCallVisibility, m, guestShare],
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;

@@ -82,6 +82,8 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
   sourceDraftKey: Schema.optional(Schema.String),
+  fromPage: Schema.optional(Schema.Boolean),
+  refused: Schema.optional(Schema.String),
   createdAt: IsoDateTime,
 });
 
@@ -129,6 +131,10 @@ export interface QueuedThreadMessage {
   readonly creation?: QueuedThreadCreation;
   /** The new-task draft this was sent from, so a relaunch can drop a copy the kill left on disk. */
   readonly sourceDraftKey?: string;
+  /** T3's bar sent it for a page, so editing it selects its answers again (patches/front-page.md). */
+  readonly fromPage?: boolean;
+  /** Why the server refused it. It holds its thread's queue until the user acts. */
+  readonly refused?: string;
   readonly createdAt: string;
 }
 

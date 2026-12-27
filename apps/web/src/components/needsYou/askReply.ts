@@ -21,20 +21,19 @@ type ReplyThread = Pick<
 /**
  * Queues a user message to the thread. It goes through the outbox like the composer's offline
  * sends, so one sent offline or cut off on the way arrives once. It takes the thread's model and
- * modes as they are when it arrives. Resolves to false, with nothing queued, when a refused entry it
- * `replaces` is on its way again.
+ * modes as they are when it arrives.
  */
 export async function queueThreadReply(
   threadRef: ScopedThreadRef,
   thread: ReplyThread,
   text: string,
   context: OrchestrationMessageContext,
-  replaces: ReadonlyArray<number> = [],
-): Promise<boolean> {
+  fromPage?: true,
+): Promise<void> {
   if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
     throw new Error("This connection cannot change threads or projects.");
   }
-  return enqueueComposerSend({
+  await enqueueComposerSend({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
     messageId: newMessageId(),
@@ -50,7 +49,7 @@ export async function queueThreadReply(
     prepareWorktree: null,
     prepareWorkspace: null,
     inheritThreadSettings: true,
-    replaces,
+    ...(fromPage ? { fromPage } : {}),
   });
 }
 
