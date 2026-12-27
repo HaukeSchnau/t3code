@@ -123,7 +123,7 @@ export interface ThreadActionMenuState {
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
-  /** The thread shows an agent's ask; No reply needed ends it without a message. */
+  /** The thread shows an agent's ask; Skip ends it without a message. */
   readonly showsAsk?: boolean;
   readonly isRegeneratingTitle: boolean;
   /** Archive rejects attached providers, so disable it while running. */
@@ -404,6 +404,14 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...(state.showsAsk
+      ? [
+          {
+            id: "dismiss-asks" as const,
+            label: resolve(msg({ context: "verb, skip the agent's question" })`Skip`),
+          },
+        ]
+      : []),
     ...(state.supports.settlement
       ? [
           state.isSettled
@@ -609,8 +617,8 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "dismiss-asks" as const,
-            label: resolve(msg("No reply needed")),
-            icon: "message-circle-off",
+            label: resolve(msg({ context: "verb, skip the agent's question" })`Skip`),
+            icon: "skip-forward",
           },
         ]
       : []),

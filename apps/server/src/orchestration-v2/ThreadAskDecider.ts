@@ -50,6 +50,7 @@ export type ThreadAskCommand = Extract<
       | "thread.ask.raise"
       | "thread.ask.withdraw"
       | "thread.ask.answer"
+      | "thread.ask.skips-named"
       | "thread.ask.dismiss"
       | "thread.ask.page-version";
   }
@@ -69,7 +70,8 @@ function pageSendOf(
 
 /**
  * Keeps every open ask and only the newest resolved ones. A lost question stays while the reply
- * that answers it waits to run, since the agent gets the question from it with that reply.
+ * that answers it waits to run, since the agent gets the question from it with that reply. A skipped
+ * one stays until the agent heard of it.
  */
 function trimAsks(
   asks: ReadonlyArray<ThreadAsk>,
@@ -77,6 +79,7 @@ function trimAsks(
 ): Array<ThreadAsk> {
   const outsideBudget = (ask: ThreadAsk) =>
     ask.status === "open" ||
+    isSkipped(ask) ||
     (ask.lostQuestion !== undefined &&
       ask.answeredBy !== undefined &&
       waitingReplyIds.has(ask.answeredBy));
@@ -111,6 +114,12 @@ const resolve = (
   status: Exclude<ThreadAsk["status"], "open">,
   now: DateTime.Utc,
 ): ThreadAsk => ({ ...ask, status, resolvedAt: DateTime.formatIso(now) });
+
+/** Ends an ask the user skipped. The agent has to hear of it when it was the one to ask. */
+const skip = (ask: ThreadAsk, now: DateTime.Utc): ThreadAsk => ({
+  ...resolve(ask, "dismissed", now),
+  ...(ask.failedRun === undefined ? { skipToldIn: null } : {}),
+});
 
 /**
  * An option's id: 48 bits of its label's hash. An answer on its way so still means what the user
@@ -241,7 +250,7 @@ export function decideThreadAskCommand(input: {
       let next: Array<ThreadAsk>;
       if (command.lostQuestion !== undefined && source.type === "turn_end") {
         const endedAt = input.runs.find((run) => run.id === source.runId)?.completedAt ?? null;
-        // Once per question, so No reply needed sticks; and not once the user wrote after it died.
+        // Once per question, so Skip sticks; and not once the user wrote after it died.
         if (
           endedAt === null ||
           asks.some((ask) => ask.id === command.askId) ||
@@ -344,11 +353,19 @@ export function decideThreadAskCommand(input: {
         ? withAsks(asks.map((ask) => (answered(ask) ? resolve(ask, "answered", now) : ask)))
         : thread;
     }
+    case "thread.ask.skips-named": {
+      const named = (ask: ThreadAsk) => isSkipped(ask) && command.askIds.includes(ask.id);
+      return asks.some(named)
+        ? withAsks(
+            asks.map((ask) => (named(ask) ? { ...ask, skipToldIn: command.attemptId } : ask)),
+          )
+        : thread;
+    }
     case "thread.ask.dismiss": {
       const dismissed = (ask: ThreadAsk) =>
         ask.status === "open" && (command.askId === undefined || ask.id === command.askId);
       return asks.some(dismissed)
-        ? withAsks(asks.map((ask) => (dismissed(ask) ? resolve(ask, "dismissed", now) : ask)))
+        ? withAsks(asks.map((ask) => (dismissed(ask) ? skip(ask, now) : ask)))
         : thread;
     }
   }
@@ -708,9 +725,12 @@ export function cancelledReplyEvents(input: {
   ];
 }
 
-/** An ask can quote a page or an issue, so its text neither closes the note nor runs a command. */
+/** An ask can quote a page or an issue, so its text neither closes the note nor runs a command or a skill. */
 const quotedAskText = (text: string) =>
-  JSON.stringify(quoteSlashCommands(text)).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  JSON.stringify(quoteSlashCommands(text)).replace(
+    /[<>$]/g,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 
 /** The open asks the agent gets with a user's message, so it closes those the message answered. */
 export const openAsksNote = (
@@ -756,6 +776,84 @@ export function withOpenAsks(
   );
   return open.length === 0 ? prompt : `${prompt}\n\n${openAsksNote(open)}`;
 }
+
+/** Whether the user skipped the ask and the agent still has to hear. */
+export const isSkipped = (ask: ThreadAsk) =>
+  ask.skipToldIn !== undefined && ask.outOfContext === undefined;
+
+/** The asks after `run` completed: the agent heard of the skips its last prompt named. */
+export function withHeardSkips(
+  asks: ReadonlyArray<ThreadAsk>,
+  run: Pick<OrchestrationV2Run, "id" | "activeAttemptId">,
+): ReadonlyArray<ThreadAsk> {
+  const heard = ({ skipToldIn }: ThreadAsk) =>
+    skipToldIn != null && skipToldIn === run.activeAttemptId;
+  return asks.some(heard)
+    ? asks.map((ask) => {
+        if (!heard(ask)) return ask;
+        const { skipToldIn: _owed, ...told } = ask;
+        return { ...told, skipHeardIn: run.id };
+      })
+    : asks;
+}
+
+/**
+ * The thread as `runId` opens a cleared conversation, which doesn't know the asks that ended before.
+ * An open one it still hears of (`openAsksNote`).
+ */
+export function threadAfterClear(
+  thread: OrchestrationV2AppThread,
+  runId: RunId,
+  now: DateTime.Utc,
+): OrchestrationV2AppThread {
+  const asks = thread.asks ?? [];
+  const forgotten = (ask: ThreadAsk) => ask.status !== "open" && ask.outOfContext === undefined;
+  return asks.some(forgotten)
+    ? {
+        ...thread,
+        asks: asks.map((ask) => (forgotten(ask) ? { ...ask, outOfContext: runId } : ask)),
+        updatedAt: now,
+      }
+    : thread;
+}
+
+/**
+ * The asks after a rewind of these runs. The agent no longer knows what they asked unless it is still
+ * open, knows again what they had cleared, and has not heard of the skips they told it.
+ */
+export function asksAfterRewind(
+  asks: ReadonlyArray<ThreadAsk>,
+  rewound: ReadonlySet<RunId>,
+): ReadonlyArray<ThreadAsk> {
+  const next = asks.map((ask): ThreadAsk => {
+    const { outOfContext, skipHeardIn, ...known } = ask;
+    if (ask.status !== "open" && ask.source.runId !== undefined && rewound.has(ask.source.runId)) {
+      return { ...ask, outOfContext: ask.source.runId };
+    }
+    const cleared = outOfContext !== undefined && !rewound.has(outOfContext);
+    const unheard = skipHeardIn !== undefined && rewound.has(skipHeardIn);
+    if (cleared === (outOfContext !== undefined) && !unheard) return ask;
+    return {
+      ...known,
+      ...(cleared ? { outOfContext } : {}),
+      ...(unheard ? { skipToldIn: null } : skipHeardIn === undefined ? {} : { skipHeardIn }),
+    };
+  });
+  return next.some((ask, index) => ask !== asks[index]) ? next : asks;
+}
+
+/** Tells the agent which of its asks the user skipped, or "" without any. */
+export const skippedAsksNote = (skipped: ReadonlyArray<ThreadAsk>): string =>
+  skipped.length === 0
+    ? ""
+    : [
+        "<t3_skipped_asks>",
+        "The user skipped these asks of yours. Don't do what they propose, and don't ask again.",
+        ...skipped.map(
+          (ask) => `- ${ask.id}: ${quotedAskText(ask.lostQuestion?.question ?? ask.text)}`,
+        ),
+        "</t3_skipped_asks>",
+      ].join("\n");
 
 /**
  * Missed history as a later turn hands it to the agent: a reply brings the lost questions it

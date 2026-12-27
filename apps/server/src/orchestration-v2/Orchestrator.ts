@@ -313,6 +313,8 @@ import {
   dismissOpenAsks,
   isAskAnswer,
   withdrawFailedRunAsks,
+  threadAfterClear,
+  withHeardSkips,
   threadAfterUserReply,
   withAskReplyStatus,
   withPageAskBinding,
@@ -924,6 +926,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ask.raise":
     case "thread.ask.withdraw":
     case "thread.ask.answer":
+    case "thread.ask.skips-named":
     case "thread.ask.dismiss":
     case "thread.ask.page-version":
     case "thread.front-page.seen":
@@ -4193,7 +4196,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
-      const thread = yield* threadWithLastResult(projection, queuedMessage);
+      const withLastResult = yield* threadWithLastResult(projection, queuedMessage);
+      const thread =
+        freshContext && queuedMessage.scheduledTaskId === undefined
+          ? threadAfterClear(withLastResult, queuedRun.id, now)
+          : withLastResult;
       yield* writeSystemEvents(
         [
           ...(thread === projection.thread
@@ -4516,21 +4523,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // A run that started after a failure and completed means the thread went on without a reply.
-  const endFailedRunAsks = Effect.fn("Orchestrator.endFailedRunAsks")(function* (
+  // A completed run was read, with the skips its prompt named. One that started after a failure also
+  // means the thread went on without a reply.
+  const settleAsksOfCompletedRun = Effect.fn("Orchestrator.settleAsksOfCompletedRun")(function* (
     threadId: ThreadId,
     run: OrchestrationV2Run,
   ) {
     const thread = yield* projectionStore.getThread(threadId);
     const current = thread.asks ?? [];
-    const asks = withdrawFailedRunAsks(current, run, yield* DateTime.now);
-    if (asks === current) return;
-    const message = (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: [run.userMessageId],
-    })).messages[0];
-    // Idle compaction and other maintenance run on their own; they do not answer a failure.
-    if (message === undefined || isNativeMaintenanceCommand(message)) return;
     const now = yield* DateTime.now;
+    // A rewind can have taken the run back meanwhile, and with it what the agent heard.
+    const latest = yield* projectionStore.getRun(threadId, run.id);
+    const told = latest?.status === "completed" ? withHeardSkips(current, latest) : current;
+    const withdrawn = withdrawFailedRunAsks(told, run, now);
+    const message =
+      withdrawn === told
+        ? undefined
+        : (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+            messageIds: [run.userMessageId],
+          })).messages[0];
+    // Idle compaction and other maintenance run on their own; they do not answer a failure.
+    const asks = message === undefined || isNativeMaintenanceCommand(message) ? told : withdrawn;
+    if (asks === current) return;
     yield* writeSystemEvents([
       {
         type: "thread.asks-updated",
@@ -11282,6 +11296,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    const ordinal = nextRunOrdinal(projection);
+    const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
+    // Before the thread is written again below, which carries the asks along.
+    if (supersedesForkTransfer) {
+      const cleared = threadAfterClear(projection.thread, runId, now);
+      if (cleared !== projection.thread) {
+        const event = yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.asks-updated",
+          threadId: command.threadId,
+          providerInstanceId: cleared.providerInstanceId,
+          occurredAt: now,
+          payload: cleared,
+        });
+        projection = applyToProjection(projection, event);
+      }
+    }
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
       projection.thread.providerInstanceId !== modelSelection.instanceId
@@ -11318,8 +11351,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "A fresh session can't start while a fork or merge is still being applied.",
       });
     }
-    const ordinal = nextRunOrdinal(projection);
-    const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
     const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
     const rootNodeId = idAllocator.derive.rootNode({ runId });
     const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
@@ -20651,6 +20682,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.ask.raise":
       case "thread.ask.withdraw":
       case "thread.ask.answer":
+      case "thread.ask.skips-named":
       case "thread.ask.dismiss":
       case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
@@ -21186,6 +21218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
             command.type === "thread.ask.answer" ||
+            command.type === "thread.ask.skips-named" ||
             command.type === "thread.ask.dismiss" ||
             // A page version that keeps no ask on a page that never asked.
             command.type === "thread.ask.page-version" ||
@@ -21968,9 +22001,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
           ),
         );
-        yield* threadDispatch.withLock(threadId, endFailedRunAsks(threadId, run)).pipe(
+        yield* threadDispatch.withLock(threadId, settleAsksOfCompletedRun(threadId, run)).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to end a failed run's ask", {
+            Effect.logWarning("Failed to settle the asks of a completed run", {
               threadId,
               runId: run.id,
               cause,

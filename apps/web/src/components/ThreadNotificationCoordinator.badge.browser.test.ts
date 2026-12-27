@@ -563,7 +563,7 @@ it("catching up, presents an ask in place of the Done it superseded, with its so
   await publish("one", ask, done);
   expect(titles()).toEqual(["Input needed"]);
   expect(state.sound.mock.calls).toEqual([["input", expect.any(Function)]]);
-  // No reply needed before this browser caught up: it presents neither.
+  // Skip before this browser caught up: it presents neither.
   await publish(
     "two",
     { ...done, threadId: ThreadId.make("thread") },

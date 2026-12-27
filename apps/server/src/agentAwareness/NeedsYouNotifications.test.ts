@@ -949,34 +949,32 @@ describe("NeedsYouNotifications", () => {
     ),
   );
 
-  it.effect(
-    "a completion held by background work stays replaced by its ask, also after No reply needed",
-    () =>
-      withDatabase(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(local(17));
-          const w = yield* makeWorld;
-          yield* emit(w, world.thread("t"));
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const server = yield* makeServer(w);
-              w.watches.set(ThreadId.make("t"), [watch]);
-              yield* userRunEnds(server, "t", "r");
-              // The user dismisses the ask at once, before anything decides the held completion.
-              yield* emit(w, yield* asks(w, "t", [{ run: "r" }]));
-              yield* emit(w, yield* asks(w, "t", [{ run: "r", status: "dismissed" }]));
-              yield* server.settle;
-              w.watches.delete(ThreadId.make("t"));
-              yield* server.minutes(1);
-              assert.notInclude(server.pushes, "Thread t: Done: T3 Code");
-              assert.notInclude(
-                (yield* server.subjects).map((subject) => subject.id),
-                "run:r",
-              );
-            }),
-          );
-        }),
-      ),
+  it.effect("a completion held by background work stays replaced by its ask, also after Skip", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w);
+            w.watches.set(ThreadId.make("t"), [watch]);
+            yield* userRunEnds(server, "t", "r");
+            // The user dismisses the ask at once, before anything decides the held completion.
+            yield* emit(w, yield* asks(w, "t", [{ run: "r" }]));
+            yield* emit(w, yield* asks(w, "t", [{ run: "r", status: "dismissed" }]));
+            yield* server.settle;
+            w.watches.delete(ThreadId.make("t"));
+            yield* server.minutes(1);
+            assert.notInclude(server.pushes, "Thread t: Done: T3 Code");
+            assert.notInclude(
+              (yield* server.subjects).map((subject) => subject.id),
+              "run:r",
+            );
+          }),
+        );
+      }),
+    ),
   );
 
   it.effect(

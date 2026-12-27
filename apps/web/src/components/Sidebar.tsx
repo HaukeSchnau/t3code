@@ -43,6 +43,7 @@ import {
   sortThreadsByNeed,
   threadNeedLabel,
   threadNeedsYou,
+  shownAsk,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   createMemoizedSettledThreadSorter,
@@ -3828,6 +3829,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
         const isPinned = thread.pinnedAt != null;
+        // The ask the menu opened on, so a menu left open never ends one that took its place.
+        const ask = shownAsk(thread);
         const snoozePresets = resolveSnoozePresets(
           new Date(),
           timestampFormat,
@@ -3855,6 +3858,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   isSettled,
                   isSnoozed,
                   canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+                  showsAsk: configLoaded && ask !== null,
                   isRegeneratingTitle,
                   isRunning: !threadRuntimeCanArchive(thread.runtime),
                   hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
@@ -3932,6 +3936,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unsnooze":
             attemptUnsnooze(threadRef);
+            return;
+          case "dismiss-asks":
+            if (ask !== null) attemptDismissAsks(threadRef, ask.id);
             return;
           case "pin":
             attemptPin(threadRef);

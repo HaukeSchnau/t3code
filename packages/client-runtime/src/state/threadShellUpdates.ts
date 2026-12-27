@@ -36,7 +36,7 @@ export function applyOnce(update: object, source: Row, apply: (source: Row) => R
 
 /** What each thread command does to the thread's shell row, shown before the server answers. */
 
-/** Settling and No reply needed end asks; the shell carries open asks only while there are some. */
+/** Settling and Skip end asks; the shell carries open asks only while there are some. */
 function withoutOpenAsks(
   thread: OrchestrationV2ThreadShell,
   ended: (ask: ThreadOpenAsk) => boolean,

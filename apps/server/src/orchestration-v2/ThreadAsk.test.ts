@@ -600,7 +600,7 @@ it.effect("a command the user sent after the run ended lets its lost question la
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("No reply needed and settling end asks; a new ask unsettles the thread", () =>
+it.effect("Skip and settling end asks; a new ask unsettles the thread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;

@@ -7,6 +7,7 @@ import {
   type CheckpointId,
   type MessageId,
   type ProviderTurnId,
+  type ThreadAskId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
@@ -83,7 +84,11 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
-import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
+import {
+  contextBoundaryOrdinal,
+  inScheduledSession,
+  isScheduledFreshRun,
+} from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -133,7 +138,7 @@ import {
 import { sessionOwnershipUnverified } from "../provider/Errors.ts";
 import * as FollowUpHints from "../followUps/FollowUpHints.ts";
 import { pendingMoveNote } from "../capsules/moveNote.ts";
-import { quoteMissedReplies } from "./ThreadAskDecider.ts";
+import { isSkipped, quoteMissedReplies, skippedAsksNote } from "./ThreadAskDecider.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -445,12 +450,19 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
+/** Records that the provider took the attempt's prompt, which named these skipped asks. */
+export type OnSkipsNamed = (named: {
+  readonly askIds: ReadonlyArray<ThreadAskId>;
+  readonly attemptId: RunAttemptId;
+}) => Effect.Effect<void>;
+
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
+    readonly onSkipsNamed?: OnSkipsNamed;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1114,6 +1126,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
+        readonly onSkipsNamed?: OnSkipsNamed;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
@@ -2236,6 +2249,15 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      const untold = compactionMessageIds().has(run.userMessageId)
+        ? []
+        : (projection.thread.asks ?? []).filter(isSkipped);
+      const skippedAsks =
+        untold.length > 0 && (yield* inScheduledSession(projectionStore, run, providerThread))
+          ? []
+          : untold;
+      const skippedNote = skippedAsksNote(skippedAsks);
+      let namedSkips = false;
       const turnContext = [
         pendingMoveNote(projection, run),
         !compactionMessageIds().has(run.userMessageId) &&
@@ -2249,6 +2271,7 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
+        skippedNote,
         scheduledContext,
       ]
         .filter((part) => part !== "")
@@ -3643,6 +3666,7 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
           const text = slashCommand ? ownText : withInlineContext(context, requestText);
+          namedSkips = skippedNote !== "" && text.includes(skippedNote);
           let offerRecorded = false;
           const onPromptOffer = Effect.suspend(() => {
             // An adapter can send the same prompt again, also after its delivery was recorded.
@@ -3714,6 +3738,14 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
+          if (namedSkips) {
+            yield* (
+              input.onSkipsNamed?.({
+                askIds: skippedAsks.map((ask) => ask.id),
+                attemptId: attempt.id,
+              }) ?? Effect.void
+            );
+          }
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {

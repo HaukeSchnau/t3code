@@ -20,7 +20,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { useNavigate } from "@tanstack/react-router";
-import { AlarmClockIcon, ArrowUpRightIcon, MessageCircleOffIcon, SendIcon } from "lucide-react";
+import { AlarmClockIcon, ArrowUpRightIcon, SendIcon, SkipForwardIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -469,8 +469,8 @@ export function TriageCard(props: {
             </Button>
             {ask !== null ? (
               <Button size="standard" variant="ghost" onClick={dismiss}>
-                <MessageCircleOffIcon />
-                <T>No reply needed</T>
+                <SkipForwardIcon />
+                <T context="verb, skip the agent's question">Skip</T>
                 <Kbd>X</Kbd>
               </Button>
             ) : null}

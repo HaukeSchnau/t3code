@@ -42,6 +42,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import { asksAfterRewind } from "./ThreadAskDecider.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { VcsTurnHooks } from "./VcsTurnHooks.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
@@ -638,16 +639,36 @@ export const layer: Layer.Layer<
                 }) as Event,
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
+          const current = freshContext.thread.asks ?? [];
+          const asks = asksAfterRewind(
+            current,
+            new Set(freshContext.runsToRollback.map((run) => run.id)),
+          );
+          const thread =
+            asks === current
+              ? freshContext.thread
+              : { ...freshContext.thread, asks, updatedAt: now };
+          if (asks !== current) {
+            events.push(
+              yield* makeEvent({
+                type: "thread.asks-updated",
+                threadId: input.threadId,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: now,
+                payload: thread,
+              }),
+            );
+          }
           // First, so a client that sees the runs rolled back already knows what was left.
           if (input.requestId !== undefined && unrestorable.length > 0) {
             events.push(
               yield* makeEvent({
                 type: "thread.metadata-updated",
                 threadId: input.threadId,
-                providerInstanceId: freshContext.thread.providerInstanceId,
+                providerInstanceId: thread.providerInstanceId,
                 occurredAt: now,
                 payload: {
-                  ...freshContext.thread,
+                  ...thread,
                   rollbackUnrestored: {
                     requestId: input.requestId,
                     repositories: unrestorable.map(

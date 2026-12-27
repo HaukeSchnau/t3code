@@ -779,7 +779,7 @@ export interface DismissThreadAsksInput extends ThreadCommandInput {
   readonly askId: ThreadAskId;
 }
 
-/** No reply needed: ends one ask of the thread without sending the agent anything. */
+/** Skip: ends one ask of the thread without sending the agent anything. */
 export const dismissThreadAsks = Effect.fn("EnvironmentCommands.dismissThreadAsks")(function* (
   input: DismissThreadAsksInput,
 ) {

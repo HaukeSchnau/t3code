@@ -80,7 +80,10 @@ plus the fork lockfile checks.
   shared app, not macOS-only breakage, which stays with `desktop-launch`.
 - Pull requests into `main` skip `desktop-launch` and every Nix build (`forRelease` in
   `.calder/ci.ts`), since nothing deploys `main`. A release or macOS launch that breaks only there
-  shows at the next refresh of `redesign`, whose pull requests and pushes run everything.
+  shows at the next refresh of `redesign`, whose pushes run everything.
+- Pull requests into `redesign` skip only `release-aarch64-darwin`, m1's release. It took the one Apple
+  builder 8 minutes per run and failed in none of 124 runs in the two weeks to 26 Dec. The push to `redesign`
+  builds it before the promotion, so a break there stops that release and never reaches a host.
 - The fork replaces upstream's fixture with its own. Upstream's records upstream migration ids:
   a fork build skips the fork migrations at those ids and re-runs upstream's under their fork ids,
   and fails at `73_ProjectionThreadTitleState`. `apps/server/scripts/desktop-launch-fixture.ts`
