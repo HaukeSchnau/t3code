@@ -12,7 +12,11 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
-import tarfile
+
+# Python 3.14 has both in its standard library. There Path.exists() and is_dir() call a path they may
+# not read missing, so look at their callers before moving to it.
+from backports import zstd
+from backports.zstd import tarfile
 
 import project_files
 import workspaces
@@ -142,12 +146,16 @@ def residue(runtime, record):
 
 
 def pack(source, archive, leave_out=()):
-    """Tars what `source` holds, without the paths in `leave_out` (relative to `source`)."""
-    with tarfile.open(archive, "w", copybufsize=1 << 20) as tar:
-        if source.is_dir():
-            for name in sorted(os.listdir(source)):
-                tar.add(source / name, arcname=name,
-                        filter=lambda info: None if info.name in leave_out else info)
+    """Tars and compresses what `source` holds, without the paths in `leave_out` (relative to `source`).
+    `unpack` reads older capsules' plain tars too, which have the same names."""
+    names = []
+    with contextlib.suppress(FileNotFoundError):  # a thread that never wrote there has no such directory
+        names = sorted(os.listdir(source))
+    with tarfile.open(archive, "w:zst", copybufsize=1 << 20,
+                      options={zstd.CompressionParameter.checksum_flag: 1}) as tar:
+        for name in names:
+            tar.add(source / name, arcname=name,
+                    filter=lambda info: None if info.name in leave_out else info)
     return archive.stat().st_size
 
 
@@ -157,7 +165,10 @@ def unpack(archive, target):
         with tarfile.open(archive) as tar:
             # Not "data": the layer holds symlinks to absolute paths, such as into the Nix store.
             tar.extractall(target, filter="tar")
-    except tarfile.TarError as error:
+            # zstd compares its checksum at the end of the file, which the last member can leave unread.
+            while tar.fileobj.read(1 << 20):
+                pass
+    except (tarfile.TarError, zstd.ZstdError, EOFError) as error:
         raise ValueError(f"{archive}: {error}") from error
 
 
