@@ -15,6 +15,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { QuietHours } from "./quietHours.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import {
   RelayApproveHostRequestPayload,
@@ -52,6 +53,8 @@ export const RelayAgentAwarenessPreferences = Schema.Struct({
   notifyOnInput: Schema.Boolean,
   notifyOnCompletion: Schema.Boolean,
   notifyOnFailure: Schema.Boolean,
+  /** On the device's own clock. An app from before them leaves them out and gets them switched on. */
+  quietHours: Schema.optional(QuietHours),
 });
 export type RelayAgentAwarenessPreferences = typeof RelayAgentAwarenessPreferences.Type;
 
@@ -70,6 +73,8 @@ export const RelayDeviceRegistrationRequest = Schema.Struct({
   apsEnvironment: Schema.optional(RelayApnsEnvironment),
   pushToken: Schema.optional(TrimmedNonEmptyString),
   pushToStartToken: Schema.optional(TrimmedNonEmptyString),
+  /** It registers with no other server, so a summary need not name this one. */
+  onlyServer: Schema.optional(Schema.Boolean),
   preferences: RelayAgentAwarenessPreferences,
 }).check(
   Schema.makeFilter((device) =>

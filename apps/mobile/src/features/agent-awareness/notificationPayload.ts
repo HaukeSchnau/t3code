@@ -14,11 +14,18 @@ function dataFromNotificationResponse(response: unknown): Record<string, unknown
   if (typeof content !== "object" || content === null) {
     return null;
   }
-  const data = (content as { readonly data?: unknown }).data;
+  // On iOS expo reads `data` from Expo's own push format only; what a server sends straight to
+  // APNs arrives as the trigger's payload.
+  const trigger = (request as { readonly trigger?: { readonly payload?: unknown } | null }).trigger;
+  const data = (content as { readonly data?: unknown }).data ?? trigger?.payload;
   return typeof data === "object" && data !== null ? (data as Record<string, unknown>) : null;
 }
 
-function identifierFromNotificationResponse(response: unknown): string | null {
+/**
+ * One notification as it was shown. A thread's alerts replace one another under one identifier, so
+ * when it arrived tells a tap on a later one from a repeat of the first.
+ */
+function shownIdFromNotificationResponse(response: unknown): string | null {
   if (typeof response !== "object" || response === null) {
     return null;
   }
@@ -31,7 +38,8 @@ function identifierFromNotificationResponse(response: unknown): string | null {
     return null;
   }
   const identifier = (request as { readonly identifier?: unknown }).identifier;
-  return typeof identifier === "string" ? identifier : null;
+  const date = (notification as { readonly date?: unknown }).date;
+  return typeof identifier === "string" ? `${identifier}@${String(date)}` : null;
 }
 
 function encodeThreadDeepLink(input: {
@@ -48,7 +56,15 @@ function encodeThreadDeepLink(input: {
   }
 }
 
-function normalizeThreadDeepLink(value: string): string | null {
+/**
+ * The link of the summary after a night to Needs you, which here opens without the list's filters:
+ * the server counted without them.
+ */
+const NEEDS_YOU_DEEP_LINK = "/triage";
+const ALL_NEEDS_YOU_ROUTE = "/triage?all=1";
+
+function normalizeDeepLink(value: string): string | null {
+  if (value === NEEDS_YOU_DEEP_LINK) return ALL_NEEDS_YOU_ROUTE;
   if (
     value.trim() !== value ||
     value.startsWith("//") ||
@@ -85,7 +101,7 @@ export function extractAgentNotificationDeepLink(response: unknown): string | nu
   const data = dataFromNotificationResponse(response);
   const deepLink = data?.deepLink;
   if (typeof deepLink === "string") {
-    const normalizedDeepLink = normalizeThreadDeepLink(deepLink);
+    const normalizedDeepLink = normalizeDeepLink(deepLink);
     if (normalizedDeepLink) {
       return normalizedDeepLink;
     }
@@ -126,7 +142,7 @@ export function routeAgentNotificationResponseOnce(input: {
   if (actionIdentifier !== null && NATIVE_AGENT_NOTIFICATION_ACTIONS.has(actionIdentifier)) {
     return;
   }
-  const responseId = identifierFromNotificationResponse(input.response);
+  const responseId = shownIdFromNotificationResponse(input.response);
   if (responseId && input.handledResponseIds.has(responseId)) {
     return;
   }

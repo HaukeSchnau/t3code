@@ -1029,6 +1029,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound quiet completion finished approval input failure")],
   },
   {
+    id: "quiet-hours",
+    title: msg("Quiet hours"),
+    to: "/settings/general",
+    searchTerms: [msg("notification sound silent night sleep do not disturb morning summary")],
+  },
+  {
     id: "host-request-notifications",
     title: msg("T3 Connect join requests"),
     to: "/settings/general",

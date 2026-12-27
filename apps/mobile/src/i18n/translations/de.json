@@ -8748,6 +8748,8 @@
   "47a0371586d4d8f4": "Couldn't finish enabling Live Activities",
   "83eb30a275cff000": "The paired server could not accept this device. Check its APNs provider configuration.",
   "c5fdd7974f6ebc08": ["Notification permission is controlled by the operating system. Open Settings to disable notifications for ", ["product"], "."],
+  "613af07c8a76e2ec": "Ruhezeiten",
+  "7857f2bc2df87ab6": "Von 22:00 bis 08:00 keine Mitteilungen. Danach sagt eine einzige Mitteilung, was noch auf dich wartet.",
   "afb8cec3c2a90a43": "Pick a date and time",
   "63e860bdcb99d18d": "A one-time task needs a date and time to run.",
   "9822e4486d1ca796": [["schedule"], " · ", ["paused"]],
@@ -8985,5 +8987,9 @@
   "c7e7a60e39f91c7d": "Verwerfen",
   "de85710c3563ef6c": "Die neueste Version dieser Seite konnte nicht geladen werden.",
   "9f51827352b625c7": "Überwacht",
-  "0f70597e6d37f416": "Gemergt"
+  "0f70597e6d37f416": "Gemergt",
+  "55c8005560fa0856": "Älter",
+  "65e5bc2dc557480b": [["count", "plural", { "one": [["count"], " Thread mit älteren Fragen"], "other": [["count"], " Threads mit älteren Fragen"] }]],
+  "23ec020ec5f6de0a": "Klappt die älteren Fragen ein.",
+  "5a6e84b897e87795": "Klappt die älteren Fragen aus."
 }

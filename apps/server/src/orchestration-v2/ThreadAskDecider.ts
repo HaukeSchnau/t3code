@@ -301,19 +301,20 @@ export function decideThreadAskCommand(input: {
             ask.source.type === "page" &&
             ask.source.renderId === source.renderId,
         );
-        // A page has one ask, waiting since it was first raised; the run that set it last owns
-        // it. A later version that changes the line changes its text, and a reply that showed
-        // the earlier line answers that earlier decision (`withAskReplyStatus`).
-        if (open !== undefined) {
-          return open.text === command.text &&
-            open.source.type === "page" &&
-            open.source.runId === source.runId
+        // A page has one ask, which the run that set it last owns. A later version that changes the
+        // line asks a new question under the same id, and a reply that showed the earlier line
+        // answers that earlier decision (`withAskReplyStatus`).
+        if (open?.text === command.text) {
+          return open.source.type === "page" && open.source.runId === source.runId
             ? thread
-            : withAsks(
-                asks.map((ask) => (ask === open ? { ...ask, source, text: command.text } : ask)),
-              );
+            : withAsks(asks.map((ask) => (ask === open ? { ...ask, source } : ask)));
         }
-        next = [...asks, raised];
+        next = [
+          ...asks.filter((ask) => ask !== open),
+          open === undefined
+            ? raised
+            : { ...open, source, text: command.text, raisedAt: raised.raisedAt },
+        ];
       } else {
         const active = input.runs.some(
           (run) => run.id === source.runId && run.completedAt === null,
@@ -321,21 +322,22 @@ export function decideThreadAskCommand(input: {
         const known = asks.find((ask) => ask.id === command.askId);
         if (!active) return thread;
         if (known !== undefined) {
-          // It keeps the run that asked and its time; an ask that ended stays ended.
-          return known.status === "open" && isDeclaredAsk(known)
-            ? withAsks(
-                asks.map((ask) =>
-                  ask === known
-                    ? { ...raised, source: known.source, raisedAt: known.raisedAt }
-                    : ask,
-                ),
-              )
-            : thread;
+          // It keeps the run that asked, and its time while it asks the same; an ask that ended
+          // stays ended.
+          if (known.status !== "open" || !isDeclaredAsk(known)) return thread;
+          const changed = { ...raised, source: known.source };
+          if (known.text === command.text) {
+            return withAsks(
+              asks.map((ask) => (ask === known ? { ...changed, raisedAt: known.raisedAt } : ask)),
+            );
+          }
+          next = [...asks.filter((ask) => ask !== known), changed];
+        } else {
+          if (asks.some((ask) => ask.status === "open" && ask.text === command.text)) return thread;
+          next = [...asks, raised];
         }
-        if (asks.some((ask) => ask.status === "open" && ask.text === command.text)) return thread;
-        next = [...asks, raised];
       }
-      // A new ask needs the user: the thread returns to the inbox, and a settled one comes back.
+      // A new question needs the user: the thread returns to the inbox, and a settled one comes back.
       const returned = { ...withAsks(next), returnedAt: raised.raisedAt };
       return thread.settledOverride === "settled"
         ? { ...returned, settledOverride: null, settledAt: null, unsettledAt: now }
@@ -486,7 +488,7 @@ export function withPageAskBinding<
  * An ask T3 raised itself, about a failed run or a lost question. Any message settles it: it restarts
  * the run, or carries the question to the agent.
  */
-const isOwnAsk = (ask: ThreadAsk) => ask.source.type === "turn_end" && !isDeclaredAsk(ask);
+export const isOwnAsk = (ask: ThreadAsk) => ask.source.type === "turn_end" && !isDeclaredAsk(ask);
 
 /** A reply that names no ask answers only T3's own. The agent closes the others it answers. */
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>

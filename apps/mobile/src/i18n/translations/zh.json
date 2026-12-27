@@ -7647,6 +7647,8 @@
   "47a0371586d4d8f4": "Couldn't finish enabling Live Activities",
   "83eb30a275cff000": "The paired server could not accept this device. Check its APNs provider configuration.",
   "c5fdd7974f6ebc08": ["Notification permission is controlled by the operating system. Open Settings to disable notifications for ", ["product"], "."],
+  "613af07c8a76e2ec": "安静时段",
+  "7857f2bc2df87ab6": "22:00 至 08:00 没有提醒。之后，一条提醒会告诉你还有哪些事在等你。",
   "afb8cec3c2a90a43": "Pick a date and time",
   "63e860bdcb99d18d": "A one-time task needs a date and time to run.",
   "9822e4486d1ca796": [["schedule"], " · ", ["paused"]],
@@ -7884,5 +7886,9 @@
   "c7e7a60e39f91c7d": "放弃",
   "de85710c3563ef6c": "无法加载此页面的最新版本。",
   "9f51827352b625c7": "监控中",
-  "0f70597e6d37f416": "已合并"
+  "0f70597e6d37f416": "已合并",
+  "55c8005560fa0856": "更早的",
+  "65e5bc2dc557480b": [["count", "plural", { "other": [["count"], " 个会话有更早的提问"] }]],
+  "23ec020ec5f6de0a": "收起更早的提问。",
+  "5a6e84b897e87795": "展开更早的提问。"
 }

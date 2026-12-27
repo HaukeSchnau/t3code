@@ -80,7 +80,7 @@ describe("presentationChannel", () => {
   };
 
   it("claims a notice only through the channel the tab presents it in", () => {
-    // The digest and reminders are system notifications whenever those are on, focused or not.
+    // The summary and reminders are system notifications whenever those are on, focused or not.
     expect(presentationChannel({ ...tab, scheduled: true, system: true, focused: true })).toBe(
       "system",
     );
@@ -110,10 +110,16 @@ describe("claimNeedsYouSubject", () => {
     expect(claimNeedsYouSubject(storage, "one", "run:r", 1_000)).toBe(false);
     expect(claimedNeedsYouSubject(storage, "one", "run:r", 1_000)).toBe(true);
     expect(claimedNeedsYouSubject(storage, "one", "run:other", 1_000)).toBe(false);
-    // Each server has its own digest of the day, with its own count.
-    expect(claimNeedsYouSubject(storage, "one", "digest:2026-11-19", 1_000)).toBe(true);
-    expect(claimNeedsYouSubject(storage, "two", "digest:2026-11-19", 1_000)).toBe(true);
+    // A subject of one environment says nothing about another's.
+    expect(claimNeedsYouSubject(storage, "one", "request:q", 1_000)).toBe(true);
+    expect(claimNeedsYouSubject(storage, "two", "request:q", 1_000)).toBe(true);
     expect(claimedNeedsYouSubject(storage, "two", "run:r", 1_000)).toBe(false);
+    // A question that changed under its id is unclaimed, also once it asks the first text again.
+    for (const text of ["Staging?", "Production?", "Staging?"]) {
+      expect(claimedNeedsYouSubject(storage, "one", "ask:a", 1_000, text)).toBe(false);
+      expect(claimNeedsYouSubject(storage, "one", "ask:a", 1_000, text)).toBe(true);
+      expect(claimedNeedsYouSubject(storage, "one", "ask:a", 1_000, text)).toBe(true);
+    }
     // Claims expire after two days, also before another claim prunes them.
     const later = 3 * 24 * 60 * 60_000;
     expect(claimedNeedsYouSubject(storage, "one", "run:r", later)).toBe(false);

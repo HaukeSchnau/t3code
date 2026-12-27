@@ -89,6 +89,8 @@ describe("needsYouDeckThreads", () => {
         thread("subagent", { askedAt: "2026-06-01T08:00:00.000Z" }),
         thread("other-project", { askedAt: "2026-06-01T08:00:00.000Z" }),
         thread("older", { askedAt: "2026-06-01T09:00:00.000Z" }),
+        // In the "Older" group, so it comes last.
+        thread("last-month", { askedAt: "2026-05-01T09:00:00.000Z" }),
       ],
       {
         now: NOW,
@@ -96,7 +98,12 @@ describe("needsYouDeckThreads", () => {
         honorsSnooze: (candidate) => candidate.environmentId === environmentId,
       },
     );
-    expect(deck.map((candidate) => candidate.id)).toEqual(["snoozed-unknown", "older", "newer"]);
+    expect(deck.map((candidate) => candidate.id)).toEqual([
+      "snoozed-unknown",
+      "older",
+      "newer",
+      "last-month",
+    ]);
   });
 });
 

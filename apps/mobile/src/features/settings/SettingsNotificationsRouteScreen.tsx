@@ -35,6 +35,7 @@ import {
 } from "../agent-awareness/remoteRegistration";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
+import type { Preferences } from "../../persistence/mobile-preferences";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -122,11 +123,13 @@ export function SettingsNotificationsRouteScreen() {
     ? preferencesResult.value.liveActivitiesEnabled !== false
     : true;
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const [savingOnlyWhenNeeded, setSavingOnlyWhenNeeded] = useState(false);
+  const [savingAlerts, setSavingAlerts] = useState(false);
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const notificationsOnlyWhenNeeded =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.notificationsOnlyWhenNeeded === true;
+  const quietHours =
+    !AsyncResult.isSuccess(preferencesResult) || preferencesResult.value.quietHours !== false;
 
   const environmentCount = Object.values(savedConnectionsById).filter(
     (connection) => connection.relayManaged !== true,
@@ -195,12 +198,14 @@ export function SettingsNotificationsRouteScreen() {
     );
   };
 
-  const handleOnlyWhenNeededChange = async (value: boolean) => {
-    setSavingOnlyWhenNeeded(true);
-    const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
+  const saveAlerts = async (
+    change: Pick<Preferences, "notificationsOnlyWhenNeeded" | "quietHours">,
+  ) => {
+    setSavingAlerts(true);
+    const saved = await savePreferences(change);
     if (saved._tag === "Success") {
       const registered = await runtime.runPromiseExit(
-        updateAgentAwarenessRegistrationPreferences({ notificationsOnlyWhenNeeded: value }),
+        updateAgentAwarenessRegistrationPreferences(change),
       );
       if (Exit.isFailure(registered) && !Cause.hasInterruptsOnly(registered.cause)) {
         Dialog.alert(
@@ -209,7 +214,7 @@ export function SettingsNotificationsRouteScreen() {
         );
       }
     }
-    setSavingOnlyWhenNeeded(false);
+    setSavingAlerts(false);
   };
 
   const updateLiveActivities = async (enabled: boolean) => {
@@ -276,6 +281,12 @@ export function SettingsNotificationsRouteScreen() {
     liveActivityWriteInFlight.current = false;
   };
 
+  const alertsDisabled =
+    !agentAwarenessPlatform.supported ||
+    !agentAwarenessPushAvailable ||
+    !preferencesReady ||
+    savingAlerts;
+
   return (
     <SettingsScreen title={gt`Notifications`}>
       <ScrollView
@@ -308,14 +319,17 @@ export function SettingsNotificationsRouteScreen() {
             icon="person.badge.clock"
             label={gt`Only when a thread needs you`}
             subtitle={gt`Approvals, questions and failures. Finished turns stay quiet.`}
-            disabled={
-              !agentAwarenessPlatform.supported ||
-              !agentAwarenessPushAvailable ||
-              !preferencesReady ||
-              savingOnlyWhenNeeded
-            }
+            disabled={alertsDisabled}
             value={notificationsOnlyWhenNeeded}
-            onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
+            onValueChange={(value) => void saveAlerts({ notificationsOnlyWhenNeeded: value })}
+          />
+          <SettingsSwitchRow
+            icon="moon"
+            label={gt`Quiet hours`}
+            subtitle={gt`No alerts from 22:00 to 08:00. Then one alert says what still waits for you.`}
+            disabled={alertsDisabled}
+            value={quietHours}
+            onValueChange={(value) => void saveAlerts({ quietHours: value })}
           />
           <SettingsSwitchRow
             disabled={

@@ -9,6 +9,8 @@ import {
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 import type { ThreadAsk, ThreadOpenAsk, ThreadAskOption } from "@t3tools/contracts/threadAsks";
 import type { ThreadAskId } from "@t3tools/contracts/baseSchemas";
+import { isOlderNeed, needWaitsSince, olderQuestionsAt } from "@t3tools/shared/needsYouAge";
+import type { WaitingNeed } from "@t3tools/shared/nightSummary";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type M, type Msg, part, plural } from "gt-i18n";
 
@@ -190,6 +192,92 @@ export function threadNeedLabel(need: ThreadNeed, resolve: M = mSource): string 
   return need.text ?? threadNeedKindLabel(need, resolve);
 }
 
+export type NeedsYouAgeInput = ThreadNeedsYouInput &
+  ThreadSnoozeShell & {
+    readonly source?: Pick<EnvironmentThreadShell["source"], "lastSnoozeWakeAt">;
+  };
+
+/** When the thread moves to the "Older" group if nothing changes, or null when it never does. */
+export function needsYouOlderAt(thread: NeedsYouAgeInput): number | null {
+  if (thread.hasPendingApprovals || thread.pendingSubagentRequest != null) return null;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return null;
+  const request = thread.source?.pendingRuntimeRequest;
+  if (request?.card !== undefined) return null;
+  return olderQuestionsAt(
+    [
+      ...(thread.hasPendingUserInput ? [thread.pendingUserInputAt ?? request?.createdAt] : []),
+      ...(thread.openAsks ?? []).map((ask) => ask.raisedAt),
+    ],
+    snoozeOf(thread),
+  );
+}
+
+const snoozeOf = (thread: NeedsYouAgeInput) => ({
+  snoozedAt: thread.snoozedAt,
+  snoozedUntil: thread.snoozedUntil,
+  lastSnoozeWakeAt: thread.source?.lastSnoozeWakeAt,
+});
+
+/**
+ * Each of the thread's own needs that still alerts, as the server's `waitingNeeds`: since when it
+ * waits, and what it asks. A subagent's request is in the subagent's shell.
+ */
+export function threadWaitingNeeds(
+  thread: NeedsYouAgeInput,
+  nowMs: number,
+  resolve: M = mSource,
+): ReadonlyArray<WaitingNeed> {
+  const need = threadNeedsYou(thread);
+  const request = thread.source?.pendingRuntimeRequest;
+  const guestAt = Date.parse(thread.source?.pendingGuestMessageAt ?? "");
+  return [
+    ...(need === null ||
+    request == null ||
+    !(thread.hasPendingApprovals || thread.hasPendingUserInput)
+      ? []
+      : [
+          {
+            since: DateTime.toEpochMillis(request.createdAt),
+            text: threadNeedLabel(need, resolve),
+          },
+        ]),
+    ...Array.from({ length: thread.pendingGuestMessageCount ?? 0 }, () => ({
+      since: guestAt,
+      text: resolve(NEED_LABELS.guest),
+    })),
+    ...(thread.openAsks ?? []).map((ask) => ({
+      since: Date.parse(ask.raisedAt),
+      text: ask.text,
+    })),
+  ]
+    .map((need) => ({ ...need, since: needWaitsSince(need.since, snoozeOf(thread)) }))
+    .filter(({ since }) => Number.isFinite(since) && !isOlderNeed(since, nowMs));
+}
+
+/**
+ * Whether a thread in Needs you belongs in its folded "Older" group: all it waits on are questions
+ * nobody answered for a week. It leaves the counts and keeps its questions, which only an answer
+ * or Skip ends. A new question brings it back.
+ */
+export function needsYouIsOlder(
+  thread: NeedsYouAgeInput,
+  options: { readonly now: string },
+): boolean {
+  const at = needsYouOlderAt(thread);
+  return at !== null && at <= Date.parse(options.now);
+}
+
+/** Splits the threads of Needs you into those the section shows and its "Older" group, in order. */
+export function splitOlderNeeds<T extends NeedsYouAgeInput>(
+  threads: readonly T[],
+  options: { readonly now: string },
+): { readonly recent: readonly T[]; readonly older: readonly T[] } {
+  const older = threads.filter((thread) => needsYouIsOlder(thread, options));
+  return older.length === 0
+    ? { recent: threads, older }
+    : { recent: threads.filter((thread) => !older.includes(thread)), older };
+}
+
 /**
  * The Needs you order: the thread waiting longest first. Needs the shell has no start time for
  * (a subagent's request, a guest's message from an older server) follow, the least recently
@@ -221,18 +309,21 @@ export function sortThreadsByNeed<
 }
 
 /**
- * The threads in Needs you, the one waiting longest first: they need the user and are not
- * snoozed. Pass listed threads only (not archived, not shown under a parent). Every count of
+ * The threads Needs you counts, the one waiting longest first: they need the user, are not
+ * snoozed and not in its "Older" group. Pass listed threads only (not archived, not shown under a parent). Every count of
  * what needs the user (tab title, badges) reads this.
  */
 export function threadsNeedingYou<
   T extends ThreadNeedsYouInput &
-    ThreadSnoozeShell &
+    NeedsYouAgeInput &
     Pick<EnvironmentThreadShell, "id" | "environmentId" | "updatedAt">,
 >(threads: readonly T[], options: { readonly now: string }): T[] {
   return sortThreadsByNeed(
     threads.filter(
-      (thread) => threadNeedsYou(thread) !== null && !effectiveSnoozed(thread, options),
+      (thread) =>
+        threadNeedsYou(thread) !== null &&
+        !effectiveSnoozed(thread, options) &&
+        !needsYouIsOlder(thread, options),
     ),
   );
 }

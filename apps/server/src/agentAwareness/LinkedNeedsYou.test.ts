@@ -124,7 +124,9 @@ const sumServer = (secrets: ServerSecretStore.ServerSecretStore["Service"]) =>
     Effect.provide(
       ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_APP_ICON_BADGE: "sum" } })),
     ),
-    Effect.tap((awareness) => awareness.setNeedsYouThreads([ThreadId.make("own")])),
+    Effect.tap((awareness) =>
+      awareness.setNeedsYouThreads([{ id: ThreadId.make("own"), title: "Own", needs: [] }]),
+    ),
   );
 
 const pollWith = (

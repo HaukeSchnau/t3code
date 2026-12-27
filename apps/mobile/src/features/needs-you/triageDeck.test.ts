@@ -46,13 +46,15 @@ describe("triageDeckThreads", () => {
             id: ThreadAskId.make(`turn_end:${owner.id}`),
             source: { type: "turn_end", runId: RunId.make(`run-${owner.id}`) },
             text: "Which one?",
-            raisedAt: "2026-06-01T10:00:00.000Z",
+            // One of them is in the list's folded "Older" group.
+            raisedAt: owner.isScratch ? "2026-06-01T10:00:00.000Z" : "2026-05-01T10:00:00.000Z",
           },
         ],
       }),
     );
-    const deck = (selectedProjectKey: string | null) =>
+    const deck = (selectedProjectKey: string | null, all = false) =>
       triageDeckThreads({
+        all,
         threads,
         projects,
         options: {
@@ -66,6 +68,9 @@ describe("triageDeckThreads", () => {
         .sort();
 
     expect(deck(null)).toHaveLength(3);
+    // The summary after a night counted them all, so a tap on it deals them all.
+    expect(deck(derivePhysicalProjectKey(projects[2]!))).toHaveLength(1);
+    expect(deck(derivePhysicalProjectKey(projects[2]!), true)).toHaveLength(3);
     // A "No project" filter saved before scratch homes were shared names one host's scratch
     // project; Home reads it as every scratch thread, and so does triage.
     expect(deck(derivePhysicalProjectKey(projects[0]!))).toEqual([

@@ -13,12 +13,13 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
-import { stubGlobal } from "../../test/render";
+import { fakeTimers, stubGlobal } from "../../test/render";
 
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
   onlyWhenNeeded: false,
+  quietHours: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -104,6 +105,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
     notificationsOnlyWhenNeeded: state.onlyWhenNeeded,
+    quietHours: state.quietHours,
     sidebarProjectGroupingMode: "repository",
     sidebarProjectGroupingOverrides: {},
   })) as never,
@@ -324,6 +326,7 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.onlyWhenNeeded = false;
+  state.quietHours = false;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
@@ -337,6 +340,7 @@ function setup() {
   TestNotification.sent = [];
   TestNotification.rejectNext = false;
   window.localStorage.removeItem("t3code:needs-you-claims");
+  window.localStorage.removeItem("t3code:needs-you-night");
   // This browser watched both environments before, so what they publish now is new.
   for (const id of ["one", "two"])
     window.localStorage.setItem(`t3code:needs-you-cursor:${id}`, "0");
@@ -399,9 +403,14 @@ it.each([
   },
 );
 
-const listed = (id: string, flags: Partial<typeof thread>, waitingSince = SHELL_NOW) => {
+const listed = (
+  id: string,
+  flags: Partial<typeof thread>,
+  waitingSince = SHELL_NOW,
+  environmentId = "one",
+) => {
   const raw = toV2ThreadShell({ ...thread, id, title: `Thread ${id}`, openAsks: [], ...flags });
-  return presentThreadShell(EnvironmentId.make("one"), {
+  return presentThreadShell(EnvironmentId.make(environmentId), {
     ...raw,
     pendingRuntimeRequest: raw.pendingRuntimeRequest && {
       ...raw.pendingRuntimeRequest,
@@ -688,22 +697,145 @@ it("archiving and unarchiving a thread presents nothing again, and an archived t
   expect(titles()).toEqual(["Input needed"]);
 });
 
-it("shows the digest as a system notification in a focused tab without toasts, in one tab", async () => {
+/**
+ * A browser with sound on, in its quiet hours at 07:36 on its own clock.
+ * Two threads have waited since the night. `until` runs each minute up to a time.
+ */
+function setupNight() {
+  const stack = new AsyncDisposableStack();
+  const app = stack.use(setup());
+  const at = (time: string) => new Date(`2026-09-13T${time}`);
+  let now = at("07:36:00").getTime();
+  stack.use(fakeTimers({ now }));
+  state.quietHours = true;
+  state.mode = "notifications-and-sound";
+  const waits = (id: string, since: string, environmentId?: string) =>
+    listed(id, { hasPendingApprovals: true }, DateTime.makeUnsafe(at(since)), environmentId);
+  const night = [waits("first", "05:40:00"), waits("later", "07:35:00")];
+  registry.set(listedShellsAtom, night);
+  return {
+    ...app,
+    at,
+    waits,
+    night,
+    until: async (time: string) => {
+      for (; now < at(time).getTime(); now += 60_000) {
+        vi.advanceTimersByTime(60_000);
+        // Each tab's turn at the claims.
+        await claimsSettled();
+        await claimsSettled();
+      }
+    },
+    shown: () => TestNotification.sent.map(({ title, options }) => `${title}: ${options.body}`),
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+const TWO = "2 threads need you: Thread later: Approval\nThread first: Approval";
+
+it("stays silent in the quiet hours, then says once what still waits, and opens all it named", async () => {
+  await using app = setupNight();
+  app.start();
+  app.start();
+  await publish("one", subject("request:q", 1));
+  await app.until("07:59:00");
+  expect(app.shown()).toEqual([]);
+  expect(state.sound).not.toHaveBeenCalled();
+  await app.until("08:10:00");
+  expect(app.shown()).toEqual([TWO]);
+  expect(state.sound).toHaveBeenCalledOnce();
+  // The first was answered since, and a filter hides the other from the list.
+  registry.set(listedShellsAtom, app.night.slice(1));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["other"] });
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate.mock.calls).toEqual([[{ to: "/triage", search: { all: true } }]]);
+});
+
+it("owes the summary until the browser showed it, and changes it when a server adds to it", async () => {
+  await using app = setupNight();
+  app.start();
+  await app.until("07:50:00");
+  // No server answers at the end of the night, then the browser refuses the notification.
+  state.shells.set("one", { status: "connecting", snapshot: Option.none() });
+  state.shells.set("two", { status: "connecting", snapshot: Option.none() });
+  await app.until("08:50:00");
+  expect(app.shown()).toEqual([]);
+  TestNotification.rejectNext = true;
+  state.shells.set("one", shell());
+  await app.until("08:52:00");
+  expect(app.shown()).toEqual([TWO]);
+  // Another server connects with one from the night. What started since alerted on its own.
+  registry.set(listedShellsAtom, [...app.night, app.waits("third", "07:40:00", "two")]);
+  await app.until("08:55:00");
+  expect(app.shown()).toEqual([TWO]);
+  state.shells.set("two", shell());
+  await app.until("09:00:00");
+  registry.set(listedShellsAtom, [
+    ...app.night,
+    app.waits("third", "07:40:00", "two"),
+    app.waits("fresh", "08:59:00"),
+  ]);
+  await app.until("09:10:00");
+  expect(app.shown()).toEqual([
+    TWO,
+    // What it adds comes first.
+    "3 threads need you: Thread third: Approval\nThread later: Approval\nThread first: Approval",
+  ]);
+  expect(new Set(TestNotification.sent.map(({ tag }) => tag)).size).toBe(1);
+});
+
+it("names what starts right after the night once, in the summary, and switching off ends it", async () => {
+  await using app = setupNight();
+  app.start();
+  await app.until("07:45:00");
+  state.quietHours = false;
+  app.changeSettings();
+  const fresh = app.waits("thread", "07:45:10");
+  registry.set(listedShellsAtom, [...app.night, fresh]);
+  const request = `request:${fresh.source.pendingRuntimeRequest!.id}`;
+  vi.setSystemTime(app.at("07:45:10"));
+  const startedAt = app.at("07:45:10").toISOString();
+  await publish("one", subject(request, 1, { at: startedAt, publishedAt: startedAt }));
+  await app.until("08:10:00");
+  expect(app.shown()).toEqual([
+    "3 threads need you: Thread later: Approval\nThread first: Approval\nThread thread: Approval",
+  ]);
+  expect(state.sound).toHaveBeenCalledOnce();
+});
+
+it("shows the summary once while the browser cannot save that it did", async () => {
+  await using app = setupNight();
+  app.start();
+  await app.until("07:50:00");
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    await app.until("08:06:00");
+    expect(app.shown()).toEqual([TWO]);
+  } finally {
+    full.mockRestore();
+  }
+  // Saved once it can be, so another tab does not show it either.
+  await app.until("08:08:00");
+  app.start();
+  await app.until("08:12:00");
+  expect(app.shown()).toEqual([TWO]);
+});
+
+it("changes a thread's one notification, and keeps it when an earlier alert ends", async () => {
   await using app = setup();
-  focused = true;
   app.start();
-  app.start();
+  await publish("one", subject("request:q", 1));
   await publish(
     "one",
-    subject("digest:2026-09-13", 1, {
-      source: "digest",
-      kind: "digest",
-      text: "1 thread needs you",
-    }),
+    subject("request:q", 1),
+    subject("run:r", 2, { source: "run", kind: "failed" }),
   );
-  expect(
-    TestNotification.sent.map(({ title, tag, options }) => [title, tag, options.body]),
-  ).toEqual([["1 thread needs you", "t3-needs-you-digest", "Waiting longest: Test thread"]]);
+  const [first, second] = TestNotification.sent;
+  expect(second!.tag).toBe(first!.tag);
+  await publish("one", subject("request:q", 3, { resolved: true }));
+  expect(second!.close).not.toHaveBeenCalled();
 });
 
 it("leaves a reminder, or an alert the browser would not show, to a tab that can present it, such as this one once focused, or a toast", async () => {
@@ -769,7 +901,6 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = true;
   focused = true;
   state.toast
-    .mockReturnValueOnce("one-completed")
     .mockReturnValueOnce("one-approval")
     .mockReturnValueOnce("one-other")
     .mockReturnValueOnce("two-completed");
@@ -779,23 +910,22 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
     subject(id, version, { source: "run", kind: "completed", threadId: ThreadId.make(threadId) });
   await publish(
     "one",
-    completed("run:r", 1),
-    subject("request:q", 2, { kind: "approval" }),
-    completed("run:o", 3, "other"),
+    subject("request:q", 1, { kind: "approval" }),
+    completed("run:o", 2, "other"),
   );
   await publish("two", completed("run:r", 1));
-  expect(state.toast).toHaveBeenCalledTimes(4);
+  expect(state.toast).toHaveBeenCalledTimes(3);
 
   app.openThread("one", "thread");
-  expect(state.closeToast.mock.calls).toEqual([["one-completed"], ["one-approval"]]);
+  expect(state.closeToast.mock.calls).toEqual([["one-approval"]]);
 
   app.setEnvironmentIds(["one"]);
-  expect(state.closeToast.mock.calls.slice(2)).toEqual([["two-completed"]]);
+  expect(state.closeToast.mock.calls.slice(1)).toEqual([["two-completed"]]);
 
   state.mode = "off";
   state.inApp = false;
   app.changeSettings();
-  expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+  expect(state.closeToast.mock.calls.slice(2)).toEqual([["one-other"]]);
 });
 
 it("suppresses approval toasts for an on-screen sibling pane, but shows them when scrolled offscreen", async () => {

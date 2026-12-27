@@ -71,6 +71,21 @@ describe("extractAgentNotificationDeepLink", () => {
     ).toBe("/threads/env%201/thread%2F2");
   });
 
+  it("reads an alert the server sent straight to APNs, which carries no data on iOS", () => {
+    const { notification } = responseWithData({});
+    expect(
+      extractAgentNotificationDeepLink({
+        notification: {
+          request: {
+            ...notification.request,
+            content: { data: null },
+            trigger: { type: "push", payload: { aps: {}, deepLink: "/threads/env/thread" } },
+          },
+        },
+      }),
+    ).toBe("/threads/env/thread");
+  });
+
   it("opens no thread for an alert about the server, such as stuck alerts", () => {
     expect(
       extractAgentNotificationDeepLink(
@@ -124,6 +139,30 @@ describe("routeAgentNotificationResponseOnce", () => {
 
     routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
     expect(navigate).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("routeAgentNotificationResponseOnce for one thread's notification", () => {
+  it("opens the thread on a tap of each alert that took its place, and Needs you from the summary", () => {
+    const navigations: Array<string> = [];
+    const handledResponseIds = new Set<string>();
+    const tap = (deepLink: string, date: number) =>
+      routeAgentNotificationResponseOnce({
+        handledResponseIds,
+        response: {
+          notification: {
+            ...responseWithData({ deepLink, environmentId: "env", threadId: "thread" })
+              .notification,
+            date,
+          },
+        },
+        navigate: (href) => navigations.push(href),
+      });
+    tap("/threads/env/thread", 1);
+    tap("/threads/env/thread", 1);
+    tap("/threads/env/thread", 2);
+    tap("/triage", 3);
+    expect(navigations).toEqual(["/threads/env/thread", "/threads/env/thread", "/triage?all=1"]);
   });
 });
 

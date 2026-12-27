@@ -586,6 +586,19 @@ type ThreadListShelfHeaderProps = {
 const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const SHELF_COPY = {
+  older: {
+    label: msg({ context: "questions unanswered for a week" })`Older`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} thread with older questions`,
+          other: part`${{ count }} threads with older questions`,
+        },
+      )}`,
+    collapse: msg("Collapses the older questions."),
+    expand: msg("Expands the older questions."),
+  },
   working: {
     label: msg({ context: "thread list section" })`Working`,
     count: ({ count }: { count: number }) =>
@@ -704,6 +717,12 @@ export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelf
   props: ThreadListShelfHeaderProps,
 ) {
   return <ThreadListShelfHeader {...props} kind="working" />;
+});
+
+export const ThreadListOlderShelfHeader = memo(function ThreadListOlderShelfHeader(
+  props: ThreadListShelfHeaderProps,
+) {
+  return <ThreadListShelfHeader {...props} kind="older" />;
 });
 
 export const ThreadListSnoozedShelfHeader = memo(function ThreadListSnoozedShelfHeader(

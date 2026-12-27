@@ -500,6 +500,7 @@ const makeLayerConfigSources = () => {
       NeedsYouNotifications.NeedsYouNotifications,
       NeedsYouNotifications.NeedsYouNotifications.of({
         subjects: Stream.empty,
+        subjectsByDay: Stream.empty,
         recorded: () => Effect.void,
         settle: () => Effect.void,
         stalled: Stream.make(null),

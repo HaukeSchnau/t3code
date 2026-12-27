@@ -6,7 +6,12 @@ import { useSnoozeWakeClock } from "./Sidebar.logic";
 const MOUNTED_AT_MS = Date.parse("2026-10-24T08:00:00.000Z");
 
 function WakeClock(props: { readonly threads: ReadonlyArray<{ readonly snoozedUntil: string }> }) {
-  return <output>{useSnoozeWakeClock(props.threads)}</output>;
+  const threads = props.threads.map((thread) => ({
+    ...thread,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+  }));
+  return <output>{useSnoozeWakeClock(threads)}</output>;
 }
 
 describe("useSnoozeWakeClock", () => {

@@ -414,6 +414,7 @@ function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
       ? [gt`Only when a thread needs you`]
       : []),
+    ...(settings.quietHours !== DEFAULT_UNIFIED_SETTINGS.quietHours ? [gt`Quiet hours`] : []),
     ...(isElectron && !settings.hostRequestNotificationsEnabled
       ? [gt`T3 Connect join requests`]
       : []),
@@ -628,6 +629,7 @@ function useSettingsRestore(onRestored?: () => void) {
       hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
+      quietHours: DEFAULT_UNIFIED_SETTINGS.quietHours,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
@@ -831,6 +833,22 @@ export function GeneralSettingsPanel() {
                 updateSettings({ notificationsOnlyWhenNeeded: checked })
               }
               aria-label={gt`Only when a thread needs you`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("quiet-hours")}
+          description={
+            <T>
+              No sounds or system alerts from 22:00 to 08:00. Then one alert says what still waits
+              for you.
+            </T>
+          }
+          control={
+            <Switch
+              checked={settings.quietHours}
+              onCheckedChange={(quietHours) => updateSettings({ quietHours })}
+              aria-label={gt`Quiet hours`}
             />
           }
         />

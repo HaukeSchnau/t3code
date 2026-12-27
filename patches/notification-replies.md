@@ -12,23 +12,40 @@ open the thread.
   `POST /api/orchestration/threads/:threadId/reply` and reads `{ outcome, reason?, olderAsk? }`.
   `outcome` is `answered`, `sent`, `already_delivered` or `rejected`, and a rejection gives
   `approval_pending`, `question_needs_client` or `no_matching_option`. The server decides what the
-  text means, in `apps/server/src/threadControl/ThreadControl.ts`. An ask's alert carries `askId`
-  and `askText` (patches/needs-you.md), and a reply from it answers that ask: it skips the pending
-  question rule below, so a newer question never takes it. `askText` is the whole question: the reply
-  answers the ask only while it still asks that, and the server quotes it once the thread no longer
-  keeps the ask. `olderAsk` means the ask had already ended,
-  read from the status stamped on the sent message, so a retry reports it too, and the phone
-  posts "Sent as the answer to an older ask".
-- The command id derives from `replyId`, and the service looks up its v2 command receipt before
+  text means, in `apps/server/src/threadControl/ThreadControl.ts`. Every alert names itself in `askId` (`alert:<subject id>`, read by
+  `alertReplyTarget`; the installed app sends the field back as it came), and an ask's alert also
+  carries `askText` (patches/needs-you.md).
+- **A reply answers what its notification showed, and nothing else.** From an ask's alert or
+  reminder it goes to that ask, from a question's to that question, also one a side chat asks through
+  its parent. From a Done, a failure or a guest's message it is the thread's next message. When the
+  ask or question has ended, the text still goes out, as a message that quotes what it answers and is
+  stamped as ended (`olderAsk`), and the phone posts "Sent as the answer to an older ask". A question
+  lost with its run lives on as an ask, which then takes the reply, as a failed run's ask takes one
+  from the failure's alert. A plain message settles every ask T3 raised itself (a lost question, a
+  failed run), so while one waits, a reply from any other alert names that alert and settles none.
+  `askText` is the whole question:
+  the reply answers the ask only while it still asks that. `olderAsk` is read from the status stamped
+  on the sent message, so a retry reports it too.
+- Text never answers a secret or link card, and what was typed for one may be a secret. A card's alert has no
+  Reply action, and a reply to one is rejected (`question_needs_client`), never sent to the chat.
+- The command id derives from `replyId`, `askId` and `askText`. The phone's `replyId` is its notification's
+  identifier, which is the APNs collapse id and so the same for all of a thread's alerts: without
+  `askId`, a second reply in a thread would read as a retry of the first and be dropped, and so
+  would one to a page that asks something else under the same ask id. For the
+  same reason the JS tap router tells taps apart by when their notification arrived. The router reads a direct push's fields from expo's
+  `trigger.payload`, because on iOS expo fills `data` from Expo's own push format only. The service looks up its v2 command receipt before
   anything else. An accepted receipt answers `already_delivered`, because on a retry the answered
   question is gone and planning again would turn the answer into a message.
-- A reply without `askId` is read against what the thread waits on: a pending approval rejects
-  it, and a pending question with exactly one part takes the text as its answer through
-  `runtime-request.respond`, matched against its options. A reply with `askId` skips both checks
-  and goes out as a message bound to its ask, also while an approval waits. The shell only
-  names the request, so the questions come from its `user_input_request` turn item. Without a
-  pending request the text goes out as `message.dispatch` with `queue_after_active`, which starts
-  an idle thread or queues behind the running turn.
+- A reply that names no alert comes from the watch app's thread view, which shows the current
+  question, or from a notification sent before alerts named themselves. Such a notification's `replyId`
+  is the digest of the one thing it was about (`apnsCollapseId`), so the reply answers only when exactly one thing waits in the
+  thread and the digest is that thing's; anything else is a message. A reply from the watch is read against what the thread waits on:
+  a pending approval rejects it, and a pending question with exactly one part takes the text as its
+  answer through `runtime-request.respond`, matched against its options. A reply to a question's
+  alert is matched the same way, against that question alone. A message goes out as
+  `message.dispatch` with `queue_after_active`, which starts an idle thread or queues behind the
+  running turn, also while a question or an approval waits. The shell only names the request, so the
+  questions come from its `user_input_request` turn item.
 - The reply, stop and glance routes are their own `threadControl` HTTP group. They take the
   connection's bearer token without the orchestration protocol header, which the native code
   doesn't send, and require the same `orchestration:operate` (writes) and `orchestration:read`

@@ -1,4 +1,13 @@
-import { getMessages, msg, mSource } from "gt-react";
+import { getMessages, msg, mSource, part, plural } from "gt-react";
+import {
+  keepHours,
+  nightSummary,
+  summaryCovers,
+  toldSummary,
+  type WaitingNeed,
+} from "@t3tools/shared/nightSummary";
+import { machineTimeZone } from "@t3tools/shared/quietHours";
+import type { NightRecord } from "@t3tools/contracts/quietHours";
 import type { MessageResolver } from "../i18n/messages";
 import {
   type EnvironmentThreadShell,
@@ -27,6 +36,7 @@ import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
+  activeNotificationMode,
   hasDesktopNotifications,
   hasNotificationSound,
   playNotificationSound,
@@ -43,9 +53,11 @@ import {
   newSubjects,
   presentationChannel,
   readNeedsYouCursor,
+  readNight,
   shellAlerts,
   WEB_ALERT_FRESH_MS,
   writeNeedsYouCursor,
+  writeNight,
   type NeedsYouSource,
   type PresentationChannel,
   type ShellAlertsSeen,
@@ -53,7 +65,11 @@ import {
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import { threadsNeedingYou } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  threadNeedKindLabel,
+  threadsNeedingYou,
+  threadWaitingNeeds,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { NeedsYouSubject } from "@t3tools/contracts/needsYou";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
@@ -77,7 +93,15 @@ export const needsYouCountAtom = Atom.make(0).pipe(
   Atom.withLabel("web-needs-you-count"),
 );
 
-const EMPTY_INPUT = {};
+const SUBJECTS_INPUT = { keepsQuietHours: true };
+/** The summary's place among notifications and toasts: it covers every environment. */
+const SUMMARY_TAG = "t3-needs-you-digest";
+const needsYouTitle = (count: number) =>
+  msg`${plural({ count }, { one: part`${{ count }} thread needs you`, other: part`${{ count }} threads need you` })}`;
+const moreWaits = (count: number) =>
+  msg({
+    context: "last line of a notification that lists questions and approvals",
+  })`and ${{ count }} more`;
 
 /** Runs `claim` while this tab alone holds the claims, so two tabs never claim the same subject. */
 function withClaimsLock(claim: () => Promise<void>): void {
@@ -114,6 +138,10 @@ export function startThreadNotifications(
     {
       environmentId: EnvironmentId;
       threadId: ThreadId;
+      /** What the thread's notification is about now. */
+      subjectId: string;
+      /** It names several threads, so what happens to one of them does not close it. */
+      several: boolean;
       notification: Notification;
       /** The window gained focus since it was shown; set only where focus leaves it on screen. */
       focusedSince: boolean;
@@ -163,7 +191,10 @@ export function startThreadNotifications(
   };
 
   // Toasts by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<{ readonly id: ToastId; readonly tag: string }>>();
+  const openToasts = new Map<
+    string,
+    Array<{ readonly id: ToastId; readonly tag: string; readonly subjectId: string }>
+  >();
   const forgetToast = (key: string, toastId: ToastId) => {
     const remaining = (openToasts.get(key) ?? []).filter((toast) => toast.id !== toastId);
     if (remaining.length === 0) openToasts.delete(key);
@@ -177,9 +208,9 @@ export function startThreadNotifications(
     }
   };
   const closeMatchingNotifications = (shouldClose: (key: string) => boolean) => {
-    closeToasts(shouldClose);
+    closeToasts((key) => key !== SUMMARY_TAG && shouldClose(key));
     for (const [tag, entry] of pending) {
-      if (!shouldClose(threadKey(entry))) continue;
+      if (entry.several || !shouldClose(threadKey(entry))) continue;
       entry.notification.close();
       pending.delete(tag);
     }
@@ -232,7 +263,7 @@ export function startThreadNotifications(
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
     for (const [tag, entry] of pending) {
-      if (!entry.focusedSince || threadKey(entry) !== opened) continue;
+      if (!entry.focusedSince || entry.several || threadKey(entry) !== opened) continue;
       entry.notification.close();
       pending.delete(tag);
     }
@@ -283,26 +314,32 @@ export function startThreadNotifications(
         for (const entry of pending.values()) entry.focusedSince = true;
       }
     : clearPending;
-  /** A resolved subject takes its notification and toast with it. */
-  const closeTag = (tag: string) => {
-    pending.get(tag)?.notification.close();
-    pending.delete(tag);
+  /** A resolved subject takes the notification and toast with it that still show it. */
+  const closeResolved = (tag: string, subjectId: string) => {
     for (const toasts of openToasts.values()) {
-      for (const toast of toasts) if (toast.tag === tag) toastManager.close(toast.id);
+      for (const toast of toasts) {
+        if (toast.tag === tag && toast.subjectId === subjectId) toastManager.close(toast.id);
+      }
+    }
+    if (pending.get(tag)?.subjectId === subjectId) {
+      pending.get(tag)?.notification.close();
+      pending.delete(tag);
     }
   };
 
   const isFinishedTurn = (subject: NeedsYouSubject) =>
     subject.source === "run" && subject.kind === "completed";
 
-  const tabState = (finishedTurn: boolean) => {
-    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
-      getClientSettings();
+  /** `covered`: the summary after a night speaks for it, so only a toast shows it. */
+  const tabState = (finishedTurn: boolean, covered = false) => {
+    const settings = getClientSettings();
+    const { inAppNotificationsEnabled, notificationsOnlyWhenNeeded } = settings;
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
     const mode =
-      finishedTurn && !resolveThreadAlertKinds(notificationsOnlyWhenNeeded).notifyOnCompletion
+      covered ||
+      (finishedTurn && !resolveThreadAlertKinds(notificationsOnlyWhenNeeded).notifyOnCompletion)
         ? "off"
-        : notificationMode;
+        : activeNotificationMode(settings);
     return {
       system:
         hasDesktopNotifications(mode) &&
@@ -314,13 +351,11 @@ export function startThreadNotifications(
     };
   };
 
+  /** A thread has one notification, which changes as more happens in it. */
   const subjectTag = (environmentId: EnvironmentId, subject: NeedsYouSubject) =>
     subject.source === "digest"
-      ? "t3-needs-you-digest"
-      : threadNotificationTag(
-          environmentId,
-          `${subject.threadId}/${subject.replaces ?? subject.id}`,
-        );
+      ? SUMMARY_TAG
+      : threadNotificationTag(environmentId, subject.threadId);
 
   /**
    * The thread a subject is about as this tab shows it, null when it should not present, or
@@ -345,10 +380,8 @@ export function startThreadNotifications(
     if (
       thread.archivedAt !== null ||
       registry.get(environmentThreadShells.hiddenThreadKeysAtom).has(key) ||
-      (subject.source !== "digest" && !inProjectScope(environmentId, thread)) ||
-      (subject.source !== "digest" &&
-        !failureWoke &&
-        effectiveSnoozed(thread, { now: new Date().toISOString() }))
+      !inProjectScope(environmentId, thread) ||
+      (!failureWoke && effectiveSnoozed(thread, { now: new Date().toISOString() }))
     ) {
       return null;
     }
@@ -362,20 +395,27 @@ export function startThreadNotifications(
     return { thread, status };
   };
 
-  /** Presents the subject through the channel; false when the browser rejected it. */
+  /**
+   * Presents the subject through the channel; false when the browser rejected it. A summary says
+   * how many threads it names.
+   */
   const present = (
     environmentId: EnvironmentId,
     subject: NeedsYouSubject,
-    target: Exclude<ReturnType<typeof presentableThread>, null | "waiting">,
+    target: {
+      readonly thread: EnvironmentThreadShell;
+      readonly status: ReturnType<typeof resolveSidebarThreadStatus>;
+    },
     channel: PresentationChannel,
     quiet: boolean,
     m: MessageResolver,
+    named = 1,
   ): boolean => {
     const { thread, status } = target;
     const completion = isFinishedTurn(subject);
     const title =
       subject.source === "digest"
-        ? (subject.text ?? m(msg("Threads need you")))
+        ? m(needsYouTitle(named))
         : subject.source === "reminder"
           ? m(msg("Still waiting for you"))
           : completion
@@ -391,13 +431,17 @@ export function startThreadNotifications(
                   : m(msg("Input needed"));
     const body =
       subject.source === "digest"
-        ? m(msg`Waiting longest: ${{ title: thread.title }}`)
+        ? (subject.text ?? "")
         : subject.source === "reminder"
           ? `${thread.title}: ${subject.text ?? ""}`
           : thread.title;
     const tag = subjectTag(environmentId, subject);
     const threadRef = scopeThreadRef(environmentId, thread.id);
     const navigate = () => {
+      if (named > 1) {
+        void router.navigate({ to: "/triage", search: { all: true } });
+        return;
+      }
       followLayoutCompanions(() =>
         useLayoutStore.getState().focusChat({ kind: "server", threadRef }),
       );
@@ -407,7 +451,7 @@ export function startThreadNotifications(
       });
     };
     const open = () => {
-      if (!revealThreadPopout(threadRef)) navigate();
+      if (named > 1 || !revealThreadPopout(threadRef)) navigate();
     };
     const sound = () => {
       if (!tabState(completion).sound || quiet) return;
@@ -417,7 +461,7 @@ export function startThreadNotifications(
       );
     };
     if (channel === "toast") {
-      const toastKey = threadKey({ environmentId, threadId: thread.id });
+      const toastKey = named > 1 ? SUMMARY_TAG : threadKey({ environmentId, threadId: thread.id });
       // Like a notification's tag, a newer toast takes the place of the one it replaces.
       for (const toast of openToasts.get(toastKey) ?? []) {
         if (toast.tag === tag) toastManager.close(toast.id);
@@ -442,14 +486,17 @@ export function startThreadNotifications(
           ),
         },
         actionProps: {
-          children: m(msg("Open thread")),
+          children: named > 1 ? m(msg("Needs you")) : m(msg("Open thread")),
           onClick: () => {
             toastManager.close(toastId);
             open();
           },
         },
       });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), { id: toastId, tag }]);
+      openToasts.set(toastKey, [
+        ...(openToasts.get(toastKey) ?? []),
+        { id: toastId, tag, subjectId: subject.id },
+      ]);
       sound();
       return true;
     }
@@ -472,6 +519,8 @@ export function startThreadNotifications(
       pending.set(tag, {
         environmentId,
         threadId: thread.id,
+        subjectId: subject.id,
+        several: named > 1,
         notification,
         focusedSince: false,
       });
@@ -481,7 +530,7 @@ export function startThreadNotifications(
       notification.addEventListener("click", () => {
         notification.close();
         forgetNotification(tag, notification);
-        if (revealThreadPopout(threadRef)) return;
+        if (named <= 1 && revealThreadPopout(threadRef)) return;
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         navigate();
@@ -516,18 +565,24 @@ export function startThreadNotifications(
       const m = await getMessages().catch(() => mSource);
       const storage = needsYouStorage();
       const nowMs = Date.now();
+      // First, since what it names needs no alert of its own.
+      presentSummary(m);
+      const night = keepNight();
       for (const subject of subjects()) {
         // A newer version, such as its resolution, waits behind this lock and decides it.
         if (subject.version < (newest.get(subject.id) ?? 0)) continue;
         deferred.delete(subject.id);
         if (subject.resolved) {
-          closeTag(subjectTag(environmentId, subject));
+          closeResolved(subjectTag(environmentId, subject), subject.id);
           continue;
         }
+        // One server's own count, from before the morning summary; this browser makes its own.
+        if (subject.source === "digest") continue;
         // Its ask takes its place: shown with a sound where this completion was not shown.
         if (subject.superseded) continue;
         if (Date.parse(subject.publishedAt) < nowMs - WEB_ALERT_FRESH_MS) continue;
-        if (claimedNeedsYouSubject(storage, environmentId, subject.id, nowMs)) continue;
+        if (claimedNeedsYouSubject(storage, environmentId, subject.id, nowMs, subject.text))
+          continue;
         const target = presentableThread(environmentId, subject);
         if (target === "waiting") {
           deferred.set(subject.id, subject);
@@ -538,11 +593,21 @@ export function startThreadNotifications(
         // A thread watched in its own focused window is seen there; the main window has only a
         // placeholder for a popped-out thread.
         const popoutFocused = isThreadPopoutFocused(threadRef);
-        const state = tabState(isFinishedTurn(subject));
+        const covered = summaryCovers(
+          night,
+          environmentId,
+          {
+            source: subject.source,
+            at: Date.parse(subject.at),
+            publishedAt: Date.parse(subject.publishedAt),
+          },
+          nowMs,
+        );
+        const state = tabState(isFinishedTurn(subject), covered);
         const tab = {
           ...state,
           focused: state.focused || popoutFocused,
-          scheduled: subject.source === "reminder" || subject.source === "digest",
+          scheduled: subject.source === "reminder",
           viewing:
             popoutFocused ||
             (isOnScreen(environmentId, target.thread) && !isThreadPoppedOut(threadRef)),
@@ -554,8 +619,9 @@ export function startThreadNotifications(
         }
         // An ask that replaces its run's completion is quiet where that completion was presented.
         const quiet =
-          subject.replaces !== undefined &&
-          claimedNeedsYouSubject(storage, environmentId, subject.replaces, nowMs);
+          covered ||
+          (subject.replaces !== undefined &&
+            claimedNeedsYouSubject(storage, environmentId, subject.replaces, nowMs));
         // A browser can refuse a system notification it allows. A focused tab then uses its other
         // channels; a background one waits to be focused.
         const fallback =
@@ -570,7 +636,7 @@ export function startThreadNotifications(
           deferred.set(subject.id, subject);
           continue;
         }
-        claimNeedsYouSubject(storage, environmentId, subject.id, nowMs);
+        claimNeedsYouSubject(storage, environmentId, subject.id, nowMs, subject.text);
       }
       done();
     });
@@ -675,7 +741,7 @@ export function startThreadNotifications(
     let source: NeedsYouSource | null = null;
     let shellAlertsWatch: ReturnType<typeof watchShellAlerts> | null = null;
     const unsubscribeSubjects = registry.subscribe(
-      needsYouSubjectsAtom({ environmentId, input: EMPTY_INPUT }),
+      needsYouSubjectsAtom({ environmentId, input: SUBJECTS_INPUT }),
       (result) => {
         source = needsYouSource(source, result);
         if (source === "shells") shellAlertsWatch ??= watchShellAlerts(environmentId);
@@ -708,6 +774,7 @@ export function startThreadNotifications(
     };
   };
   const retryDeferred = () => {
+    summarize();
     for (const { retry } of watched.values()) retry();
   };
   window.addEventListener("focus", retryDeferred);
@@ -766,15 +833,108 @@ export function startThreadNotifications(
     };
   };
 
-  // The count is state, not unread notifications: it stays until the threads are answered.
-  let shownCount: number | null = null;
-  const updateNeedsYou = () => {
-    const count = threadsNeedingYou(
+  const threadsThatNeedYou = () =>
+    threadsNeedingYou(
       filterVisibleThreadListThreads(registry.get(environmentThreadShells.quietThreadShellsAtom), {
         delegatedUnderParent: registry.get(environmentThreadShells.delegatedUnderParentAtom),
       }),
       { now: new Date().toISOString() },
-    ).length;
+    );
+  // The night this tab could not save, such as where storage is blocked or full.
+  let unsavedNight: NightRecord | undefined;
+  const saveNight = (night: NightRecord) => {
+    unsavedNight = writeNight(needsYouStorage(), night) ? undefined : night;
+  };
+  /** This browser's night under the hours and time zone it has now. Runs under the claims lock. */
+  const keepNight = (): NightRecord => {
+    const before = unsavedNight ?? readNight(needsYouStorage());
+    const hours = { enabled: getClientSettings().quietHours, timeZone: machineTimeZone() };
+    const night = keepHours(before, hours, Date.now());
+    if (night !== before || unsavedNight !== undefined) saveNight(night);
+    return night;
+  };
+  /** What a listed thread waits on, a subagent's request on it included. */
+  const needsOf = (
+    thread: EnvironmentThreadShell,
+    nowMs: number,
+    m: MessageResolver,
+  ): ReadonlyArray<WaitingNeed> => {
+    const own = threadWaitingNeeds(thread, nowMs, m);
+    if (thread.pendingSubagentRequest == null) return own;
+    const shell = registry.get(environmentShell.stateValueAtom(thread.environmentId));
+    const threads = Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : [];
+    const text = threadNeedKindLabel({ kind: "subagent", text: null, since: null }, m);
+    const requests = threads.flatMap(({ id, lineage, pendingRuntimeRequest: request }) =>
+      id !== thread.id && lineage.rootThreadId === thread.source.lineage.rootThreadId && request
+        ? [{ since: request.createdAt.epochMilliseconds, text }]
+        : [],
+    );
+    // One that waits on another server's thread.
+    return requests.length === 0
+      ? [...own, { since: Date.parse(thread.updatedAt), text }]
+      : [...own, ...requests];
+  };
+  /**
+   * Once a night ended, one notification says what still waits in every environment that answers. It
+   * stays owed until a tab showed it, and changes when a server with a need from the night connects
+   * later. Runs under the claims lock.
+   */
+  const presentSummary = (m: MessageResolver) => {
+    const night = keepNight();
+    const nowMs = Date.now();
+    // Right after a machine wakes, a list is last night's until its server answers.
+    const live = threadsThatNeedYou().filter(
+      ({ environmentId }) =>
+        registry.get(environmentShell.stateValueAtom(environmentId)).status === "live",
+    );
+    const summary = nightSummary(
+      night,
+      live.map((thread) => ({
+        environmentId: thread.environmentId,
+        title: thread.title,
+        needs: needsOf(thread, nowMs, m),
+        thread,
+      })),
+      nowMs,
+    );
+    if (summary === null) return;
+    const tab = { ...tabState(false), scheduled: true, viewing: false };
+    const channel = presentationChannel(tab);
+    if (channel === null) return;
+    updateNeedsYou();
+    const [{ thread }] = summary.threads;
+    const now = new Date(nowMs).toISOString();
+    const subject: NeedsYouSubject = {
+      id: "digest",
+      version: 0,
+      source: "digest",
+      kind: "digest",
+      threadId: thread.id,
+      at: now,
+      publishedAt: now,
+      text: [...summary.lines, ...(summary.more === 0 ? [] : [m(moreWaits(summary.more))])].join(
+        "\n",
+      ),
+      resolved: false,
+      superseded: false,
+    };
+    const target = { thread, status: resolveSidebarThreadStatus(thread) };
+    const show = (through: PresentationChannel) =>
+      present(thread.environmentId, subject, target, through, false, m, summary.threads.length);
+    // A browser can refuse a system notification it allows; a focused tab has other channels.
+    const fallback =
+      channel === "system" && tab.focused ? presentationChannel({ ...tab, system: false }) : null;
+    if (show(channel) || (fallback !== null && show(fallback))) {
+      saveNight(toldSummary(night, summary, nowMs));
+    }
+  };
+  const summarize = () =>
+    withClaimsLock(async () => presentSummary(await getMessages().catch(() => mSource)));
+
+  // The count is state, not unread notifications: it stays until the threads are answered.
+  let shownCount: number | null = null;
+  const updateNeedsYou = () => {
+    const count = threadsThatNeedYou().length;
     if (count === shownCount) return;
     shownCount = count;
     registry.set(needsYouCountAtom, count);
@@ -786,8 +946,11 @@ export function startThreadNotifications(
     }),
     registry.subscribe(environmentThreadShells.delegatedUnderParentAtom, updateNeedsYou),
   ];
-  // Snoozes end without a shell change.
-  const countInterval = setInterval(updateNeedsYou, 60_000);
+  // Snoozes and quiet hours end without a shell change.
+  const countInterval = setInterval(() => {
+    updateNeedsYou();
+    summarize();
+  }, 60_000);
 
   const syncProjectScope = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
@@ -820,6 +983,8 @@ export function startThreadNotifications(
     syncProjectScope();
     applyMode();
     syncEnvironments();
+    // Hours that changed can end the night, and a new browser starts to keep them.
+    summarize();
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
   const unsubscribeEnvironmentIds = registry.subscribe(

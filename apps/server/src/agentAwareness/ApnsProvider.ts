@@ -113,14 +113,42 @@ export function makeLiveActivityPayload(input: {
   };
 }
 
+/** Starts what an alert carries for a reply, since alerts name themselves. */
+export const ALERT_REPLY_PREFIX = "alert:";
+
+/** What an alert carries for a reply to send back: which alert it answers. */
+const alertReplyToken = (subjectId: string) => `${ALERT_REPLY_PREFIX}${subjectId}`;
+
+/**
+ * What a reply from an alert answers: its ask, its request, or nothing that waits, as from a Done.
+ * Notifications from before alerts named themselves carry the bare id of their ask.
+ */
+export function alertReplyTarget(token: string): {
+  readonly kind: "ask" | "request" | "news";
+  readonly id: string;
+} {
+  if (!token.startsWith(ALERT_REPLY_PREFIX)) return { kind: "ask", id: token };
+  const subjectId = token.slice(ALERT_REPLY_PREFIX.length);
+  const [, source, id = ""] = /^(?:remind:)?(ask|request):(.+)$/s.exec(subjectId) ?? [];
+  return source === "ask" || source === "request"
+    ? { kind: source, id }
+    : { kind: "news", id: subjectId };
+}
+
+/** Whether the digest is that of the alert, or its reminder, about this request (`apnsCollapseId`). */
+export const isAlertAbout = (collapseId: string, requestId: string) =>
+  [`request:${requestId}`, `remind:request:${requestId}`].some(
+    (subjectId) => apnsCollapseId(subjectId) === collapseId,
+  );
+
 export function makeNotificationPayload(input: {
   readonly title: string;
   readonly body: string;
   readonly environmentId: string;
   readonly threadId: string;
   readonly deepLink: string;
-  /** The ask the alert is about and its decision, so a reply from it answers that ask. */
-  readonly askId?: string | undefined;
+  /** The alert, for a reply from it, and the decision of the ask it is about. */
+  readonly subjectId?: string | undefined;
   readonly askText?: string | undefined;
   readonly category?: ApnsNotificationCategory | undefined;
   // Time-sensitive alerts break through Focus. Needs the app's time-sensitive entitlement.
@@ -143,7 +171,8 @@ export function makeNotificationPayload(input: {
     environmentId: input.environmentId,
     threadId: input.threadId,
     deepLink: input.deepLink,
-    ...(input.askId === undefined ? {} : { askId: input.askId }),
+    // The phone sends `askId` back as it came, whatever the alert is about.
+    ...(input.subjectId === undefined ? {} : { askId: alertReplyToken(input.subjectId) }),
     ...(input.askText === undefined ? {} : { askText: input.askText }),
   };
 }
@@ -161,8 +190,8 @@ export function makeBadgeRequest(badge: number) {
 }
 
 /**
- * Alerts with the same collapse key replace one another on the phone, such as an ask and its
- * run's "Done", or a retried alert and the copy APNs may already have delivered.
+ * Alerts with the same collapse key replace one another on the phone: all of a thread's, and a
+ * retried alert and the copy APNs may already have delivered.
  */
 export function apnsCollapseId(collapseKey: string): string {
   // APNs rejects collapse ids over 64 bytes.
@@ -175,8 +204,8 @@ export function makeApnsHeaders(input: {
   readonly pushType: "alert" | "liveactivity";
   readonly priority: "5" | "10";
   readonly collapseId?: string | undefined;
-  /** 0 delivers now or never, so an offline phone does not get it later. */
-  readonly expiration?: 0 | undefined;
+  /** Epoch seconds until which APNs keeps it for an offline phone; 0 delivers now or never. */
+  readonly expiration?: number | undefined;
 }): NodeHttp2.OutgoingHttpHeaders {
   return {
     ":method": "POST",
@@ -356,12 +385,14 @@ export class ApnsProvider extends Context.Service<
       readonly environmentId: string;
       readonly threadId: string;
       readonly deepLink: string;
-      readonly askId?: string | undefined;
+      readonly subjectId?: string | undefined;
       readonly askText?: string | undefined;
       readonly category?: ApnsNotificationCategory | undefined;
       readonly interruptionLevel?: "time-sensitive" | undefined;
       readonly badge?: number | undefined;
       readonly silent?: boolean | undefined;
+      /** Epoch seconds after which it no longer arrives, such as when quiet hours start. */
+      readonly expiration?: number | undefined;
       readonly collapseId: string;
     }) => Effect.Effect<ApnsDeliveryResult, ApnsProviderDeliveryError>;
     readonly sendBadge: (input: {
@@ -447,6 +478,7 @@ const make = Effect.gen(function* () {
         pushType: "alert",
         priority: "10",
         collapseId: input.collapseId,
+        expiration: input.expiration,
         payload: makeNotificationPayload(input),
       });
     }),

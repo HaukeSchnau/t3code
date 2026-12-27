@@ -250,6 +250,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * (`PEER_LINK_NEEDS_YOU_ROUTE`).
    */
   appIconBadge: ForwardCompatibleOptional(AppIconBadge),
+  /** Keeps a phone's quiet hours. A phone registers them again with a server that learned to. */
+  quietHours: Schema.optionalKey(Schema.Boolean),
   /** A full-access link can ask this server for a one-time pairing credential for a client
       of the linking environment. Absent on servers from before it. */
   linkClientPairing: Schema.optionalKey(Schema.Boolean),

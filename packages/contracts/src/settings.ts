@@ -581,6 +581,8 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationsOnlyWhenNeeded: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** No sounds or system notifications from 22:00 to 08:00, then one summary. */
+  quietHours: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),

@@ -59,7 +59,11 @@ const environmentConfigsMock = vi.hoisted(() => ({
     string,
     {
       environment: {
-        capabilities: { agentActivityPublishing?: boolean; appIconBadge?: "own" | "sum" | "none" };
+        capabilities: {
+          agentActivityPublishing?: boolean;
+          appIconBadge?: "own" | "sum" | "none";
+          quietHours?: boolean;
+        };
       };
     }
   >(),
@@ -313,6 +317,65 @@ describe("accountless agent awareness registration", () => {
     expect(vi.mocked(environment.registerDevice).mock.calls[3]?.[0]).toBe("env-c");
   });
 
+  it("sends its quiet hours again once a server that did not know them does", async () => {
+    const environment = fleet("env-1");
+    const runs = (capabilities: { quietHours?: boolean }) =>
+      environmentConfigsMock.configs.set("env-1", { environment: { capabilities } });
+    runs({});
+    setAgentAwarenessEnvironmentTransport(environment);
+    await vi.waitFor(() => expect(registrationRecord.value).not.toBeNull());
+    const reconnect = async () => {
+      retryAgentAwarenessRegistration();
+      await runtime.runPromiseExit(updateAgentAwarenessRegistrationPreferences({}));
+    };
+    await reconnect();
+    expect(environment.registerDevice).toHaveBeenCalledTimes(1);
+    // It updates; until its config loads again, what it holds is unknown.
+    environmentConfigsMock.configs.clear();
+    await reconnect();
+    expect(environment.registerDevice).toHaveBeenCalledTimes(1);
+    runs({ quietHours: true });
+    await reconnect();
+    await reconnect();
+    expect(environment.registerDevice).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells a server that slept while the phone travelled its new time zone once they connect", async () => {
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
+    const travelTo = (timeZone: string) =>
+      zone.mockReturnValue({ timeZone } as Intl.ResolvedDateTimeFormatOptions);
+    let asleep = false;
+    const environment = fleet("sum", "worker");
+    vi.mocked(environment.registerDevice).mockImplementation((environmentId) =>
+      asleep && environmentId === "worker"
+        ? Promise.reject(new Error("It sleeps."))
+        : Promise.resolve({ accepted: true as const, deliveryConfigured: true }),
+    );
+    const reconnect = async () => {
+      retryAgentAwarenessRegistration();
+      await runtime.runPromiseExit(updateAgentAwarenessRegistrationPreferences({}));
+      return vi
+        .mocked(environment.registerDevice)
+        .mock.calls.splice(0)
+        .map(([id, input]) => [id, input.preferences.quietHours?.timeZone]);
+    };
+    try {
+      travelTo("Europe/Berlin");
+      setAgentAwarenessEnvironmentTransport(environment);
+      await reconnect();
+      asleep = true;
+      travelTo("America/Los_Angeles");
+      expect(new Set((await reconnect()).map(([, sent]) => sent))).toEqual(
+        new Set(["America/Los_Angeles"]),
+      );
+      asleep = false;
+      expect(await reconnect()).toEqual([["worker", "America/Los_Angeles"]]);
+      expect(await reconnect()).toEqual([]);
+    } finally {
+      zone.mockRestore();
+    }
+  });
+
   it("registers with a server that connects while another one's registration is under way", async () => {
     let awake = false;
     let answerB!: () => void;
@@ -423,13 +486,15 @@ describe("accountless agent awareness registration", () => {
     expect(registrationRecord.value).toEqual({ environments: { "env-b": expect.any(String) } });
     const remaining = fleet("env-b");
     setAgentAwarenessEnvironmentTransport(remaining);
-    await vi.waitFor(() => expect(getAgentAwarenessRegistrationStatus()).toBe("registered"));
-    expect(remaining.registerDevice).not.toHaveBeenCalled();
+    // It learns that it is the only one now, so its summary leaves its name out.
+    await vi.waitFor(() => expect(registeredWith(remaining)).toEqual(["env-b"]));
+    expect(vi.mocked(remaining.registerDevice).mock.calls[0]?.[1].onlyServer).toBe(true);
 
-    // Switching them back on registers both again.
+    // Switching them back on registers both again, and the third hears that it has company.
     const all = fleet("env-a", "env-b", "env-c");
     setAgentAwarenessEnvironmentTransport(all);
-    await vi.waitFor(() => expect(registeredWith(all)).toEqual(["env-a", "env-c"]));
+    await vi.waitFor(() => expect(registeredWith(all)).toEqual(["env-a", "env-b", "env-c"]));
+    expect(vi.mocked(all.registerDevice).mock.calls[1]?.[1].onlyServer).toBe(false);
   });
 
   it("registers the Live Activity with every server until one that drives the card took it", async () => {

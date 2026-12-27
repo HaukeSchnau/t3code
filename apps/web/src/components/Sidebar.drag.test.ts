@@ -352,6 +352,8 @@ describe("sidebar drag projection", () => {
     const items = [
       marker("needs-you-header"),
       thread("n", "needs-you"),
+      marker("older-header"),
+      thread("o", "older"),
       pinnedHeader,
       thread("p", "pinned"),
       divider,
@@ -361,6 +363,7 @@ describe("sidebar drag projection", () => {
     ];
     const result = preview({ items, settledOrder: [], settledExpanded: true }, "a2", "p");
     expect(result.get(sidebarMarkerId("needs-you-header"))).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("older-header"))).toEqual(stationary);
     expect(result.get("n")).toEqual(stationary);
     expect(result.get("p")!.y).toBeGreaterThan(0);
   });

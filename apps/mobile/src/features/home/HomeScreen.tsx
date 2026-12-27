@@ -104,6 +104,7 @@ import {
   ThreadListRow,
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
+  ThreadListOlderShelfHeader,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
   ThreadListNeedsYouEnd,
@@ -489,6 +490,7 @@ export function HomeScreen(props: HomeScreenProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
+    olderShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
@@ -497,6 +499,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
+    toggleOlderShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
@@ -586,6 +589,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     projectFolders,
     snoozedShelfExpanded,
+    olderShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
     toggledGroupKeys,
@@ -760,6 +764,17 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     if (item.type === "list-needs-you-section") {
       return <ThreadListNeedsYouHeader count={item.count} />;
+    }
+    if (item.type === "list-older-shelf") {
+      return (
+        <ThreadListOlderShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleOlderShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
     }
     if (item.type === "list-needs-you-end") return <ThreadListNeedsYouEnd />;
     if (item.type === "list-group") {

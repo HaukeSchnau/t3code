@@ -30,6 +30,7 @@ describe("agent awareness registration payload", () => {
         apsEnvironment: "sandbox",
         pushToken: "apns-token",
         notificationsEnabled: true,
+        onlyServer: true,
         preferences: { liveActivitiesEnabled: false },
       }),
     ).toEqual({
@@ -41,6 +42,7 @@ describe("agent awareness registration payload", () => {
       bundleId: "dev.schnau.t3code",
       apsEnvironment: "sandbox",
       pushToken: "apns-token",
+      onlyServer: true,
       preferences: {
         liveActivitiesEnabled: false,
         notificationsEnabled: true,
@@ -48,6 +50,10 @@ describe("agent awareness registration payload", () => {
         notifyOnInput: true,
         notifyOnCompletion: true,
         notifyOnFailure: true,
+        quietHours: {
+          enabled: true,
+          timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
       },
     });
   });

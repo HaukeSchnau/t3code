@@ -18,6 +18,7 @@ import {
   stepNeedsYouDeck,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import { useSearch } from "@tanstack/react-router";
 import { ChevronLeftIcon, ChevronRightIcon, InboxIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { T, useGT, Var } from "gt-react";
@@ -45,6 +46,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { TriageCard } from "./TriageCard";
 import { triageEscapeCloses, triageKeyTarget } from "./triageKeys";
 
+const NO_SCOPE: ReadonlyArray<string> = [];
+
 const triageDrafts = makeNeedsYouDraftStore({
   loaded: () => durableCommandOutbox().loaded(),
   holdsThread: (key) =>
@@ -55,13 +58,12 @@ const triageDrafts = makeNeedsYouDraftStore({
 });
 
 /**
- * The sidebar's Needs you section: its environment and project filters, the threads it lists, and
- * its snooze rule.
+ * The sidebar's Needs you section: the threads it lists, its snooze rule, and its environment and
+ * project filters, unless a summary opened it for `all`.
  */
-function useNeedsYouDeckThreads() {
-  const excludedEnvironmentIds = new Set(
-    useUiStateStore((store) => store.sidebarExcludedEnvironmentIds),
-  );
+function useNeedsYouDeckThreads(all: boolean) {
+  const excluded = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
+  const excludedEnvironmentIds = new Set(all ? [] : excluded);
   const allThreads = useQuietThreadShells();
   const threads =
     excludedEnvironmentIds.size === 0
@@ -69,7 +71,8 @@ function useNeedsYouDeckThreads() {
       : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
   const delegatedUnderParent = useDelegatedUnderParent();
   const projectGroups = useSidebarProjectGroups(excludedEnvironmentIds);
-  const scopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
+  const listScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
+  const scopeKeys = all ? NO_SCOPE : listScopeKeys;
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const snapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const configsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
@@ -99,7 +102,8 @@ function useNeedsYouDeckThreads() {
 /** The threads that need you, one card at a time, oldest first. */
 export function TriagePage() {
   const gt = useGT();
-  const cards = useNeedsYouDeckThreads();
+  const { all = false } = useSearch({ from: "/_chat/triage" });
+  const cards = useNeedsYouDeckThreads(all);
   const session = useSyncExternalStore(triageDrafts.subscribe, triageDrafts.getSnapshot);
   const keys = cards.map(needsYouDeckKey);
   const [stored, setStored] = useState(EMPTY_NEEDS_YOU_DECK);

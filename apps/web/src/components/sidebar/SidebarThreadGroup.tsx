@@ -50,6 +50,7 @@ import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
+  isNeedsYouSection,
   resolveSidebarV2TopStatus,
   resolveThreadLastVisitedAt,
   type SidebarSection,
@@ -539,7 +540,7 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           )}
           <MenuSeparator />
-          {section === "needs-you" || threadGroupPinnable(section) ? (
+          {isNeedsYouSection(section) || threadGroupPinnable(section) ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
               {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}

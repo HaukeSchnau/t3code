@@ -397,7 +397,23 @@ function registrationSignature(body: AgentAwarenessDeviceRegistrationInput): str
     body.preferences.notifyOnInput,
     body.preferences.notifyOnCompletion,
     body.preferences.notifyOnFailure,
+    // Travelling to another time zone registers again, the next time the app comes to the front.
+    JSON.stringify(body.preferences.quietHours),
+    body.onlyServer,
   ].join("|");
+}
+
+/**
+ * What an environment holds once it took this registration. A server from before quiet hours drops
+ * them, so its entry no longer matches once it updated. While its config has not loaded, either
+ * entry counts as held.
+ */
+function heldSignatures(environmentId: EnvironmentId, signature: string) {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  const withHours = `${signature}|quiet-hours`;
+  if (config === undefined) return { taken: signature, accepts: [signature, withHours] };
+  const taken = config.environment.capabilities.quietHours === true ? withHours : signature;
+  return { taken, accepts: [taken] };
 }
 
 const loadRegistrationRecord = Effect.gen(function* () {
@@ -483,8 +499,10 @@ const registerDeviceWithEnvironments = Effect.fn(
   let unconfigured = false;
   let lastError: AgentAwarenessOperationError | null = null;
   for (const environmentId of transport.environmentIds) {
-    if (!needsAndroidReplay && held[environmentId] === signature) {
-      environments[environmentId] = signature;
+    const { taken, accepts } = heldSignatures(environmentId, signature);
+    const before = held[environmentId];
+    if (!needsAndroidReplay && before !== undefined && accepts.includes(before)) {
+      environments[environmentId] = before;
       continue;
     }
     if (expectedGeneration !== deviceRegistrationGeneration) return;
@@ -503,13 +521,14 @@ const registerDeviceWithEnvironments = Effect.fn(
       lastError = outcome.failure;
       // Whatever it held, it still holds while it does not answer. A changed registration it
       // may have taken before the answer was lost is sent again.
-      const before = held[environmentId];
-      if (before !== undefined) environments[environmentId] = before === signature ? before : "";
+      if (before !== undefined) {
+        environments[environmentId] = accepts.includes(before) ? before : "";
+      }
       continue;
     }
     // It holds the registration, and is asked again until it can deliver.
     unconfigured ||= !outcome.success.deliveryConfigured;
-    environments[environmentId] = outcome.success.deliveryConfigured ? signature : "";
+    environments[environmentId] = outcome.success.deliveryConfigured ? taken : "";
   }
   const next: MobileStorage.AgentAwarenessRegistrationRecord = {
     environments,
@@ -881,6 +900,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
         : {}),
       ...(pushTokenRegistration.pushToken ? { pushToken: pushTokenRegistration.pushToken } : {}),
       notificationsEnabled: pushTokenRegistration.notificationsEnabled,
+      onlyServer: transport?.environmentIds.length === 1,
       preferences,
     }),
     expectedGeneration,

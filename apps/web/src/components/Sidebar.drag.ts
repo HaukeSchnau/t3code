@@ -1,6 +1,7 @@
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
+  isNeedsYouSection,
   resolveSidebarDropTarget,
   sidebarListItemId,
   sidebarMarkerId,
@@ -31,7 +32,10 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
     item.marker === "settled-header");
 
 const isCardSection = (section: SidebarSection) =>
-  section === "needs-you" || section === "pinned" || section === "active" || section === "working";
+  isNeedsYouSection(section) ||
+  section === "pinned" ||
+  section === "active" ||
+  section === "working";
 
 const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
@@ -223,6 +227,7 @@ export function createSidebarSortingStrategy(input: {
     }
     const groups: Record<SidebarSection, Row[]> = {
       "needs-you": [],
+      older: [],
       pinned: [],
       active: [],
       working: [],
@@ -243,7 +248,7 @@ export function createSidebarSortingStrategy(input: {
       if (item.kind === "thread" && item.hidden) continue;
       // Rows under a group heading have their own height. Needs you cards carry an extra line,
       // so they measure neither row height.
-      if (item.kind === "thread" && item.group === undefined && item.section !== "needs-you") {
+      if (item.kind === "thread" && item.group === undefined && !isNeedsYouSection(item.section)) {
         if (isCardSection(item.section)) cardHeight ??= rects[index]?.height;
         else slimHeight ??= rects[index]?.height;
       }
@@ -309,6 +314,10 @@ export function createSidebarSortingStrategy(input: {
     if (items.some((item) => item.kind === "marker" && item.marker === "needs-you-header")) {
       marker("needs-you-header");
       projected.push(...groups["needs-you"]);
+      if (items.some((item) => item.kind === "marker" && item.marker === "older-header")) {
+        marker("older-header");
+        projected.push(...groups.older);
+      }
     }
     marker("pinned-header");
     projected.push(...groups.pinned);

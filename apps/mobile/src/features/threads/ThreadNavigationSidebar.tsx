@@ -104,6 +104,7 @@ import {
   ThreadListRow,
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
+  ThreadListOlderShelfHeader,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
   ThreadListNeedsYouEnd,
@@ -342,6 +343,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
+    olderShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
@@ -350,6 +352,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
+    toggleOlderShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
@@ -438,6 +441,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     projectFolders,
     snoozedShelfExpanded,
+    olderShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
     toggledGroupKeys,
@@ -745,6 +749,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }
       case "list-needs-you-section":
         return <ThreadListNeedsYouHeader count={item.count} pane="sidebar" />;
+      case "list-older-shelf":
+        return (
+          <ThreadListOlderShelfHeader
+            count={item.count}
+            disabled={item.disabled}
+            expanded={item.expanded}
+            onToggle={toggleOlderShelf}
+            pane="sidebar"
+          />
+        );
       case "list-needs-you-end":
         return <ThreadListNeedsYouEnd pane="sidebar" />;
       case "list-group":

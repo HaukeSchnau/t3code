@@ -1341,7 +1341,8 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
           followUps.save(input, { kind: "user", thread: null }),
         [FOLLOW_UP_WS_METHODS.history]: (input) =>
           followUps.history(input.id).pipe(Effect.map((changes) => ({ changes }))),
-        [NEEDS_YOU_WS_METHODS.subscribe]: () => needsYou.subjects,
+        [NEEDS_YOU_WS_METHODS.subscribe]: ({ keepsQuietHours }) =>
+          keepsQuietHours === true ? needsYou.subjects : needsYou.subjectsByDay,
         [WS_METHODS.artifactsReadMarkdown]: (input) => readArtifactMarkdown(input.url),
         [WS_METHODS.vcsJjRunAction]: (input) => jjWorkflow.runAction(input),
         [WS_METHODS.vcsJjThreadWork]: (input) =>

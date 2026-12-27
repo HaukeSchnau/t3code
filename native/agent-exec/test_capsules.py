@@ -7,9 +7,10 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
-import tarfile
 import unittest
 from unittest.mock import patch
+
+from backports.zstd import tarfile
 
 import agent_exec as runtime
 import capsules
@@ -237,6 +238,47 @@ class CapsuleTests(WorldTestCase):
         # worldfs puts the checkout back; its view gets a new admin link.
         self.assertFalse((root / "Repos/x/a").exists())
         self.assertFalse((root / "Repos/x/b").exists())
+
+    def test_a_capsule_is_compressed_and_an_older_plain_one_still_unpacks(self):
+        source, plain, packed = (self.base / name for name in ("layer", "plain.tar", "home.tar"))
+        source.mkdir()
+        text = '{"type":"user"}\n' * 100_000
+        (source / "session.jsonl").write_text(text)
+        with tarfile.open(plain, "w") as tar:
+            tar.add(source / "session.jsonl", arcname="session.jsonl")
+        self.assertEqual(capsules.pack(source, packed), packed.stat().st_size)
+        self.assertLess(packed.stat().st_size * 10, plain.stat().st_size)
+        for archive in (plain, packed):
+            target = self.base / f"from-{archive.stem}"
+            capsules.unpack(archive, target)
+            self.assertEqual((target / "session.jsonl").read_text(), text)
+
+    def test_a_damaged_capsule_fails_instead_of_unpacking_something_else(self):
+        source, packed = self.base / "layer", self.base / "home.tar"
+        source.mkdir()
+        # Random contents don't compress, so the archive holds them as they are.
+        for index in range(40):
+            (source / f"{index}.png").write_bytes(os.urandom(1 << 17))
+        capsules.pack(source, packed)
+        whole = packed.read_bytes()
+        flipped = bytearray(whole)
+        flipped[whole.index((source / "7.png").read_bytes()[1000:1064])] ^= 1
+        for name, damaged in (("cut", whole[:-20]), ("flipped", bytes(flipped))):
+            packed.write_bytes(damaged)
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "home.tar"):
+                capsules.unpack(packed, self.base / name)
+
+    def test_a_layer_that_cannot_be_read_is_an_error_and_a_missing_one_is_empty(self):
+        layer = self.base / "state/home"
+        capsules.pack(layer, self.base / "none.tar")
+        capsules.unpack(self.base / "none.tar", self.base / "none")
+        self.assertEqual(os.listdir(self.base / "none"), [])
+
+        layer.mkdir(parents=True)
+        layer.parent.chmod(0)
+        self.addCleanup(layer.parent.chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            capsules.pack(layer, self.base / "home.tar")
 
     def test_a_forced_release_restart_stops_a_thread_world_and_says_what_ran(self):
         record = self.create()

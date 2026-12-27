@@ -1,5 +1,6 @@
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import type { AgentAwarenessDeviceRegistrationInput } from "@t3tools/contracts/agentAwareness";
+import { machineTimeZone } from "@t3tools/shared/quietHours";
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";
 
@@ -25,6 +26,7 @@ export function makeAgentAwarenessDeviceRegistrationInput(
     readonly pushToken?: string;
     readonly pushToStartToken?: string;
     readonly notificationsEnabled: boolean;
+    readonly onlyServer: boolean;
     readonly preferences: Preferences;
   } & (
     | { readonly platform?: "ios"; readonly iosMajorVersion: number }
@@ -53,10 +55,15 @@ export function makeAgentAwarenessDeviceRegistrationInput(
     ...(input.apsEnvironment ? { apsEnvironment: input.apsEnvironment } : {}),
     ...(input.pushToken ? { pushToken: input.pushToken } : {}),
     ...(input.pushToStartToken ? { pushToStartToken: input.pushToStartToken } : {}),
+    onlyServer: input.onlyServer,
     preferences: {
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
       ...resolveThreadAlertKinds(input.preferences.notificationsOnlyWhenNeeded === true),
+      quietHours: {
+        enabled: input.preferences.quietHours !== false,
+        timeZone: machineTimeZone(),
+      },
     },
   };
 }
