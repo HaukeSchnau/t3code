@@ -10,7 +10,10 @@
 # The workspace adapter relies on 2.3.1's entry tasks and lock handling.
 assert lib.assertMsg (devenv.version == "2.3.1") "agent-exec needs devenv 2.3.1";
 let
-  python = pkgs.python3.withPackages (p: [ p.tomli-w ]);
+  python = pkgs.python3.withPackages (p: [
+    p.backports-zstd
+    p.tomli-w
+  ]);
   # TODO: Remove this patch when unionfs stops logging every directory entry by default.
   workspaceUnionfs = pkgs.unionfs-fuse.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [ ./agent-exec-unionfs-quiet.patch ];
