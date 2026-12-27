@@ -888,10 +888,6 @@ export const make = Effect.gen(function* () {
     yield* publicationLock.withPermits(1)(
       Effect.gen(function* () {
         if (unsaved) yield* storageLock.withPermits(1)(saveDevices);
-        const waiting = ((yield* Ref.get(needsYouRef)) ?? []).map((thread) => ({
-          ...thread,
-          environmentId,
-        }));
         for (const device of (yield* Ref.get(devicesRef)).values()) {
           const { deviceId } = device.registration;
           const nowMs = (yield* DateTime.now).epochMilliseconds;
@@ -903,6 +899,11 @@ export const make = Effect.gen(function* () {
           ) {
             continue;
           }
+          // For each device: sending to the one before can take seconds.
+          const waiting = ((yield* Ref.get(needsYouRef)) ?? []).map((thread) => ({
+            ...thread,
+            environmentId,
+          }));
           const summary = nightSummary(device.night, waiting, nowMs);
           if (summary === null) continue;
           const outcome = yield* send({

@@ -3373,3 +3373,30 @@ describe("NeedsYouNotifications", () => {
     ),
   );
 });
+
+it.effect("counts both pending runtime requests in one thread after quiet hours", () =>
+  withDatabase(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(6, 15));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const phone = yield* makePhone;
+        const server = yield* makeServer(w, { awareness: phone.awareness });
+        yield* server.emit(yield* world.request("t", "question"));
+        yield* server.minutes(1);
+        yield* server.emit(yield* world.request("t", "approve", "pending", "command"));
+        yield* server.minutes(103);
+        assert.deepEqual(phone.shown, []);
+        yield* server.minutes(2);
+        yield* server.emit(yield* world.request("t", "approve", "resolved", "command"));
+        yield* TestClock.setTime(local(21, 59));
+        yield* server.settle;
+        assert.equal(shellOf(w, ThreadId.make("t"))?.pendingRuntimeRequest?.id, "question");
+        assert.deepEqual(phone.shown, [
+          "08:00 1 thread needs you: Thread t: Approval needed\nThread t: Question",
+        ]);
+      }),
+    ),
+  ),
+);

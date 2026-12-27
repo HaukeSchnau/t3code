@@ -71,9 +71,10 @@ export interface NeedsYouRequest {
   readonly createdAt: number;
 }
 
-/** The thread's own request that waits on the user, if any. */
-function ownNeedsYouRequest(shell: Pick<Shell, "pendingRuntimeRequest">): NeedsYouRequest | null {
-  const request = shell.pendingRuntimeRequest;
+/** The request as a need, unless it doesn't wait on the user. */
+export function needsYouRequest(
+  request: Pick<NonNullable<Shell["pendingRuntimeRequest"]>, "id" | "kind" | "createdAt"> | null,
+): NeedsYouRequest | null {
   if (request === null || request.kind === "auth_refresh") return null;
   return {
     id: request.id,
@@ -81,6 +82,10 @@ function ownNeedsYouRequest(shell: Pick<Shell, "pendingRuntimeRequest">): NeedsY
     createdAt: DateTime.toEpochMillis(request.createdAt),
   };
 }
+
+/** The thread's own request that waits on the user, if any. */
+const ownNeedsYouRequest = (shell: Pick<Shell, "pendingRuntimeRequest">) =>
+  needsYouRequest(shell.pendingRuntimeRequest);
 
 /**
  * Whether a child thread's request of this kind waits on the user through its parent, like the
@@ -169,12 +174,14 @@ const requestText = (kind: NeedsYouRequest["kind"]) =>
 
 /**
  * Each need of a listed thread that still alerts, for the summary after a night, with when it
- * started or its snooze ended. The shell dates guests' messages by the first.
+ * started or its snooze ended. The shell dates guests' messages by the first, and shows one request;
+ * `hiddenRequests` are the others the thread waits on.
  */
 export function waitingNeeds(
   shell: Shell,
   childRequests: ReadonlyArray<NeedsYouRequest>,
   nowMs: number,
+  hiddenRequests: ReadonlyArray<NeedsYouRequest> = [],
 ): ReadonlyArray<WaitingNeed & { readonly id: string }> {
   const request = ownNeedsYouRequest(shell);
   const guestAt = millis(shell.pendingGuestMessageAt);
@@ -190,6 +197,11 @@ export function waitingNeeds(
               : (shell.pendingRuntimeRequest?.question?.text ?? requestText(request.kind)),
           },
         ]),
+    ...hiddenRequests.map(({ id, kind, createdAt }) => ({
+      id: `request:${id}`,
+      since: createdAt,
+      text: requestText(kind),
+    })),
     ...Array.from({ length: guestAt === null ? 0 : (shell.pendingGuestMessageCount ?? 0) }, () => ({
       id: "guest",
       since: guestAt!,

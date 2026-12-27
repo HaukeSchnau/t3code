@@ -60,6 +60,7 @@ import {
   subjectOpenAsk,
   subjectVerdict,
   threadDeepLink,
+  needsYouRequest,
   waitingNeeds,
 } from "./needsYouRules.ts";
 
@@ -318,20 +319,34 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  /** The requests a thread waits on beside the one its shell shows. */
+  const hiddenRequests = Effect.fn("NeedsYouNotifications.hiddenRequests")(function* (
+    shell: Shell,
+  ) {
+    const shown = shell.pendingRuntimeRequest;
+    if (shown === null) return [];
+    const { runtimeRequests } = yield* threads.getThreadRecords(shell.id, ["runtimeRequests"], {
+      runtimeRequestStatuses: ["pending"],
+    });
+    return runtimeRequests.flatMap((request) =>
+      request.id === shown.id ? [] : (needsYouRequest(request) ?? []),
+    );
+  });
+
   const recount = Effect.gen(function* () {
     const now = yield* nowMs;
+    const waiting = needsYouThreads(shells.values(), now).filter(
+      ({ need, snoozed, older }) => need !== null && !snoozed && !older,
+    );
     yield* awareness.setNeedsYouThreads(
-      needsYouThreads(shells.values(), now).flatMap(
-        ({ shell, childRequests, need, snoozed, older }) =>
-          need === null || snoozed || older
-            ? []
-            : [
-                {
-                  id: shell.id,
-                  title: shell.title,
-                  needs: waitingNeeds(shell, childRequests, now),
-                },
-              ],
+      yield* Effect.forEach(waiting, ({ shell, childRequests }) =>
+        hiddenRequests(shell).pipe(
+          Effect.map((hidden) => ({
+            id: shell.id,
+            title: shell.title,
+            needs: waitingNeeds(shell, childRequests, now, hidden),
+          })),
+        ),
       ),
     );
   });
