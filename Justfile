@@ -41,10 +41,6 @@ deps-nix-refresh:
 # Compatibility alias for the old task name.
 prefetch-pnpm-deps: deps-nix-refresh
 
-# Follow CI for the newest descendant of a revision on origin/main.
-ci-watch revision="main@origin":
-    ./node_modules/.bin/vp run --workspace-root ci:watch -- --revision {{ quote(revision) }}
-
 # Build and install the iOS development app on the configured device.
 mobile-dev:
     just _mobile-ios development Debug T3CodeDev
