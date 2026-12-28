@@ -179,8 +179,6 @@ export interface Issue {
   readonly createdAt: string;
   /** DIDs. */
   readonly assignees: ReadonlyArray<string>;
-  /** Who wrote it last, which the author needn't be. */
-  readonly lastEditor: string | null;
 }
 
 export const keyOf = (uri: string) => uri.slice(uri.lastIndexOf("/") + 1);
@@ -201,7 +199,6 @@ export function assembleIssue(uri: string, ticket: typeof Ticket.Type): Issue | 
     state: ticket.state,
     createdAt: ticket.createdAt,
     assignees: ticket.assignees ?? [],
-    lastEditor: ticket["x-tngl-editor"] ?? null,
   };
 }
 
