@@ -67,7 +67,6 @@
     "fork:lockfile:check": "node scripts/fork-lockfile.ts --check",
     "deps:nix-check": "node scripts/refresh-pnpm-deps-hashes.ts --check",
     "deps:nix-refresh": "node scripts/refresh-pnpm-deps-hashes.ts",
-    "ci:watch": "node scripts/watch-main-ci.ts",
     "fork:reconciliation-report": "node scripts/fork-reconciliation-report.ts",
     "clip:whats-new": "node scripts/whats-new-clip.ts",
     "fork:backport": "node scripts/fork-backport.ts",
