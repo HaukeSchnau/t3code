@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone jj and tea CLI.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone jj and tangled CLI.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
@@ -14,13 +14,12 @@ After resolving a conflicted backport, run it again with the backport's revision
 interface PullRequest {
   readonly number: number;
   readonly title: string;
-  readonly body: string;
-  readonly html_url: string;
-  readonly head: { readonly ref: string };
-  readonly base: { readonly ref: string };
+  readonly url: string;
+  readonly head: string;
+  readonly base: string;
 }
 
-// Gitea's squash merge wraps the title at 80 columns, so its "(#<number>)" can sit on the second line.
+// Gitea's squash merges wrapped the title at 80 columns, so its "(#<number>)" can sit on the second line.
 function commitTitle(description: string): string {
   const [title = ""] = description.trim().split(/\n\s*\n/);
   return title.replace(/\s*\n\s*/g, " ");
@@ -37,7 +36,7 @@ export function backportDescription(description: string): string {
   return [title, ...body].join("\n\n");
 }
 
-function run(command: string, args: ReadonlyArray<string>): string {
+function run(command: string, args: ReadonlyArray<string>) {
   const result = NodeChildProcess.spawnSync(command, [...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -46,27 +45,27 @@ function run(command: string, args: ReadonlyArray<string>): string {
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(" ")} failed:\n${result.stderr.trim()}`);
   }
-  return result.stdout + result.stderr;
+  return result;
 }
 
-const jj = (...args: ReadonlyArray<string>) => run("jj", ["--color=never", ...args]);
+// jj reports what it did on stderr.
+const jj = (...args: ReadonlyArray<string>) => {
+  const { stdout, stderr } = run("jj", ["--color=never", ...args]);
+  return stdout + stderr;
+};
 const commits = (revset: string, template = "commit_id") =>
   jj("log", "--no-graph", "-r", revset, "-T", `${template} ++ "\\n"`).split("\n").filter(Boolean);
 const isEmpty = (revset: string) => commits(revset).length === 0;
 const description = (revision: string) =>
   jj("log", "--no-graph", "-r", revision, "-T", "description");
 
-// tea api exits 0 on HTTP errors, so callers check the response's shape.
-function api<A>(endpoint: string, fields: ReadonlyArray<string> = []): A {
-  const args = ["api", "--remote", "origin", `repos/{owner}/{repo}/${endpoint}`];
-  for (const field of fields) args.push("-f", field);
-  return JSON.parse(run("tea", args)) as A;
-}
+const pr = (...args: ReadonlyArray<string>) => run("tangled", ["pr", ...args]).stdout;
 
 function openBackport(number: number): PullRequest | undefined {
-  return api<ReadonlyArray<PullRequest>>("pulls?state=open&limit=50").find(
-    (pull) => pull.base.ref === "main" && pullRequestNumber(pull.title) === number,
-  );
+  const open = JSON.parse(
+    pr("list", "--state", "open", "--json", "number,title,url,head,base"),
+  ) as ReadonlyArray<PullRequest>;
+  return open.find((pull) => pull.base === "main" && pullRequestNumber(pull.title) === number);
 }
 
 function main(args: ReadonlyArray<string>): number {
@@ -101,18 +100,18 @@ function main(args: ReadonlyArray<string>): number {
     );
     return 1;
   }
-  const title = commitTitle(description(source));
-  const number = pullRequestNumber(title);
+  const landedTitle = commitTitle(description(source));
+  const number = pullRequestNumber(landedTitle);
   if (number === undefined) {
     console.error(
-      `"${title}" names no pull request, such as (#324), so it didn't land through one.`,
+      `"${landedTitle}" names no pull request, such as (#324), so it didn't land through one.`,
     );
     return 1;
   }
 
   const existing = openBackport(number);
   if (landed && existing !== undefined) {
-    console.log(`#${number} already has a backport: ${existing.html_url}`);
+    console.log(`#${number} already has a backport: ${existing.url}`);
     return 0;
   }
 
@@ -142,24 +141,30 @@ function main(args: ReadonlyArray<string>): number {
     return 1;
   }
 
-  const bookmark = existing?.head.ref ?? `backport/${number}`;
+  const bookmark = existing?.head ?? `backport/${number}`;
   NodeChildProcess.execFileSync("jj-push", [bookmark, change], { stdio: "inherit" });
   if (existing !== undefined) {
-    console.log(`Updated ${existing.html_url}`);
+    console.log(`Updated ${existing.url}`);
     return 0;
   }
 
-  const original = api<Partial<PullRequest>>(`pulls/${number}`);
-  const opened = api<Partial<PullRequest> & { readonly message?: string }>("pulls", [
-    "base=main",
-    `head=${bookmark}`,
-    `title=${commitTitle(description(change))}`,
-    `body=${[`Backport of #${number} to \`main\`.`, original.body?.trim()].filter(Boolean).join("\n\n")}`,
-  ]);
-  if (opened.html_url === undefined) {
-    throw new Error(`Could not open the pull request: ${opened.message}`);
-  }
-  console.log(`Opened ${opened.html_url}`);
+  const { body } = JSON.parse(pr("view", String(number), "--json", "body")) as {
+    readonly body: string;
+  };
+  const title = commitTitle(description(change));
+  const text = [`Backport of #${number} to \`main\`.`, body.trim()].filter(Boolean).join("\n\n");
+  const opened = pr(
+    "create",
+    "--base",
+    "main",
+    "--head",
+    bookmark,
+    "--title",
+    title,
+    "--body",
+    text,
+  );
+  console.log(`Opened ${opened.trim()}`);
   return 0;
 }
 

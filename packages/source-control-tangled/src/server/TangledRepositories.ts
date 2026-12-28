@@ -12,11 +12,15 @@ import * as TangledClient from "./TangledClient.ts";
 import {
   accountOf,
   Actor,
+  assembleIssue,
   assemblePull,
   Branch,
   COLLECTIONS,
+  Comment,
   CommentPage,
   CommitPage,
+  type Issue,
+  IssuePage,
   keyOf,
   LatestCommit,
   Manifest,
@@ -26,12 +30,13 @@ import {
   Pipelines,
   PULL_REQUEST_TRIGGER,
   type Pull,
-  PullTicket,
   RecordPage,
   RecordVersions,
   RepositoryView,
   Spaces,
   StoredRecord,
+  Ticket,
+  type TicketState,
   ticketUri,
   Written,
 } from "./tangledRecords.ts";
@@ -40,8 +45,16 @@ const { TangledError } = TangledClient;
 type TangledError = TangledClient.TangledError;
 type TangledRepository = TangledClient.TangledRepository;
 
-/** A repository's own words about itself and its pull requests, as of one revision. */
+class Revision extends Data.Class<{
+  readonly did: string;
+  readonly knot: string;
+  readonly rev: string;
+  readonly account: string;
+}> {}
+
+/** A repository's own words about itself, its pull requests and its issues, as of one revision. */
 export interface RepositorySnapshot extends TangledRepository {
+  readonly revision: Revision;
   readonly owner: string;
   readonly name: string;
   /** The DID of its CI, if it chose one. */
@@ -50,6 +63,7 @@ export interface RepositorySnapshot extends TangledRepository {
   /** Whether the signed-in account may push, and so close and edit any pull request. */
   readonly canPush: boolean;
   readonly pulls: ReadonlyMap<number, Pull>;
+  readonly issues: ReadonlyMap<number, Issue>;
 }
 
 interface TangledComment {
@@ -62,10 +76,12 @@ interface TangledComment {
 
 const PAGE_SIZE = 100;
 const COMMENT_LIMIT = 500;
+const ISSUE_COMMENT_PAGE = 50;
 
 const isMissing = (error: TangledError) => error.reason === "not-found";
-const lasting = (duration: "1 hour" | "Infinity") => (exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isSuccess(exit) ? duration : 0;
+const lasting =
+  (duration: "1 minute" | "1 hour" | "Infinity") => (exit: Exit.Exit<unknown, unknown>) =>
+    Exit.isSuccess(exit) ? duration : 0;
 
 /**
  * Repositories, pull requests and comments. The knot is read for everything it can answer: it has
@@ -93,6 +109,37 @@ export class TangledRepositories extends Context.Service<
       number: number,
     ) => Effect.Effect<
       { readonly items: ReadonlyArray<TangledComment>; readonly truncated: boolean },
+      TangledError
+    >;
+    /** The newest comments before the cursor, oldest first, and where older ones carry on. */
+    readonly commentsBefore: (
+      repository: TangledRepository,
+      number: number,
+      cursor: string | undefined,
+    ) => Effect.Effect<
+      {
+        readonly items: ReadonlyArray<Omit<TangledComment, "editedAt">>;
+        readonly cursor: string | null;
+      },
+      TangledError
+    >;
+    /** How many comments each ticket has, and when the last one was written. */
+    readonly discussions: (
+      repository: RepositorySnapshot,
+    ) => Effect.Effect<
+      ReadonlyMap<string, { readonly count: number; readonly latestAt: string }>,
+      TangledError
+    >;
+    /** Who opened the newest thousand issues, by key. The index can lag a new one by seconds. */
+    readonly authors: (
+      repository: RepositorySnapshot,
+    ) => Effect.Effect<ReadonlyMap<string, string>, TangledError>;
+    /** Who opened the issue, and when its ticket last changed. */
+    readonly history: (
+      repository: TangledRepository,
+      issue: Issue,
+    ) => Effect.Effect<
+      { readonly author: string | null; readonly changedAt: string },
       TangledError
     >;
     /** Which version of which comments there are: it changes when one is written, edited or deleted. */
@@ -132,13 +179,18 @@ export class TangledRepositories extends Context.Service<
         readonly head: string;
       },
     ) => Effect.Effect<number, TangledError>;
+    readonly openIssue: (
+      repository: TangledRepository,
+      input: { readonly title: string; readonly body: string },
+    ) => Effect.Effect<number, TangledError>;
     readonly edit: (
       repository: TangledRepository,
       number: number,
       changes: {
         readonly title?: string | undefined;
         readonly body?: string | undefined;
-        readonly state?: "open" | "closed";
+        /** Only an issue can be completed: the CI completes a pull request when it merges it. */
+        readonly state?: TicketState;
       },
     ) => Effect.Effect<void, TangledError>;
     readonly comment: (
@@ -158,13 +210,6 @@ class RepositoryPath extends Data.Class<{
   readonly viewer: string;
   readonly index: string;
   readonly path: string;
-}> {}
-
-class Revision extends Data.Class<{
-  readonly did: string;
-  readonly knot: string;
-  readonly rev: string;
-  readonly account: string;
 }> {}
 
 class RecordVersion extends Data.Class<{
@@ -341,10 +386,9 @@ const make = Effect.gen(function* () {
     return all;
   });
 
-  const load = Effect.fn("TangledRepositories.load")(function* (
-    repository: TangledRepository,
-    account: string,
-  ) {
+  const load = Effect.fn("TangledRepositories.load")(function* (revision: Revision) {
+    const { did, knot, account } = revision;
+    const repository = { did, knot };
     const isCollaborator = recordAt(
       repository,
       COLLECTIONS.collaborator,
@@ -358,7 +402,7 @@ const make = Effect.gen(function* () {
       [
         recordAt(repository, COLLECTIONS.manifest, "self", Manifest),
         isCollaborator,
-        records(repository, COLLECTIONS.ticket, PullTicket),
+        records(repository, COLLECTIONS.ticket, Ticket),
         records(repository, COLLECTIONS.patch, Patch),
       ],
       { concurrency: "unbounded" },
@@ -366,6 +410,7 @@ const make = Effect.gen(function* () {
     const rounds = Map.groupBy(patches, ({ value }) => value.ticket);
     return {
       ...repository,
+      revision,
       owner: manifest.declaration.owner,
       name: manifest.declaration.name,
       spindle: manifest.spindle ?? null,
@@ -378,11 +423,38 @@ const make = Effect.gen(function* () {
           return pull === null ? [] : [[pull.number, pull] as const];
         }),
       ),
+      issues: new Map(
+        tickets.flatMap(({ uri, value }) => {
+          const issue = assembleIssue(uri, value);
+          return issue === null ? [] : [[issue.number, issue] as const];
+        }),
+      ),
     } satisfies RepositorySnapshot;
   });
   // Every push and every record moves the revision, so a snapshot never goes stale under its key.
-  const snapshots = yield* Cache.makeWith(
-    ({ did, knot, account }: Revision) => load({ did, knot }, account),
+  const snapshots = yield* Cache.makeWith(load, {
+    capacity: 32,
+    timeToLive: lasting("1 hour"),
+  });
+  const discussions = yield* Cache.makeWith(
+    (revision: Revision) =>
+      records(revision, COLLECTIONS.comment, Comment).pipe(
+        Effect.map((comments) => {
+          const found = new Map<string, { readonly count: number; readonly latestAt: string }>();
+          for (const { value } of comments) {
+            const key = keyOf(value.subject.uri);
+            const known = found.get(key) ?? { count: 0, latestAt: value.createdAt };
+            found.set(key, {
+              count: known.count + 1,
+              latestAt:
+                Date.parse(value.createdAt) > Date.parse(known.latestAt)
+                  ? value.createdAt
+                  : known.latestAt,
+            });
+          }
+          return found;
+        }),
+      ),
     { capacity: 32, timeToLive: lasting("1 hour") },
   );
   const snapshot = Effect.fn("TangledRepositories.snapshot")(function* (path: string) {
@@ -422,6 +494,17 @@ const make = Effect.gen(function* () {
     { capacity: 4096, timeToLive: lasting("Infinity") },
   );
 
+  const authors = yield* Cache.makeWith(
+    ({ did }: Revision) =>
+      client
+        .readIndex("org.tangled.repo.listIssues", { subject: did, limit: 1000 }, IssuePage)
+        .pipe(
+          Effect.map(({ items }) => new Map(items.map((item) => [keyOf(item.uri), item.author]))),
+        ),
+    // Short, since the index can lag the revision it is asked for.
+    { capacity: 32, timeToLive: lasting("1 minute") },
+  );
+
   const commentPage = (repository: TangledRepository, number: number) =>
     client.readIndex(
       "org.tangled.feed.listComments",
@@ -456,10 +539,39 @@ const make = Effect.gen(function* () {
   /** The knot may have done what it was asked, though its answer didn't say so. */
   const isUnclear = ({ reason }: TangledError) =>
     reason === "unreachable" || reason === "invalid-response";
+  const mayExist = (what: string) => (error: TangledError) =>
+    isUnclear(error)
+      ? new TangledError({
+          ...error,
+          explanation: `Tangled's answer got lost, so ${what} may be there already. Look for it before you try again.`,
+          cause: error,
+        })
+      : error;
   /** Someone else changed the record between the read and the write. */
   const overtaken = (error: TangledError) =>
     error.reason === "refused" &&
     ["InvalidSwap", "InvalidRequest", "Conflict"].includes(error.refusal ?? "");
+  const createTicket = Effect.fnUntraced(function* (
+    repository: TangledRepository,
+    input: { readonly title: string; readonly body: string; readonly target?: string },
+  ) {
+    return yield* client.write(
+      repository,
+      "com.atproto.repo.createRecord",
+      {
+        collection: COLLECTIONS.ticket,
+        record: {
+          $type: COLLECTIONS.ticket,
+          title: inline(input.title),
+          ...(input.body.trim() === "" ? {} : { body: markdown(input.body) }),
+          state: "open",
+          ...(input.target === undefined ? {} : { targetBranch: input.target }),
+          createdAt: yield* nowIso,
+        },
+      },
+      Written,
+    );
+  });
   const ticketRecord = (repository: TangledRepository, number: number) =>
     client.read(
       repository,
@@ -493,6 +605,53 @@ const make = Effect.gen(function* () {
     commentCids: Effect.fn("TangledRepositories.commentCids")((repository, number) =>
       commentPage(repository, number).pipe(Effect.map(({ items }) => items.map(({ cid }) => cid))),
     ),
+    commentsBefore: Effect.fn("TangledRepositories.commentsBefore")((repository, number, cursor) =>
+      client
+        .readIndex(
+          "org.tangled.feed.listComments",
+          {
+            subject: ticketUri(repository.did, number),
+            order: "desc",
+            limit: ISSUE_COMMENT_PAGE,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+          CommentPage,
+        )
+        .pipe(
+          Effect.map((page) => ({
+            items: page.items.toReversed().map((item) => ({
+              key: keyOf(item.uri),
+              body: item.body.text ?? "",
+              author: item.editor ?? null,
+              createdAt: item.createdAt,
+            })),
+            cursor: page.items.length < ISSUE_COMMENT_PAGE ? null : (page.cursor ?? null),
+          })),
+        ),
+    ),
+    discussions: Effect.fn("TangledRepositories.discussions")(({ revision }) =>
+      Cache.get(discussions, revision),
+    ),
+    authors: Effect.fn("TangledRepositories.authors")(({ revision }) =>
+      Cache.get(authors, revision),
+    ),
+    // Not cached by the ticket's cid: closing an issue again brings back the cid it had closed before.
+    history: Effect.fn("TangledRepositories.history")(function* (repository, { number }) {
+      const uri = ticketUri(repository.did, number);
+      const [first, latest] = yield* Effect.all(
+        [
+          client.read(
+            repository,
+            "org.tangled.repo.listRecordVersions",
+            { uri, order: "asc", limit: 1 },
+            RecordVersions,
+          ),
+          latestVersion(repository, uri),
+        ],
+        { concurrency: 2 },
+      );
+      return { author: first.versions[0].editor ?? null, changedAt: latest.at };
+    }),
     comments: Effect.fn("TangledRepositories.comments")(function* (repository, number) {
       const page = yield* commentPage(repository, number);
       const items = yield* Effect.forEach(
@@ -567,22 +726,7 @@ const make = Effect.gen(function* () {
             ),
     ),
     open: Effect.fn("TangledRepositories.open")(function* (repository, input) {
-      const ticket = yield* client.write(
-        repository,
-        "com.atproto.repo.createRecord",
-        {
-          collection: COLLECTIONS.ticket,
-          record: {
-            $type: COLLECTIONS.ticket,
-            title: inline(input.title),
-            ...(input.body.trim() === "" ? {} : { body: markdown(input.body) }),
-            state: "open",
-            targetBranch: input.target,
-            createdAt: yield* nowIso,
-          },
-        },
-        Written,
-      );
+      const ticket = yield* createTicket(repository, input);
       const key = keyOf(ticket.uri);
       yield* client
         .write(
@@ -629,10 +773,17 @@ const make = Effect.gen(function* () {
         );
       return Number(key);
     }),
+    openIssue: Effect.fn("TangledRepositories.openIssue")((repository, { title, body }) =>
+      createTicket(repository, { title, body }).pipe(
+        Effect.map(({ uri }) => Number(keyOf(uri))),
+        Effect.mapError(mayExist("the issue")),
+      ),
+    ),
     edit: Effect.fn("TangledRepositories.edit")(
       function* (repository, number, changes) {
         const { cid, value } = yield* ticketRecord(repository, number);
-        if (changes.state !== undefined && value.state === "completed") {
+        const isPull = value.targetBranch !== undefined;
+        if (changes.state !== undefined && isPull && value.state === "completed") {
           return yield* new TangledError({
             operation: "com.atproto.repo.putRecord",
             service: "knot",
@@ -668,24 +819,26 @@ const make = Effect.gen(function* () {
       function* (repository, number, body) {
         // The knot refuses a comment that names an older version of the pull request.
         const { cid } = yield* ticketRecord(repository, number);
-        yield* client.write(
-          repository,
-          "com.atproto.repo.createRecord",
-          {
-            collection: COLLECTIONS.comment,
-            record: {
-              $type: COLLECTIONS.comment,
-              subject: {
-                $type: "com.atproto.repo.strongRef",
-                uri: ticketUri(repository.did, number),
-                cid,
+        yield* client
+          .write(
+            repository,
+            "com.atproto.repo.createRecord",
+            {
+              collection: COLLECTIONS.comment,
+              record: {
+                $type: COLLECTIONS.comment,
+                subject: {
+                  $type: "com.atproto.repo.strongRef",
+                  uri: ticketUri(repository.did, number),
+                  cid,
+                },
+                body: markdown(body),
+                createdAt: yield* nowIso,
               },
-              body: markdown(body),
-              createdAt: yield* nowIso,
             },
-          },
-          Written,
-        );
+            Written,
+          )
+          .pipe(Effect.mapError(mayExist("the comment")));
       },
       (effect) => effect.pipe(Effect.retry({ times: 2, while: overtaken })),
     ),
