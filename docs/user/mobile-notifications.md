@@ -56,8 +56,10 @@ snooze ends, or an hour after you wake it.
 ### Quiet hours
 
 From 22:00 to 08:00 the phone gets no alerts at all, also not for an approval an agent is stopped
-on. At 08:00 one notification from each server says what still waits for you there. It names the
-five newest things, one line each, and counts the rest: "and 2 more". If the server or the phone's
+on. If something came up in the night and still waits at 08:00, one notification from that server says
+what waits for you there. It names the five newest things, one line each, and counts the rest, older
+questions too: "and 2 more". After a night that brought nothing new, no notification comes, and older
+questions stay in **Needs you** and in the app icon's number. If the server or the phone's
 connection is down at that moment, it comes as soon as both are back. Whatever was settled in the
 night is not in it, and neither are turns that only finished. When everything waits in one thread, a
 tap opens it. Otherwise a tap opens **Needs you** with all that waits, also what a filter hides from

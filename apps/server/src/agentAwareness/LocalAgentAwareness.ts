@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   keepHours,
+  nextSummaryCounts,
   nightSummary,
   summaryCovers,
   toldSummary,
@@ -873,7 +874,14 @@ export const make = Effect.gen(function* () {
           push.subject !== undefined &&
           device.night !== undefined &&
           summaryCovers(device.night, push.environmentId, push.subject, nowMs);
-        if (covered || isQuiet(device, nowMs)) return "gone";
+        if (covered) return "gone";
+        if (device.night !== undefined && isQuiet(device, nowMs)) {
+          // One that no summary will count, such as from a day without APNs, is tried until morning.
+          return push.subject === undefined ||
+            nextSummaryCounts(device.night, push.environmentId, push.subject)
+            ? "gone"
+            : "failed";
+        }
         const badge = setsCount ? ((yield* badgeCount) ?? undefined) : undefined;
         const outcome = yield* send({ device, push, silent, badge });
         return outcome === "tokenGone" ? "failed" : outcome;
