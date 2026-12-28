@@ -421,3 +421,204 @@ it.effect("closes a pull request without dropping fields T3 doesn't know", () =>
     expect(again.requests.some(({ method }) => method.endsWith("putRecord"))).toBe(false);
   });
 });
+
+const FRIEND = "did:plc:friend";
+const issue = { ...pull, scope: pull.repository, key: "3" };
+/** A repository with two issues beside its pull request. */
+function tracker(overrides: Parameters<typeof world>[0] = {}) {
+  const ticket = (number: number, value: object) => ({
+    uri: `at://${REPO}/${TICKET}/${number}`,
+    cid: `cid-${number}`,
+    value: { state: "open", "x-tngl-editor": ME, ...value },
+  });
+  const tickets = [
+    ticket(3, { title: { text: "Crash" }, createdAt: "2026-01-01T00:00:00Z" }),
+    ticket(4, {
+      title: { text: "Slow list" },
+      body: { text: "It takes a minute." },
+      state: "completed",
+      createdAt: "2026-01-02T00:00:00Z",
+    }),
+    ticket(7, {
+      title: { text: "Add a thing" },
+      targetBranch: "main",
+      createdAt: "2026-01-03T00:00:00Z",
+    }),
+  ];
+  const written = { uri: `at://${REPO}/${TICKET}/9`, cid: "new-cid" };
+  return world({
+    "org.tangled.temp.identity.resolveActor": ({ params }) => {
+      const asked = params.get("identifier")!;
+      const known = { ...handles, [FRIEND]: "friend.example.com" };
+      const [did, handle] = Object.entries(known).find((entry) => entry.includes(asked))!;
+      return { actor: { did, handle } };
+    },
+    "com.atproto.repo.listRecords": ({ params }) => ({
+      records:
+        params.get("collection") === TICKET
+          ? tickets
+          : params.get("collection") === "org.tangled.feed.comment"
+            ? [
+                {
+                  uri: `at://${REPO}/org.tangled.feed.comment/x`,
+                  cid: "comment-cid",
+                  value: {
+                    subject: { uri: `at://${REPO}/${TICKET}/3` },
+                    createdAt: "2026-02-01T00:00:00Z",
+                  },
+                },
+              ]
+            : [],
+      cursor: null,
+    }),
+    "com.atproto.repo.getRecord": ({ params }) => {
+      const found = tickets.find(({ uri }) => uri.endsWith(`${TICKET}/${params.get("rkey")}`));
+      return params.get("collection") === TICKET
+        ? found
+        : { cid: "x", value: { declaration: { owner: OWNER, name: "Proj" } } };
+    },
+    // The index hasn't seen the newest issue yet.
+    "org.tangled.repo.listIssues": () => ({
+      items: [{ uri: `at://${REPO}/${TICKET}/3`, author: FRIEND }],
+    }),
+    "org.tangled.repo.listRecordVersions": () => ({
+      total: 2,
+      versions: [
+        { createdAt: "2026-01-02T00:00:00Z", editor: FRIEND },
+        { createdAt: "2026-01-05T00:00:00Z", editor: ME },
+      ],
+    }),
+    "com.atproto.repo.putRecord": () => written,
+    "com.atproto.repo.createRecord": () => written,
+    ...overrides,
+  });
+}
+
+it.effect("lists issues by their last activity, under whoever opened them", () =>
+  Effect.gen(function* () {
+    const list = (input: object) =>
+      tracker().run(({ issues }) =>
+        issues!.listIssues({
+          ...issue,
+          involvement: "all",
+          state: "all",
+          limit: 10,
+          sort: "updated",
+          ...input,
+        }),
+      );
+    const all = yield* list({});
+    expect(all.nextCursor).toBeNull();
+    expect(all.items).toMatchObject([
+      {
+        key: "3",
+        url: "https://tangled.example.com/acme.example.com/Proj/issues/3",
+        author: { login: "friend.example.com" },
+        state: { category: "open" },
+        updatedAt: "2026-02-01T00:00:00.000Z",
+        closedAt: null,
+        commentCount: 1,
+      },
+      {
+        key: "4",
+        author: { login: "me.example.com" },
+        state: { category: "closed", closeReason: "completed" },
+        commentCount: 0,
+      },
+    ]);
+
+    const keys = (input: object) =>
+      Effect.map(list(input), ({ items }) => items.map(({ key }) => key));
+    expect(yield* keys({ sort: "created" })).toEqual(["4", "3"]);
+    expect(yield* keys({ state: "open" })).toEqual(["3"]);
+    expect(yield* keys({ query: "MINUTE slow" })).toEqual(["4"]);
+    expect(yield* keys({ involvement: "authored", viewer: "friend.example.com" })).toEqual(["3"]);
+    const first = yield* list({ limit: 1 });
+    expect(yield* keys({ limit: 1, cursor: first.nextCursor })).toEqual(["4"]);
+  }),
+);
+
+// Closing it again brings back the same record, so nothing but its versions tells the two apart.
+it.effect("dates an issue by its last change, also when it was closed before", () => {
+  let closed = "2026-01-05T00:00:00Z";
+  const { run } = tracker({
+    "org.tangled.repo.listRecordVersions": () => ({
+      total: 1,
+      versions: [{ createdAt: closed, editor: FRIEND }],
+    }),
+  });
+  return run(({ issues }) =>
+    Effect.gen(function* () {
+      const read = Effect.map(issues!.getIssue({ ...issue, key: "4" }), ({ closedAt }) => closedAt);
+      expect(yield* read).toBe("2026-01-05T00:00:00.000Z");
+      closed = "2026-01-09T00:00:00Z";
+      expect(yield* read).toBe("2026-01-09T00:00:00.000Z");
+    }),
+  );
+});
+
+it.effect("reads an issue's newest comments first and older ones past a cursor", () => {
+  const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...comment(`cid-${from - index}`),
+      uri: `at://${REPO}/org.tangled.feed.comment/${from - index}`,
+    }));
+  const { run } = tracker({
+    "org.tangled.feed.listComments": ({ params }) =>
+      params.get("cursor") === "older"
+        ? { items: page(2, 2), cursor: "end" }
+        : { items: page(52, 50), cursor: "older" },
+  });
+  return run(({ issues }) =>
+    Effect.gen(function* () {
+      const read = yield* issues!.getIssue(issue);
+      expect(read.comments.map(({ id }) => id).slice(-2)).toEqual(["51", "52"]);
+      expect(read.commentsCursor).toBe("older");
+      const older = yield* issues!.getComments({ ...issue, cursor: "older" });
+      expect(older.comments.map(({ id }) => id)).toEqual(["1", "2"]);
+      expect(older.nextCursor).toBeNull();
+    }),
+  );
+});
+
+it.effect("shows an issue whose comments the index doesn't answer for", () =>
+  Effect.gen(function* () {
+    const read = yield* tracker({
+      "org.tangled.feed.listComments": () => ({ refusal: "InternalServerError" }),
+    }).run(({ issues }) => issues!.getIssue(issue));
+    expect(read).toMatchObject({ title: "Crash", comments: [], commentsUnavailable: true });
+  }),
+);
+
+it.effect("opens an issue as a ticket without a branch, and reopens a completed one", () => {
+  const { requests, run } = tracker();
+  return Effect.gen(function* () {
+    const created = yield* run(({ issues }) =>
+      issues!.create!({ ...issue, title: "New", body: "", labels: [], assignees: [] }),
+    );
+    expect(created.key).toBe("9");
+    const record = requests.find(({ method }) => method.endsWith("createRecord"))?.body.record;
+    expect(record).toMatchObject({ title: { text: "New" }, state: "open" });
+    expect(record).not.toHaveProperty("targetBranch");
+
+    yield* run(({ issues }) => issues!.setState!({ ...issue, key: "4", state: "Open" }));
+    const put = requests.find(({ method }) => method.endsWith("putRecord"))?.body;
+    expect(put).toMatchObject({ rkey: "4", swapRecord: "cid-4", record: { state: "open" } });
+  });
+});
+
+it.effect("never reaches a pull request by an issue's key", () => {
+  const { requests, run } = tracker();
+  return Effect.gen(function* () {
+    const wrong = { ...issue, key: "7" };
+    for (const failing of [
+      run(({ issues }) => Effect.asVoid(issues!.getIssue(wrong))),
+      run(({ issues }) => issues!.setState!({ ...wrong, state: "Closed" })),
+      run(({ issues }) => issues!.update!({ ...wrong, title: "x" })),
+      run(({ issues }) => issues!.comment!({ ...wrong, body: "x" })),
+    ]) {
+      expect(yield* Effect.flip(failing)).toMatchObject({ reason: "not-found" });
+    }
+    expect(requests.some(({ method }) => /(?:put|create)Record$/u.test(method))).toBe(false);
+  });
+});

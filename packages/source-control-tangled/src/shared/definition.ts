@@ -15,6 +15,7 @@ import {
   isChangeRequestOnProjectHost,
   parseChangeRequestPath,
   parseCommitPath,
+  parseIssuePath,
   projectChangeRequestHost,
   repositoryUrlFromPagePath,
 } from "@t3tools/source-control-core/shared/definition";
@@ -26,6 +27,7 @@ const KIND = SourceControlProviderKind.make("tangled");
 
 // The owner is a handle or a DID. A round, `latest` or a range of rounds may follow the number.
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pulls\/(\d+)(?:\/|$)/u;
+const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const REPOSITORY_PAGE_PATH =
   /^\/([^/]+\/[^/]+)\/(?:tree|blob|commits?|branches|pulls|issues)(?:\/|$)/u;
@@ -135,6 +137,8 @@ export const definition = defineSourceControl({
   changeRequestUrl: ({ host, repository, number, webUrl }) =>
     changeRequestUrlBelow(webUrl ?? `https://${host}/${repository}`, `pulls/${number}`),
   parseChangeRequestUrl: parsePullRequestUrl,
+  parseIssueUrl: (url, known) =>
+    known || isTangledHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
   commitUrl: (input) => buildCommitUrl(input, "commit"),
   parseCommitUrl: (url) => (isTangledHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null),
   repositoryUrlFromPage: (url) =>

@@ -45,9 +45,9 @@ Name repositories as `PROJECT/repository`, or `~user/repository` for a personal 
 
 T3 Code recognizes a self-hosted knot or web app by its host name, which needs `knot` or `tangled` as one of its parts, such as `knot.example.com`. Remotes can name a repository by owner and name or by its DID.
 
-You can open, read, edit, comment on, close, reopen and watch pull requests, in public and private repositories. Checks come from the CI (spindle) the repository chose. After a push, the pull request shows a pending **New commits** check until the CI adds the commits as a new round, usually within seconds.
+You can open, read, edit, comment on, close, reopen and watch pull requests, in public and private repositories. You can also list, search, open, edit, comment on, close and reopen its issues. Checks come from the CI (spindle) the repository chose. After a push, the pull request shows a pending **New commits** check until the CI adds the commits as a new round, usually within seconds.
 
-Tangled has no reviews, line comments, drafts or auto-merge. T3 Code doesn't merge Tangled pull requests either, because that would skip the repository's CI. Merge through the CI or in Tangled. Issues, labels, reactions, check logs, forks and publishing a new repository are not supported yet.
+Tangled has no reviews, line comments, drafts or auto-merge. T3 Code doesn't merge Tangled pull requests either, because that would skip the repository's CI. Merge through the CI or in Tangled. Labels, assigning people, reactions, check logs, forks and publishing a new repository are not supported yet.
 
 > Note: Git `push` and `clone` still require Git SSH/HTTPS credentials on the server, separate from API tokens.
 

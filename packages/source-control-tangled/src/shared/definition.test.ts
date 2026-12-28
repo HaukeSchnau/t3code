@@ -63,3 +63,17 @@ describe("Tangled pull request URLs", () => {
     }
   });
 });
+
+describe("Tangled issue URLs", () => {
+  const read = (url: string, known = false) => definition.parseIssueUrl!(new URL(url), known);
+
+  it("reads one, and leaves pull requests and other hosts alone", () => {
+    const link = { host: "tangled.example.com", scope: "alice.example.com/proj", key: "8" };
+    expect(read("https://tangled.example.com/alice.example.com/Proj/issues/8#comment-x")).toEqual(
+      link,
+    );
+    expect(read("https://tangled.example.com/alice.example.com/Proj/pulls/8")).toBeNull();
+    expect(read("https://code.example.com/alice.example.com/proj/issues/8")).toBeNull();
+    expect(read("https://code.example.com/alice.example.com/proj/issues/8", true)).not.toBeNull();
+  });
+});
