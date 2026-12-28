@@ -79,8 +79,9 @@ const COMMENT_LIMIT = 500;
 const ISSUE_COMMENT_PAGE = 50;
 
 const isMissing = (error: TangledError) => error.reason === "not-found";
-const lasting = (duration: "1 hour" | "Infinity") => (exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isSuccess(exit) ? duration : 0;
+const lasting =
+  (duration: "1 minute" | "1 hour" | "Infinity") => (exit: Exit.Exit<unknown, unknown>) =>
+    Exit.isSuccess(exit) ? duration : 0;
 
 /**
  * Repositories, pull requests and comments. The knot is read for everything it can answer: it has
@@ -500,7 +501,8 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.map(({ items }) => new Map(items.map((item) => [keyOf(item.uri), item.author]))),
         ),
-    { capacity: 32, timeToLive: lasting("1 hour") },
+    // Short, since the index can lag the revision it is asked for.
+    { capacity: 32, timeToLive: lasting("1 minute") },
   );
 
   const commentPage = (repository: TangledRepository, number: number) =>
@@ -537,6 +539,14 @@ const make = Effect.gen(function* () {
   /** The knot may have done what it was asked, though its answer didn't say so. */
   const isUnclear = ({ reason }: TangledError) =>
     reason === "unreachable" || reason === "invalid-response";
+  const mayExist = (what: string) => (error: TangledError) =>
+    isUnclear(error)
+      ? new TangledError({
+          ...error,
+          explanation: `Tangled's answer got lost, so ${what} may be there already. Look for it before you try again.`,
+          cause: error,
+        })
+      : error;
   /** Someone else changed the record between the read and the write. */
   const overtaken = (error: TangledError) =>
     error.reason === "refused" &&
@@ -626,21 +636,22 @@ const make = Effect.gen(function* () {
       Cache.get(authors, revision),
     ),
     // Not cached by the ticket's cid: closing an issue again brings back the cid it had closed before.
-    history: Effect.fn("TangledRepositories.history")((repository, { number }) =>
-      client
-        .read(
-          repository,
-          "org.tangled.repo.listRecordVersions",
-          { uri: ticketUri(repository.did, number), order: "asc", limit: 500 },
-          RecordVersions,
-        )
-        .pipe(
-          Effect.map(({ versions }) => ({
-            author: versions[0].editor ?? null,
-            changedAt: (versions.at(-1) ?? versions[0]).createdAt,
-          })),
-        ),
-    ),
+    history: Effect.fn("TangledRepositories.history")(function* (repository, { number }) {
+      const uri = ticketUri(repository.did, number);
+      const [first, latest] = yield* Effect.all(
+        [
+          client.read(
+            repository,
+            "org.tangled.repo.listRecordVersions",
+            { uri, order: "asc", limit: 1 },
+            RecordVersions,
+          ),
+          latestVersion(repository, uri),
+        ],
+        { concurrency: 2 },
+      );
+      return { author: first.versions[0].editor ?? null, changedAt: latest.at };
+    }),
     comments: Effect.fn("TangledRepositories.comments")(function* (repository, number) {
       const page = yield* commentPage(repository, number);
       const items = yield* Effect.forEach(
@@ -763,7 +774,10 @@ const make = Effect.gen(function* () {
       return Number(key);
     }),
     openIssue: Effect.fn("TangledRepositories.openIssue")((repository, { title, body }) =>
-      createTicket(repository, { title, body }).pipe(Effect.map(({ uri }) => Number(keyOf(uri)))),
+      createTicket(repository, { title, body }).pipe(
+        Effect.map(({ uri }) => Number(keyOf(uri))),
+        Effect.mapError(mayExist("the issue")),
+      ),
     ),
     edit: Effect.fn("TangledRepositories.edit")(
       function* (repository, number, changes) {
@@ -805,24 +819,26 @@ const make = Effect.gen(function* () {
       function* (repository, number, body) {
         // The knot refuses a comment that names an older version of the pull request.
         const { cid } = yield* ticketRecord(repository, number);
-        yield* client.write(
-          repository,
-          "com.atproto.repo.createRecord",
-          {
-            collection: COLLECTIONS.comment,
-            record: {
-              $type: COLLECTIONS.comment,
-              subject: {
-                $type: "com.atproto.repo.strongRef",
-                uri: ticketUri(repository.did, number),
-                cid,
+        yield* client
+          .write(
+            repository,
+            "com.atproto.repo.createRecord",
+            {
+              collection: COLLECTIONS.comment,
+              record: {
+                $type: COLLECTIONS.comment,
+                subject: {
+                  $type: "com.atproto.repo.strongRef",
+                  uri: ticketUri(repository.did, number),
+                  cid,
+                },
+                body: markdown(body),
+                createdAt: yield* nowIso,
               },
-              body: markdown(body),
-              createdAt: yield* nowIso,
             },
-          },
-          Written,
-        );
+            Written,
+          )
+          .pipe(Effect.mapError(mayExist("the comment")));
       },
       (effect) => effect.pipe(Effect.retry({ times: 2, while: overtaken })),
     ),

@@ -435,7 +435,7 @@ function tracker(overrides: Parameters<typeof world>[0] = {}) {
     ticket(3, { title: { text: "Crash" }, createdAt: "2026-01-01T00:00:00Z" }),
     ticket(4, {
       title: { text: "Slow list" },
-      body: { text: "It takes a minute." },
+      body: { text: "It takes a minute, says @bob.example.com." },
       state: "completed",
       createdAt: "2026-01-02T00:00:00Z",
     }),
@@ -516,12 +516,11 @@ it.effect("lists issues by their last activity, under whoever opened them", () =
         author: { login: "friend.example.com" },
         state: { category: "open" },
         updatedAt: "2026-02-01T00:00:00.000Z",
-        closedAt: null,
         commentCount: 1,
       },
       {
         key: "4",
-        author: { login: "me.example.com" },
+        author: null,
         state: { category: "closed", closeReason: "completed" },
         commentCount: 0,
       },
@@ -533,6 +532,9 @@ it.effect("lists issues by their last activity, under whoever opened them", () =
     expect(yield* keys({ state: "open" })).toEqual(["3"]);
     expect(yield* keys({ query: "MINUTE slow" })).toEqual(["4"]);
     expect(yield* keys({ involvement: "authored", viewer: "friend.example.com" })).toEqual(["3"]);
+    const mentioning = (viewer: string) => keys({ involvement: "mentioned", viewer });
+    expect(yield* mentioning("bob.example.com")).toEqual(["4"]);
+    expect(yield* mentioning("bob.example")).toEqual([]);
     const first = yield* list({ limit: 1 });
     expect(yield* keys({ limit: 1, cursor: first.nextCursor })).toEqual(["4"]);
   }),
@@ -542,17 +544,24 @@ it.effect("lists issues by their last activity, under whoever opened them", () =
 it.effect("dates an issue by its last change, also when it was closed before", () => {
   let closed = "2026-01-05T00:00:00Z";
   const { run } = tracker({
-    "org.tangled.repo.listRecordVersions": () => ({
-      total: 1,
-      versions: [{ createdAt: closed, editor: FRIEND }],
+    "org.tangled.repo.listRecordVersions": ({ params }) => ({
+      total: 501,
+      versions: [
+        params.get("order") === "asc"
+          ? { createdAt: "2026-01-02T00:00:00Z", editor: FRIEND }
+          : { createdAt: closed, editor: ME },
+      ],
     }),
   });
   return run(({ issues }) =>
     Effect.gen(function* () {
-      const read = Effect.map(issues!.getIssue({ ...issue, key: "4" }), ({ closedAt }) => closedAt);
-      expect(yield* read).toBe("2026-01-05T00:00:00.000Z");
+      const read = issues!.getIssue({ ...issue, key: "4" });
+      expect(yield* read).toMatchObject({
+        author: { login: "friend.example.com" },
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      });
       closed = "2026-01-09T00:00:00Z";
-      expect(yield* read).toBe("2026-01-09T00:00:00.000Z");
+      expect((yield* read).updatedAt).toBe("2026-01-09T00:00:00.000Z");
     }),
   );
 });
@@ -581,14 +590,48 @@ it.effect("reads an issue's newest comments first and older ones past a cursor",
   );
 });
 
-it.effect("shows an issue whose comments the index doesn't answer for", () =>
+it.effect("shows an issue whose comments can't be read or counted", () =>
   Effect.gen(function* () {
-    const read = yield* tracker({
+    const { requests, run } = tracker({
       "org.tangled.feed.listComments": () => ({ refusal: "InternalServerError" }),
-    }).run(({ issues }) => issues!.getIssue(issue));
+      "com.atproto.repo.listRecords": ({ params }) =>
+        params.get("collection") === "org.tangled.feed.comment"
+          ? { refusal: "InternalServerError" }
+          : {
+              records: [
+                {
+                  uri: `at://${REPO}/${TICKET}/3`,
+                  cid: "cid-3",
+                  value: {
+                    title: { text: "Crash" },
+                    state: "open",
+                    createdAt: "2026-01-01T00:00:00Z",
+                  },
+                },
+              ].filter(() => params.get("collection") === TICKET),
+            },
+    });
+    const read = yield* run(({ issues }) => issues!.getIssue(issue));
     expect(read).toMatchObject({ title: "Crash", comments: [], commentsUnavailable: true });
+    expect(requests.map(({ params }) => params.get("collection"))).toContain(
+      "org.tangled.feed.comment",
+    );
   }),
 );
+
+it.effect("says that an issue or a comment may be there when the answer got lost", () => {
+  const { run } = tracker({ "com.atproto.repo.createRecord": () => "<html>" });
+  return run(({ issues }) =>
+    Effect.gen(function* () {
+      const filed = yield* Effect.flip(
+        issues!.create!({ ...issue, title: "New", body: "", labels: [], assignees: [] }),
+      );
+      expect(filed.detail).toContain("the issue may be there already");
+      const commented = yield* Effect.flip(issues!.comment!({ ...issue, body: "Hi" }));
+      expect(commented.detail).toContain("the comment may be there already");
+    }),
+  );
+});
 
 it.effect("opens an issue as a ticket without a branch, and reopens a completed one", () => {
   const { requests, run } = tracker();
