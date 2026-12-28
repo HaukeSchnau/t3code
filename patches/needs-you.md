@@ -503,15 +503,18 @@ declare what they need, and nothing reads their messages for questions.
   at all.
   - By day each need goes out as its own alert, as above, and is tried again each minute until APNs
     took it, however long that lasts. Its delivery belongs to the device, not to the push token.
-  - In a device's quiet hours nothing goes out. What waits when they end is owed again, also what
-    alerted before them, and goes out as one summary, the first notification after them. No alert of
-    its own follows for what it counted, and no reminder for what began before the end. A summary APNs
-    did not take is sent a minute later, also hours after the end.
+  - In a device's quiet hours nothing goes out. A summary follows only when they held something back
+    that still waits: a need's alert, or the reminder due an hour after it started (`heldBack`). The
+    maintainer chose that on 28 December 2026, after a first morning with four summaries, two of them
+    about questions from four days before. No alert of its own follows for what a summary counted,
+    and no reminder for what they held back. An alert from the day that APNs had not taken when they
+    began is tried again until they end, since no summary counts it. A summary APNs did not take is
+    sent a minute later, also hours after the end.
   - The summary is one notification. Its title counts the threads. Its text has a line for each of the
     five newest needs, `<thread>: <what it asks>`, then "and N more". A line is cut by the bytes its
     JSON takes, so five of them always fit into the 4,096 bytes APNs allows; the count is never cut.
-  - It counts all that waits on its server, so there is one after each night, and all that is kept of
-    it is when the device took it. An alert recorded before then has been told. One from the night
+  - It counts all that waits on its server, the old too, so all that is kept of it is when the device
+    took it. What started before then has been told and brings no other summary. One from the night
     that the server reads only afterwards goes out by itself.
   - What starts after the end alerts on its own. A summary that is late counts it as well, but never
     goes out because of it.
@@ -537,7 +540,7 @@ declare what they need, and nothing reads their messages for questions.
   server's clock, and a browser from before them gets no subjects during them on the server's
   clock, since it would sound. Approvals, failures, Dones and reminders are silent too, though a
   focused tab still shows its toasts. An alert sent before they start expires at APNs when they do;
-  the summary covers one that never arrived. "Alerts are stuck" is asked again each minute and goes
+  a phone that was off from before then until morning learns of it from the count. "Alerts are stuck" is asked again each minute and goes
   out once they end, if alerts are still stuck. All of it reads the wall clock, so a clock change
   needs no rule of its own.
 - The device's night (`NightRecord`) is all that is kept for this: its switch and zone and since when it keeps

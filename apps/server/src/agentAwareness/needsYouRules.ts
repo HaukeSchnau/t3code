@@ -174,8 +174,8 @@ const requestText = (kind: NeedsYouRequest["kind"]) =>
 
 /**
  * Each need of a listed thread that still alerts, for the summary after a night, with when it
- * started or its snooze ended. The shell dates guests' messages by the first, and shows one request;
- * `hiddenRequests` are the others the thread waits on.
+ * started or its snooze ended. The shell dates only the first guest's message, and the others came by
+ * its last change. It shows one request; `hiddenRequests` are the others the thread waits on.
  */
 export function waitingNeeds(
   shell: Shell,
@@ -202,11 +202,14 @@ export function waitingNeeds(
       since: createdAt,
       text: requestText(kind),
     })),
-    ...Array.from({ length: guestAt === null ? 0 : (shell.pendingGuestMessageCount ?? 0) }, () => ({
-      id: "guest",
-      since: guestAt!,
-      text: "Guest message",
-    })),
+    ...Array.from(
+      { length: guestAt === null ? 0 : (shell.pendingGuestMessageCount ?? 0) },
+      (_, index) => ({
+        id: "guest",
+        since: index === 0 ? guestAt! : DateTime.toEpochMillis(shell.updatedAt),
+        text: "Guest message",
+      }),
+    ),
     ...(shell.openAsks ?? []).map((ask) => ({
       id: `ask:${ask.id}`,
       since: Date.parse(ask.raisedAt),
