@@ -3400,3 +3400,135 @@ it.effect("counts both pending runtime requests in one thread after quiet hours"
     ),
   ),
 );
+
+it.effect(
+  "a night that brought nothing new ends in silence, and the next summary counts the old",
+  () =>
+    withDatabase(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(12));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("old"));
+          yield* emit(w, world.thread("new"));
+          const phone = yield* makePhone;
+          const server = yield* makeServer(w, { awareness: phone.awareness });
+          yield* server.emit(yield* asks(w, "old", [{ run: "a" }]));
+          yield* server.minutes(61);
+          assert.deepEqual(phone.shown.splice(0), [
+            "12:00 Thread old: Pick a?",
+            "13:00 Thread old: Still waiting: Pick a?",
+          ]);
+          yield* TestClock.setTime(local(31, 59));
+          yield* server.minutes(5);
+          assert.deepEqual(phone.shown, []);
+          yield* TestClock.setTime(local(50));
+          yield* server.emit(yield* asks(w, "new", [{ run: "b" }]));
+          yield* TestClock.setTime(local(55, 59));
+          yield* server.minutes(5);
+          assert.deepEqual(phone.shown, [
+            "08:00 2 threads need you: Thread new: Pick b?\nThread old: Pick a?",
+          ]);
+        }),
+      ),
+    ),
+);
+
+it.effect("an alert from the day that APNs took only after 22:00 goes out in the morning", () =>
+  withDatabase(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(20));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const phone = yield* makePhone;
+        const server = yield* makeServer(w, { awareness: phone.awareness });
+        phone.apns.up = false;
+        yield* server.emit(yield* asks(w, "t", [{ run: "a" }]));
+        yield* TestClock.setTime(local(22, 1));
+        yield* server.settle;
+        phone.apns.up = true;
+        yield* server.minutes(5);
+        assert.deepEqual(phone.shown, []);
+        yield* TestClock.setTime(local(31, 59));
+        yield* server.minutes(3);
+        assert.deepEqual(phone.shown, ["08:00 Thread t: Pick a?"]);
+      }),
+    ),
+  ),
+);
+
+it.effect("a guest's message from the night brings the summary beside one from the day", () =>
+  withDatabase(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(15));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const phone = yield* makePhone;
+        const server = yield* makeServer(w, { awareness: phone.awareness });
+        const guestsWrote = (...hours: ReadonlyArray<number>) =>
+          server.emit({
+            type: "thread.guest-share-updated",
+            threadId: ThreadId.make("t"),
+            payload: {
+              ...w.projections.get(ThreadId.make("t"))!.thread,
+              guestShare: {
+                id: GuestShareId.make("share"),
+                host: "t3.example",
+                guestName: "Ana",
+                createdAt: iso(local(12)),
+                expiresAt: iso(local(48)),
+                messages: hours.map((hour) => ({
+                  id: GuestMessageId.make(`at-${hour}`),
+                  text: "Ship it?",
+                  status: "pending" as const,
+                  submittedAt: iso(local(hour)),
+                })),
+              },
+            },
+          });
+        yield* guestsWrote(15);
+        yield* server.minutes(61);
+        assert.equal(phone.shown.splice(0).length, 2);
+        yield* TestClock.setTime(local(23));
+        yield* guestsWrote(15, 23);
+        yield* TestClock.setTime(local(31, 59));
+        yield* server.minutes(3);
+        assert.deepEqual(phone.shown, [
+          "08:00 1 thread needs you: Thread t: Guest message\nThread t: Guest message",
+        ]);
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "a need from the night read after its summary still alerts when APNs is down all day",
+  () =>
+    withDatabase(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(23));
+          const w = yield* makeWorld;
+          for (const id of ["first", "late"]) yield* emit(w, world.thread(id));
+          const phone = yield* makePhone;
+          const server = yield* makeServer(w, { awareness: phone.awareness });
+          yield* server.emit(yield* asks(w, "first", [{ run: "a" }]));
+          yield* TestClock.setTime(local(31, 59));
+          yield* server.minutes(2);
+          assert.deepEqual(phone.shown.splice(0), [
+            "08:00 1 thread needs you: Thread first: Pick a?",
+          ]);
+          phone.apns.up = false;
+          yield* server.emit(yield* asks(w, "late", [{ run: "b", raisedAt: iso(local(31, 59)) }]));
+          yield* TestClock.setTime(local(46, 1));
+          yield* server.minutes(2);
+          phone.apns.up = true;
+          yield* TestClock.setTime(local(55, 59));
+          yield* server.minutes(3);
+          assert.deepEqual(phone.shown, ["08:00 Thread late: Pick b?"]);
+        }),
+      ),
+    ),
+);

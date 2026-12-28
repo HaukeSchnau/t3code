@@ -116,7 +116,8 @@ next. A snoozed thread notifies you only of what wakes it.
 
 A thread has one notification, which changes when more happens in it. An hour after an agent started
 waiting on you, you get one reminder. From 22:00 to 08:00 nothing makes a sound or shows a system
-notification; if T3 is open when that ends, one notification says what still waits. In-app toasts
+notification; if something came up in that time and T3 is open when it ends, one notification says what
+waits. In-app toasts
 still show while you use T3. Change these **Quiet hours** or switch them off under
 **Notifications** in Settings, on each device. Each browser shows each
 notification once, in one window, also after a reload or with several tabs open. Choose how you are

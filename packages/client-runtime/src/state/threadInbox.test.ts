@@ -17,6 +17,7 @@ import {
   sortThreadsByNeed,
   threadNeedLabel,
   threadNeedsYou,
+  threadWaitingNeeds,
   splitOlderNeeds,
   threadsNeedingYou,
 } from "./threadInbox.ts";
@@ -554,5 +555,22 @@ describe("threadNeedsYou", () => {
     expect(
       splitOlderNeeds(sortThreadsByNeed([...threads, fresh]), later).older.map(({ id }) => id),
     ).toEqual(["turn", "question", "page"]);
+  });
+
+  it("dates the first guest's message, and the others by the thread's last change", () => {
+    const guests = {
+      ...thread("guests", false),
+      updatedAt: "2026-06-02T01:00:00.000Z",
+      pendingGuestMessageCount: 2,
+    };
+    const source = {
+      pendingRuntimeRequest: null,
+      pendingGuestMessageAt: "2026-06-01T15:00:00.000Z",
+    };
+    const needs = threadWaitingNeeds({ ...guests, source }, Date.parse("2026-06-02T08:00:00.000Z"));
+    expect(needs.map(({ since }) => since)).toEqual([
+      Date.parse("2026-06-01T15:00:00.000Z"),
+      Date.parse("2026-06-02T01:00:00.000Z"),
+    ]);
   });
 });
