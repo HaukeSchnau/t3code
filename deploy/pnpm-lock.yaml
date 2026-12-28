@@ -15,8 +15,8 @@ importers:
         specifier: 4.1.2
         version: 4.1.2(effect@4.1.2)(redis@6.3.0)
       '@schnau/fleet':
-        specifier: 0.1.0
-        version: 0.1.0(alchemy@2.0.0-beta.88(@effect/platform-node@4.1.2(effect@4.1.2)(redis@6.3.0))(effect@4.1.2)(ws@8.22.1))(effect@4.1.2)
+        specifier: 0.4.0
+        version: 0.4.0(alchemy@2.0.0-beta.88(@effect/platform-node@4.1.2(effect@4.1.2)(redis@6.3.0))(effect@4.1.2)(ws@8.22.1))(effect@4.1.2)
       alchemy:
         specifier: 2.0.0-beta.88
         version: 2.0.0-beta.88(@effect/platform-node@4.1.2(effect@4.1.2)(redis@6.3.0))(effect@4.1.2)(ws@8.22.1)
@@ -537,8 +537,8 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@schnau/fleet@0.1.0':
-    resolution: {integrity: sha512-9gYkBwHNTNgwU7VZxAMQURUw1LsGMh5MzVRt3N+BmXAXN0JWpsWj3Tw3EjyKwz8NSQUPfmDhUWgzmFMXNf5fLA==, tarball: https://git.schnau.dev/api/packages/schnau/npm/%40schnau%2Ffleet/-/0.1.0/fleet-0.1.0.tgz}
+  '@schnau/fleet@0.4.0':
+    resolution: {integrity: sha512-gccU2yUvgL/sLNMZr2704mF9OqMwhqZEQ+Lci7pIOcLzmU2dwm5thDBxx6pWlkYzSvVBUl0LA322xY3cB69p3A==}
     peerDependencies:
       alchemy: '>=2.0.0-beta.83'
       effect: ^4.0.5
@@ -1105,7 +1105,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@schnau/fleet@0.1.0(alchemy@2.0.0-beta.88(@effect/platform-node@4.1.2(effect@4.1.2)(redis@6.3.0))(effect@4.1.2)(ws@8.22.1))(effect@4.1.2)':
+  '@schnau/fleet@0.4.0(alchemy@2.0.0-beta.88(@effect/platform-node@4.1.2(effect@4.1.2)(redis@6.3.0))(effect@4.1.2)(ws@8.22.1))(effect@4.1.2)':
     dependencies:
       alchemy: 2.0.0-beta.88(@effect/platform-node@4.1.2(effect@4.1.2)(redis@6.3.0))(effect@4.1.2)(ws@8.22.1)
       effect: 4.1.2
