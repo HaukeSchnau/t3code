@@ -223,7 +223,7 @@ const snoozeOf = (thread: NeedsYouAgeInput) => ({
  * waits, and what it asks. A subagent's request is in the subagent's shell.
  */
 export function threadWaitingNeeds(
-  thread: NeedsYouAgeInput,
+  thread: NeedsYouAgeInput & Pick<EnvironmentThreadShell, "updatedAt">,
   nowMs: number,
   resolve: M = mSource,
 ): ReadonlyArray<WaitingNeed> {
@@ -241,8 +241,9 @@ export function threadWaitingNeeds(
             text: threadNeedLabel(need, resolve),
           },
         ]),
-    ...Array.from({ length: thread.pendingGuestMessageCount ?? 0 }, () => ({
-      since: guestAt,
+    // Only the first is dated. The others came by the thread's last change.
+    ...Array.from({ length: thread.pendingGuestMessageCount ?? 0 }, (_, index) => ({
+      since: index === 0 ? guestAt : Date.parse(thread.updatedAt),
       text: resolve(NEED_LABELS.guest),
     })),
     ...(thread.openAsks ?? []).map((ask) => ({
