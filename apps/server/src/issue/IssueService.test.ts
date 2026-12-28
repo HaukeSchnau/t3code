@@ -438,6 +438,43 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("files no issue without the labels or assignees it was asked for", () =>
+    Effect.gen(function* () {
+      const filed: string[] = [];
+      const tracker = fakeTracker({
+        create: ({ title }) =>
+          Effect.sync(
+            () => (filed.push(title), { key: "1", displayKey: "#1", url: "https://x/1" }),
+          ),
+      });
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          {
+            ...tracker,
+            capabilities: { ...tracker.capabilities, labels: false, assignees: false },
+          },
+        ],
+      });
+      const input = {
+        projectId: "web" as ProjectId,
+        tracker: GITHUB,
+        scope: "acme/web",
+        title: "Crash",
+        body: "",
+        labels: [],
+        assignees: [],
+      };
+      for (const routing of [{ labels: ["bug"] }, { assignees: ["julius"] }]) {
+        const refused = yield* Effect.flip(service.create({ ...input, ...routing }));
+        expect(refused._tag).toBe("IssueOperationError");
+      }
+      expect(filed).toEqual([]);
+      yield* service.create(input);
+      expect(filed).toEqual(["Crash"]);
+    }),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;

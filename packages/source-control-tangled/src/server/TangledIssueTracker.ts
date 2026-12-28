@@ -102,8 +102,8 @@ export const make = Effect.gen(function* () {
   });
 
   /**
-   * `history` costs a request for each issue. A listing goes without: its issues then count as updated
-   * when they were opened or last commented on, and don't say when they were closed.
+   * `history` costs two requests for each issue. A listing goes without: its issues then count as updated
+   * when they were opened or last commented on. Tangled doesn't say when an issue was closed.
    */
   const summary = Effect.fnUntraced(function* (
     repository: TangledRepositories.RepositorySnapshot,
@@ -114,11 +114,19 @@ export const make = Effect.gen(function* () {
     const [url, authors, discussions, assignees] = yield* Effect.all([
       urlOf(repository, issue.number),
       repositories.authors(repository).pipe(Effect.orElseSucceed(() => new Map<string, string>())),
-      repositories.discussions(repository),
+      repositories
+        .discussions(repository)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("could not count comments on Tangled", { error }).pipe(
+              Effect.as(new Map<string, { readonly count: number; readonly latestAt: string }>()),
+            ),
+          ),
+        ),
       Effect.forEach(issue.assignees, actor),
     ]);
     const discussion = discussions.get(key);
-    const author = history?.author ?? authors.get(key) ?? issue.lastEditor;
+    const author = history?.author ?? authors.get(key) ?? null;
     const updatedAt = [
       history?.changedAt ?? issue.createdAt,
       ...(discussion ? [discussion.latestAt] : []),
@@ -132,8 +140,7 @@ export const make = Effect.gen(function* () {
       state: STATES[issue.state],
       createdAt: toIsoUtc(issue.createdAt),
       updatedAt: toIsoUtc(updatedAt),
-      closedAt:
-        history === undefined || issue.state === "open" ? null : toIsoUtc(history.changedAt),
+      closedAt: null,
       assignees,
       labels: [],
       commentCount: discussion?.count ?? 0,
@@ -202,6 +209,11 @@ export const make = Effect.gen(function* () {
         ),
         fail("listIssues"),
       );
+      // A handle ends where no letter, digit, hyphen or further label follows.
+      const mention =
+        input.involvement === "mentioned"
+          ? new RegExp(`@${RegExp.escape(input.viewer)}(?![\\w-]|\\.\\w)`, "iu")
+          : null;
       const isMine = ({ key, author, assignees }: TrackerIssueSummary) => {
         switch (input.involvement) {
           case "all":
@@ -211,7 +223,7 @@ export const make = Effect.gen(function* () {
           case "assigned":
             return assignees.some(({ login }) => login === input.viewer);
           case "mentioned":
-            return repository.issues.get(Number(key))!.body.includes(`@${input.viewer}`);
+            return mention!.test(repository.issues.get(Number(key))!.body);
         }
       };
       const date = input.sort === "created" ? "createdAt" : "updatedAt";
