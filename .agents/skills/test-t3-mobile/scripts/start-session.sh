@@ -111,7 +111,7 @@ checkout="Developer/t3code-mobile-session"
 echo "Installing the dev client on $device_host..." >&2
 coproc lock {
   ssh "$device_host" "/usr/bin/lockf -k $checkout.lock /bin/sh -c '
-    { test -d $checkout/.git || git clone -q git@git.schnau.dev:schnau/t3code.git $checkout; } &&
+    { test -d $checkout/.git || git clone -q https://knot.schnau.dev/schnau.dev/t3code $checkout; } &&
       echo locked && cat >/dev/null'"
 }
 read -r _ <&"${lock[0]}"

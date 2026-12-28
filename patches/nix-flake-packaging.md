@@ -20,7 +20,7 @@ The flake exposes:
 - `devShells.default`: Node 26.12.1, pnpm 12.26, JJ, Git, SSH, and native build tooling.
 - `nixosModules.default`: a `services.t3code` systemd service module for NixOS hosts.
 
-Pushes to the fork's Gitea `main` branch call the shared Project Release workflow from the pinned public
+Pushes to the fork's `main` branch call the shared Project Release workflow from the pinned public
 infrastructure module. The workflow verifies `projectReleaseGate`, publishes the immutable closure to the
 configured binary cache, and asks every infrastructure-owned placement to activate that exact revision.
 GitHub remains a downstream code mirror and the home of the upstream project.
