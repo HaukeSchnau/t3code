@@ -22,14 +22,17 @@ export const Manifest = Schema.Struct({
 });
 
 /** A ticket with a target branch is a pull request; one without is an issue. */
-export const PullTicket = Schema.Struct({
+export const Ticket = Schema.Struct({
   title: Schema.Struct({ text: Schema.String }),
   body: Schema.optional(Schema.Struct({ text: Schema.optional(Schema.String) })),
   state: Schema.Literals(["open", "closed", "completed"]),
-  targetBranch: Schema.String,
+  targetBranch: Schema.optional(Schema.String),
+  assignees: Schema.optional(Schema.Array(Schema.String)),
   createdAt: Schema.String,
   "x-tngl-editor": Schema.optional(Schema.String),
 });
+
+export type TicketState = (typeof Ticket.Type)["state"];
 
 /** One round of a pull request. Nobody can change it once it is submitted. */
 export const Patch = Schema.Struct({
@@ -58,7 +61,9 @@ export const Written = Schema.Struct({ uri: Schema.String, cid: Schema.String })
 
 export const RecordVersions = Schema.Struct({
   total: Schema.Number,
-  versions: Schema.NonEmptyArray(Schema.Struct({ createdAt: Schema.String })),
+  versions: Schema.NonEmptyArray(
+    Schema.Struct({ createdAt: Schema.String, editor: Schema.optional(Schema.String) }),
+  ),
 });
 
 export const RepositoryView = Schema.Struct({
@@ -69,6 +74,15 @@ export const RepositoryView = Schema.Struct({
 
 export const Actor = Schema.Struct({
   actor: Schema.Struct({ did: Schema.String, handle: Schema.String }),
+});
+
+export const Comment = Schema.Struct({
+  subject: Schema.Struct({ uri: Schema.String }),
+  createdAt: Schema.String,
+});
+
+export const IssuePage = Schema.Struct({
+  items: Schema.Array(Schema.Struct({ uri: Schema.String, author: Schema.String })),
 });
 
 export const CommentPage = Schema.Struct({
@@ -157,20 +171,48 @@ export interface Pull {
   readonly latest: Round;
 }
 
+export interface Issue {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly state: TicketState;
+  readonly createdAt: string;
+  /** DIDs. */
+  readonly assignees: ReadonlyArray<string>;
+  /** Who wrote it last, which the author needn't be. */
+  readonly lastEditor: string | null;
+}
+
 export const keyOf = (uri: string) => uri.slice(uri.lastIndexOf("/") + 1);
 /** The account a record lives in: for a repository's records, the repository's own DID. */
 export const accountOf = (uri: string) => uri.split("/")[2] ?? "";
 export const ticketUri = (repository: string, number: number) =>
   `at://${repository}/${COLLECTIONS.ticket}/${number}`;
 
+const numberOf = (uri: string) => (/^[1-9]\d*$/u.test(keyOf(uri)) ? Number(keyOf(uri)) : null);
+
+export function assembleIssue(uri: string, ticket: typeof Ticket.Type): Issue | null {
+  const number = numberOf(uri);
+  if (number === null || ticket.targetBranch !== undefined) return null;
+  return {
+    number,
+    title: ticket.title.text.trim() || `#${number}`,
+    body: ticket.body?.text ?? "",
+    state: ticket.state,
+    createdAt: ticket.createdAt,
+    assignees: ticket.assignees ?? [],
+    lastEditor: ticket["x-tngl-editor"] ?? null,
+  };
+}
+
 /** A ticket's stored editor is its latest one, so the author is who submitted the first round. */
 export function assemblePull(
   uri: string,
   cid: string,
-  ticket: typeof PullTicket.Type,
+  ticket: typeof Ticket.Type,
   patches: ReadonlyArray<typeof Patch.Type>,
 ): Pull | null {
-  const key = keyOf(uri);
+  const number = numberOf(uri);
   const [first, ...later] = patches
     .map((patch): Round => ({
       base: patch.base.oid,
@@ -180,11 +222,11 @@ export function assemblePull(
       at: patch.createdAt,
     }))
     .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  if (first === undefined || !/^[1-9]\d*$/u.test(key)) return null;
+  if (first === undefined || number === null || ticket.targetBranch === undefined) return null;
   return {
-    number: Number(key),
+    number,
     cid,
-    title: ticket.title.text.trim() || `#${key}`,
+    title: ticket.title.text.trim() || `#${number}`,
     body: ticket.body?.text ?? "",
     state: ticket.state === "completed" ? "merged" : ticket.state,
     targetBranch: ticket.targetBranch,
