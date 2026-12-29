@@ -2,3 +2,5 @@
 allowBuilds:
   esbuild: true
   workerd: false
+minimumReleaseAgeExclude:
+  - "@schnau/fleet@0.4.0"
