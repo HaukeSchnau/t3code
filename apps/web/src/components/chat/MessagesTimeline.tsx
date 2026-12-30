@@ -987,6 +987,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         isWorking,
         runlessWorkActive,
         toolCallVisibility,
+        foldBackgroundUpdates,
         revealedMessageId,
         turnWorkFold,
       },

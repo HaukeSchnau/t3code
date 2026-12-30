@@ -834,7 +834,7 @@ it.each(["off screen", "remounted during the read"])(
       using _fetch = stubGlobal("fetch", () => read.promise);
       if (where === "off screen") {
         await screen.rerender(view("other", 1));
-        await page.getByRole("button", { name: "Stop voice input" }).click();
+        await page.getByRole("button", { name: "Finish voice input" }).click();
       } else {
         await act(() => {
           void mocks.voice.stop();

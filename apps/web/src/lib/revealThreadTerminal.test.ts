@@ -21,6 +21,11 @@ beforeEach(() => {
 // Unit files share one store, so a fake pop-out left here breaks a later file.
 afterEach(() => useThreadPopoutStore.setState({ popouts: [] }));
 
+const popOut = () => {
+  const popout = { key: scopedThreadKey(threadRef), threadRef, window: {} } as ThreadPopout;
+  useThreadPopoutStore.setState({ popouts: [popout] });
+};
+
 const panelState = () =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
 const drawerState = () =>
@@ -65,6 +70,7 @@ it("restores a maximized panel that hides the drawer terminal it reveals", () =>
   const panels = useRightPanelStore.getState();
   panels.open(threadRef, "diff");
   panels.setMaximized(threadRef, true);
+  popOut();
 
   revealThreadTerminal(threadRef, "drawer-terminal", { sheetLayout: false });
 
@@ -86,6 +92,7 @@ it("keeps the panel maximized when the terminal it reveals is in the panel", () 
 
 it("closes a sheet panel that covers the drawer terminal it reveals", () => {
   useRightPanelStore.getState().open(threadRef, "diff");
+  popOut();
 
   revealThreadTerminal(threadRef, "drawer-terminal", { sheetLayout: true });
 
@@ -93,13 +100,21 @@ it("closes a sheet panel that covers the drawer terminal it reveals", () => {
   expect(drawerState()).toMatchObject({ terminalOpen: true, activeTerminalId: "drawer-terminal" });
 });
 
+it("keeps the thread's tabs open in the main window, which has no drawer", () => {
+  useRightPanelStore.getState().open(threadRef, "diff");
+  const stored = panelState();
+
+  revealThreadTerminal(threadRef, "new-terminal", { sheetLayout: true });
+
+  expect(panelState()).toBe(stored);
+});
+
 it("leaves alone a panel that the thread's own window does not draw", () => {
   const panels = useRightPanelStore.getState();
   panels.openThread(threadRef, ThreadId.make("side-chat"));
   panels.setMaximized(threadRef, true);
   const stored = panelState();
-  const popout = { key: scopedThreadKey(threadRef), threadRef, window: {} } as ThreadPopout;
-  useThreadPopoutStore.setState({ popouts: [popout] });
+  popOut();
 
   revealThreadTerminal(threadRef, "drawer-terminal", { sheetLayout: true });
 

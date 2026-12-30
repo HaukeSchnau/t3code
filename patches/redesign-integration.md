@@ -45,7 +45,9 @@ When Maria's head hasn't moved since the last refresh, merge `main@origin` into 
 of rebuilding it: `jj new redesign@origin main@origin`. The push is a fast-forward, so open pull
 requests stay valid. Resolve against the last `main` commit whose work `redesign` already has as the
 merge base; Git's own base predates the backports, so work on both sides collides with itself. Then
-do steps 4 and 5, without the tag. The steps below rebuild the stack once her head has moved.
+do steps 4 and 5, without the tag. Record the resolved tree as a commit (`jj st`, then `jj new`) before
+you start a dev server or change a parent: a rewritten parent makes the workspace stale, and the next
+jj command there, also one that T3's own server runs, writes jj's conflicted files over yours. The steps below rebuild the stack once her head has moved.
 
 1. Fetch: `jj git fetch --remote origin`, then
    `git fetch upstream 'refs/heads/maria/redesign/*:refs/remotes/upstream/maria/redesign/*'`.
@@ -198,6 +200,8 @@ A refresh keeps the redesign's file for these, so the next one need not port the
   issues and workflows. A tab needs a page kind in `layout/layoutModel.ts` plus entries in
   `pageNavigation.tsx`, `PageSurface.tsx`, `NewTabLauncher.tsx`, `PaneTabs.tsx` and
   `layoutDrag.ts`, which is too much upstream surface for a rebuilt bookmark.
+- Workspace tabs can't be reordered with a finger (upstream's #68565 does it for its panel tabs):
+  `layoutDrag.ts` ignores touch.
 - Inline replies have no selection toolbar in background timelines, so a selection there can't
   be replied to.
 

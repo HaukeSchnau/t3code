@@ -26,6 +26,7 @@ import { isPreviewFocused } from "~/lib/previewFocus";
 import { getTerminalFocusOwner } from "~/lib/terminalFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "~/speech/voiceInputSession";
 import { cn } from "~/lib/utils";
+import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
 
 /**
  * Where a notice sits in the stack. The machine comes first, then what needs you; the
@@ -295,10 +296,13 @@ function NoticeCard({
 }) {
   const gt = useGT();
   const rootRef = useRef<HTMLDivElement>(null);
+  const paneFocusedRef = useLayoutPaneFocusedRef();
   const closesOnEscape = item.closesOnEscape === true && item.onDismiss !== undefined;
   const dismissOnEscape = useEffectEvent((event: KeyboardEvent) => {
     const root = rootRef.current;
     if (!root || !item.onDismiss || !bannerTakesEscape(root, event)) return;
+    // Of two chats side by side, only the focused one answers. A side chat goes by its own column.
+    if (!paneFocusedRef.current && root.closest("[data-side-chat-pane]") === null) return;
     event.preventDefault();
     event.stopPropagation();
     if (root.contains(root.ownerDocument.activeElement)) {

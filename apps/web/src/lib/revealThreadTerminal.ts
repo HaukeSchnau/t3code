@@ -12,17 +12,20 @@ import { focusTerminalOnNavigation } from "./terminalFocus";
 
 /**
  * Moves the panel off the terminal drawer, and says whether it was in the way. The drawer is in the
- * chat column: a maximized panel hides it and a sheet covers it.
+ * chat column: a maximized panel hides it and a sheet covers it. Only a popped-out thread has one;
+ * in the main window terminals are tabs, and closing the panel there would close the thread's tabs.
  * `sheetLayout`: whether the window that shows the thread draws its panel as a sheet.
  */
 export function uncoverTerminalDrawer(
   threadRef: ScopedThreadRef,
   options: { readonly sheetLayout: boolean },
 ): boolean {
+  if (!isThreadPoppedOut(threadRef)) return false;
   const panels = useRightPanelStore.getState();
-  const stored = selectThreadRightPanelState(panels.byThreadKey, threadRef);
   // A pop-out draws no conversation tabs, so a stored panel that holds only those is not in the way.
-  const shown = isThreadPoppedOut(threadRef) ? withoutConversationSurfaces(stored) : stored;
+  const shown = withoutConversationSurfaces(
+    selectThreadRightPanelState(panels.byThreadKey, threadRef),
+  );
   if (!shown.isOpen) return false;
   if (options.sheetLayout) {
     closeRightPanel(
