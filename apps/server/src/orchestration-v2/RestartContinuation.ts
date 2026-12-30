@@ -37,6 +37,7 @@ import {
   restartContinuationBlockReason,
   restartContinuationNote,
   CONTINUE_PROMPT,
+  CUT_CALL_NOTE,
   compactLabel,
   failedRunContinuationText,
 } from "./RestartBackgroundNote.ts";
@@ -475,7 +476,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       noteText === undefined
         ? CONTINUE_PROMPT
         : note.settled
-          ? noteText
+          ? `${noteText}\n\n${CUT_CALL_NOTE}`
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
     yield* dispatchContinuation(
       input.threadId,

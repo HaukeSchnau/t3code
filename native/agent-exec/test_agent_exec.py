@@ -565,6 +565,58 @@ class ProjectEnvironmentTests(unittest.TestCase):
         for key in agy:
             self.assertNotIn(key, launched[1])
 
+    def test_exec_confines_a_command_only_when_asked(self):
+        self.register(self.base / "project")
+        for flags in [[], ["--own-processes"]]:
+            argv = ["agent-exec", *flags, "exec", "--cwd", str(self.base / "project"), "--", "true"]
+            with (
+                patch.object(sys, "argv", argv),
+                patch.dict(runtime.os.environ),
+                patch.object(runtime, "launch", return_value=0) as launch,
+            ):
+                runtime.os.environ.pop("AGENT_EXEC_INSIDE", None)
+                runtime.main()
+            self.assertEqual(launch.call_args.kwargs["own_processes"], bool(flags))
+
+    def test_a_workspace_confines_a_command_unless_the_host_turned_that_off(self):
+        record = self.register(self.base / "project")
+        record["home"] = str(self.base / "home")
+        record["workspace"] = {
+            "profile": "familiar",
+            "baseProfile": str(self.base / "baseline"),
+            "sourceRoot": str(self.base / "source"),
+            "visibleRoot": str(self.base / "home/project"),
+        }
+        launcher, off = self.base / "own-processes", self.base / "own-processes.off"
+        launched = []
+
+        def run_scope(args, unit, fds):
+            launched.append(args[args.index("activate") + 2:])
+            return 0
+
+        with (
+            patch.dict(runtime.os.environ, {"AGENT_EXEC_DEVENV": "/bin/true"}),
+            patch.object(runtime, "OWN_PROCESSES", launcher),
+            patch.object(runtime, "OWN_PROCESSES_OFF", off),
+            patch.object(runtime.workspaces, "ensure_network", return_value=[]),
+            patch.object(runtime.workspaces, "ensure_process_namespace",
+                         return_value={"pid": os.getpid(), "runtime": "/tmp/runtime"}),
+            patch.object(runtime.workspaces, "provider_config"),
+            patch.object(runtime.workspaces, "run_scope", side_effect=run_scope),
+            patch.object(runtime.home_layer, "ensure", return_value=self.base / "home-view"),
+        ):
+            def launch(**options):
+                runtime.launch(record, record["root"], ["agent", "--flag"], **options)
+
+            launch(own_processes=True)
+            launcher.touch()
+            launch(own_processes=True)
+            launch()
+            off.touch()
+            launch(own_processes=True)
+        plain = ["agent", "--flag"]
+        self.assertEqual(launched, [plain, [str(launcher), *plain], plain, plain])
+
     def test_a_retained_workspace_runs_the_launchers_nix_over_its_pinned_baseline(self):
         record = self.register(self.base / "project")
         record["home"] = str(self.base / "home")
