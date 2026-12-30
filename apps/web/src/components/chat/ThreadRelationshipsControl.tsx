@@ -69,6 +69,7 @@ import {
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShellSelector,
+  useThreadOutline,
   useThreadRelationshipShells,
   useReopenedRemoteTasks,
   useHiddenThreadKeys,
@@ -606,7 +607,7 @@ function useThreadLineage(props: {
   const gt = useGT();
   const m = useMessages();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
-  const projection = useQuietThreadProjection(ref)?.projection ?? null;
+  const projection = useThreadOutline(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
@@ -759,10 +760,11 @@ function useThreadLineage(props: {
     !isParentThreadRelationship(edge, props.threadId) &&
     isFinishedAgentStatus(edge.status) &&
     graph.nodes.get(threadId)?.missing === true;
+  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const unlistedThreadIds = relationshipRows
     .filter(
       (row) =>
-        !relationshipShells.some((thread) => thread.id === row.threadId) &&
+        !liveShellIds.has(row.threadId) &&
         (row.edge.kind !== "subagent" ||
           isAgentWithoutThread(row) ||
           !subagentsByThreadId.get(row.threadId)?.title),
@@ -804,7 +806,6 @@ function useThreadLineage(props: {
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
-  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
     rows.some(({ threadId, edge }) => {
       if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {

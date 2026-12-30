@@ -1,4 +1,5 @@
 import { useMessages, msg, plural, part } from "gt-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
 import type { ChatComposerProps } from "./ChatComposer";
@@ -82,13 +83,10 @@ import {
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
+import { isComposerBehindModal } from "./composerFocusRedirect";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
-
-const OPEN_MODAL_DIALOG_SELECTOR =
-  ':is([data-slot="dialog-popup"], [data-slot="media-dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
-const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
 
 export interface QueuedMessageStashMove {
   readonly unstash: () => void;
@@ -191,18 +189,19 @@ export function useComposerStash(input: {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
-  const [openMenuAnchor, setOpenMenuAnchor] = useState<{
-    readonly prompt: string;
-    readonly composerMenuOpen: boolean;
-  } | null>(null);
+  const stashQueue = usePromptStashStore((state) => state.entries);
+  const menuAnchor = { prompt, composerMenuOpen, threadKey: scopedThreadKey(routeThreadRef) };
+  const [openMenuAnchor, setOpenMenuAnchor] = useState<typeof menuAnchor | null>(null);
   const closeStashMenu = () => setOpenMenuAnchor(null);
-  const toggleOpen = () =>
-    setOpenMenuAnchor((current) => (current === null ? { prompt, composerMenuOpen } : null));
+  const toggleOpen = () => setOpenMenuAnchor((current) => (current === null ? menuAnchor : null));
   if (openMenuAnchor !== null) {
-    if (openMenuAnchor.prompt !== prompt) {
+    if (
+      openMenuAnchor.prompt !== prompt ||
+      (stashQueue.length === 0 && openMenuAnchor.threadKey !== menuAnchor.threadKey)
+    ) {
       setOpenMenuAnchor(null);
     } else if (openMenuAnchor.composerMenuOpen !== composerMenuOpen) {
-      setOpenMenuAnchor(composerMenuOpen ? null : { prompt, composerMenuOpen });
+      setOpenMenuAnchor(composerMenuOpen ? null : menuAnchor);
     }
   }
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
@@ -210,7 +209,6 @@ export function useComposerStash(input: {
   const paneFocusedRef = useLayoutPaneFocusedRef();
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
-  const stashQueue = usePromptStashStore((state) => state.entries);
   const stashEntryToQueue = usePromptStashStore((state) => state.stashEntry);
   const takeStashEntry = usePromptStashStore((state) => state.takeEntry);
   const finalizeStashEntryImages = usePromptStashStore((state) => state.finalizeEntryImages);
@@ -929,7 +927,7 @@ export function useComposerStash(input: {
   const toggleStashMenu = () => {
     if (isComposerCollapsedMobile) {
       expandMobileComposer();
-      setOpenMenuAnchor({ prompt, composerMenuOpen });
+      setOpenMenuAnchor(menuAnchor);
       return;
     }
     toggleOpen();
@@ -950,9 +948,7 @@ export function useComposerStash(input: {
     event.stopPropagation();
     if (event.repeat) return;
     if (isCommandPaletteOpen(view) || isRevertingCheckpoint()) return;
-    if (isContextMenuOpen() || view.document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null)
-      return;
-    if (!embedded && view.document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (isContextMenuOpen() || isComposerBehindModal(view.document, { embedded })) return;
     if (embedded && !isSideChatCommandTarget(event.target)) return;
     if (
       event.target instanceof Element &&

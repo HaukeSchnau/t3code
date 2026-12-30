@@ -129,7 +129,7 @@ import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
-import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { LargeTextPreview } from "./LargeTextPreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
@@ -829,24 +829,53 @@ const REVEAL_MAX_ATTEMPTS = 30;
 /** Hold the reveal target against late focus/restoration scroll resets. */
 const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
+/** A restore that takes longer than this finishes in view, so the file never stays blank. */
+const RESTORE_MAX_HIDDEN_MS = 500;
+
+interface ReadingPosition {
+  /** The first line in view; null when its rows had not rendered yet. */
+  readonly line: number | null;
+  /** How far the view is scrolled past the top of that line, or of the file. */
+  readonly offset: number;
+}
+
+function readingPosition(
+  fileContainer: HTMLElement,
+  scrollContainer: HTMLElement,
+): ReadingPosition | null {
+  if (scrollContainer.scrollTop === 0) return null;
+  const viewportTop = scrollContainer.getBoundingClientRect().top;
+  const root = fileContainer.shadowRoot ?? fileContainer;
+  for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
+    const { top, bottom } = row.getBoundingClientRect();
+    if (bottom > viewportTop) return { line: Number(row.dataset.line), offset: viewportTop - top };
+  }
+  return { line: null, offset: scrollContainer.scrollTop };
+}
 
 interface FileRevealState {
   frameId: number | null;
   cancelGuard: (() => void) | null;
   handledRequestId: number | null;
   latestRequestId: number | null;
-  /** The path's code view offset when it last unmounted, restored when it is shown again. */
+  /** Where the path's code view was when it last unmounted, restored when it is shown again. */
+  position: ReadingPosition | null;
+  /** The live offset, followed through scroll events. */
   scrollTop: number;
+  /** The view scrolled since `position` was measured. */
+  positionStale: boolean;
+  fileContainer: HTMLElement | null;
   scrollContainer: HTMLElement | null;
   detachScrollListener: (() => void) | null;
-  restoreFrameId: number | null;
+  /** Set until the view shows `position` or the reader scrolls. */
+  cancelRestore: (() => void) | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
 
 // A file pane tab unmounts while another tab of its pane shows, so its offset outlives the panel.
 const codeScrollPositions = createPositionMemory<{
-  scrollTop: number;
+  position: ReadingPosition | null;
   handledRequestId: number | null;
 }>();
 
@@ -884,6 +913,21 @@ class FileScrollSnapshot extends Component<{
   }
 }
 
+/** Measures the line in view while the DOM still shows it. */
+function snapshotReadingPosition(state: FileRevealState) {
+  const { fileContainer, scrollContainer } = state;
+  if (!fileContainer || !scrollContainer?.isConnected || state.cancelRestore !== null) return;
+  state.scrollTop = scrollContainer.scrollTop;
+  state.position = readingPosition(fileContainer, scrollContainer);
+  state.positionStale = false;
+}
+
+function syncRevealedScroll(state: FileRevealState, scrollContainer: HTMLElement) {
+  state.scrollTop = scrollContainer.scrollTop;
+  state.revealedScrollTop = state.scrollTop;
+  state.positionStale = true;
+}
+
 function useFileLineReveal(
   relativePath: string | null,
   positionKey: string | null,
@@ -896,11 +940,7 @@ function useFileLineReveal(
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
 
   const snapshotScroll = () => {
-    for (const state of revealStatesByPath.values()) {
-      if (state.scrollContainer?.isConnected && state.restoreFrameId === null) {
-        state.scrollTop = state.scrollContainer.scrollTop;
-      }
-    }
+    for (const state of revealStatesByPath.values()) snapshotReadingPosition(state);
   };
 
   const onPostRenderFor =
@@ -916,10 +956,13 @@ function useFileLineReveal(
         cancelGuard: null,
         handledRequestId: saved?.handledRequestId ?? null,
         latestRequestId: saved?.handledRequestId ?? null,
-        scrollTop: saved?.scrollTop ?? 0,
+        position: saved?.position ?? null,
+        scrollTop: 0,
+        positionStale: false,
+        fileContainer: null,
         scrollContainer: null,
         detachScrollListener: null,
-        restoreFrameId: null,
+        cancelRestore: null,
         revealedScrollTop: null,
       };
       if (!existingState) revealStatesByPath.set(stateKey, state);
@@ -930,28 +973,31 @@ function useFileLineReveal(
           state.frameId = null;
         }
         state.cancelGuard?.();
-        if (state.restoreFrameId !== null) {
-          cancelAnimationFrame(state.restoreFrameId);
-          state.restoreFrameId = null;
-        }
+        state.cancelRestore?.();
+        state.cancelRestore = null;
       };
 
       const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
       if (phase === "unmount") {
+        // A view torn down before its restore finished never showed the saved position, so keep it.
+        const restorePending = state.cancelRestore !== null;
         cancelPendingReveal();
+        // Usually a snapshot already measured this before the DOM changed.
+        if (!restorePending && state.positionStale) snapshotReadingPosition(state);
+        state.positionStale = false;
         state.detachScrollListener?.();
         state.detachScrollListener = null;
-        // A rebuilt view estimates its line heights again, so a saved offset no longer points at
-        // the line. Starting the worker pool rebuilds the viewer right after its first render.
+        // Starting the worker pool rebuilds the viewer right after its first render.
         if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
           state.handledRequestId = null;
         }
         codeScrollPositions.set(positionKey, {
-          scrollTop: state.scrollTop,
+          position: state.position,
           handledRequestId: state.handledRequestId,
         });
         state.revealedScrollTop = null;
+        state.fileContainer = null;
         state.scrollContainer = null;
         return;
       }
@@ -968,45 +1014,117 @@ function useFileLineReveal(
         state.handledRequestId = null;
       }
 
+      state.fileContainer = fileContainer;
       if (scrollContainer && state.scrollContainer !== scrollContainer) {
         state.detachScrollListener?.();
         state.scrollContainer = scrollContainer;
         ensureFileScrollStoreSubscriptions();
         const syncScrollTop = () => {
-          if (state.restoreFrameId === null && scrollContainer.isConnected) {
-            state.scrollTop = scrollContainer.scrollTop;
-          }
+          if (state.cancelRestore !== null || !scrollContainer.isConnected) return;
+          state.scrollTop = scrollContainer.scrollTop;
+          state.positionStale = true;
         };
+        const snapshot = () => snapshotReadingPosition(state);
         scrollContainer.addEventListener("scroll", syncScrollTop, { passive: true });
-        activeFileScrollSnapshots.add(syncScrollTop);
+        activeFileScrollSnapshots.add(snapshot);
         state.detachScrollListener = () => {
           scrollContainer.removeEventListener("scroll", syncScrollTop);
-          activeFileScrollSnapshots.delete(syncScrollTop);
+          activeFileScrollSnapshots.delete(snapshot);
         };
-        const savedScrollTop = state.scrollTop;
+        const { position } = state;
         // A pending line reveal owns the scroll position.
-        if (
-          savedScrollTop > 0 &&
-          (revealLine === null || state.handledRequestId === revealRequestId)
-        ) {
-          const restoreScroll = (attempt: number) => {
-            state.restoreFrameId = requestAnimationFrame(() => {
-              state.restoreFrameId = null;
-              if (!scrollContainer.isConnected) return;
-              if (scrollContainer.scrollTop !== 0) {
-                state.scrollTop = scrollContainer.scrollTop;
+        if (position && (revealLine === null || state.handledRequestId === revealRequestId)) {
+          const { offset } = position;
+          let { line } = position;
+          let frameId = 0;
+          let scrollsLeft = REVEAL_MAX_ATTEMPTS;
+          const readerInput = new AbortController();
+          // Measuring rows takes a few frames, which would show the file stepping down from its top.
+          // Opacity, unlike visibility, lets the editor take focus meanwhile.
+          const show = () => {
+            scrollContainer.style.opacity = "";
+          };
+          scrollContainer.style.opacity = "0";
+          const showTimer = setTimeout(show, RESTORE_MAX_HIDDEN_MS);
+          const finishRestore = () => {
+            // A late call must not show a view that a newer restore has hidden.
+            if (readerInput.signal.aborted) return;
+            readerInput.abort();
+            clearTimeout(showTimer);
+            show();
+            if (state.cancelRestore === cancelRestore) state.cancelRestore = null;
+            // Scroll events during the restore were not followed.
+            syncScrollTop();
+          };
+          const scrollToSavedLine = (savedLine: number) => {
+            scrollsLeft -= 1;
+            instance.scrollToLine(savedLine, "start", onScrolled);
+          };
+          const onScrolled = (result: "settled" | "cancelled") => {
+            if (result === "cancelled") {
+              // Teardown also cancels the scroll, right before the unmount phase reads `cancelRestore`.
+              queueMicrotask(finishRestore);
+              return;
+            }
+            // CodeView can still place rows it measured this frame, which would undo a scroll made now.
+            frameId = requestAnimationFrame(() => {
+              const row = (fileContainer.shadowRoot ?? fileContainer).querySelector(
+                `[data-line="${line}"]`,
+              );
+              const rowRect = row?.getBoundingClientRect();
+              const distance = rowRect
+                ? rowRect.top - scrollContainer.getBoundingClientRect().top
+                : Infinity;
+              // Rows measured on arrival can make the file taller than the height that clamped the scroll.
+              if (line !== null && distance > scrollContainer.clientHeight && scrollsLeft > 0) {
+                // The file can have lost the saved line since.
+                line = resolveRevealLine(instance.file?.contents, line, complete) ?? line;
+                scrollToSavedLine(line);
                 return;
               }
-              // Wait for the virtualizer to size the file so the offset is not clamped.
-              const fits =
-                scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
-              if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
-                scrollContainer.scrollTop = savedScrollTop;
-                return;
-              }
-              restoreScroll(attempt + 1);
+              // A wider panel or wrapping turned off makes the row shorter than the saved offset.
+              if (rowRect)
+                scrollContainer.scrollTop += distance + Math.min(offset, rowRect.height - 1);
+              finishRestore();
             });
           };
+          const cancelRestore = () => {
+            cancelAnimationFrame(frameId);
+            instance.cancelScroll(onScrolled);
+            finishRestore();
+          };
+          const restoreScroll = (attempt: number) => {
+            frameId = requestAnimationFrame(() => {
+              if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
+                finishRestore();
+                return;
+              }
+              // Wait for the virtualizer to size the file so the scroll is not clamped.
+              const fits =
+                line === null
+                  ? scrollContainer.scrollHeight - scrollContainer.clientHeight >= offset
+                  : scrollContainer.scrollHeight >= Math.floor(instance.height) &&
+                    (complete !== false ||
+                      resolveRevealLine(instance.file?.contents, line, complete) !== null);
+              if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
+                restoreScroll(attempt + 1);
+              } else if (line === null) {
+                scrollContainer.scrollTop = offset;
+                finishRestore();
+              } else {
+                scrollToSavedLine(line);
+              }
+            });
+          };
+          state.cancelRestore = cancelRestore;
+          // The viewer stops watching for input once it settles, a frame before the restore finishes.
+          for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+            scrollContainer.addEventListener(type, cancelRestore, {
+              passive: true,
+              capture: true,
+              signal: readerInput.signal,
+            });
+          }
           restoreScroll(0);
         }
       }
@@ -1103,8 +1221,7 @@ function useFileLineReveal(
             scrollContainer.scrollTop = targetTop;
           }
           // The write's scroll event lands a frame later, and a rebuild before it must save this offset.
-          state.scrollTop = scrollContainer.scrollTop;
-          state.revealedScrollTop = state.scrollTop;
+          syncRevealedScroll(state, scrollContainer);
           guardFrameId = requestAnimationFrame(holdTarget);
         };
         guardFrameId = requestAnimationFrame(holdTarget);
@@ -1136,15 +1253,13 @@ function useFileLineReveal(
             // It centers its estimate of the line, and rows it mounts on arrival can still move it.
             instance.scrollToLine(line, "center", (result) => {
               if (result !== "settled") return;
-              state.scrollTop = scrollContainer.scrollTop;
-              state.revealedScrollTop = state.scrollTop;
+              syncRevealedScroll(state, scrollContainer);
               guardScrollTarget(line);
             });
             return;
           }
           scrollContainer.scrollTop = targetTop;
-          state.scrollTop = scrollContainer.scrollTop;
-          state.revealedScrollTop = state.scrollTop;
+          syncRevealedScroll(state, scrollContainer);
           guardScrollTarget(line);
         });
       };
@@ -1302,6 +1417,7 @@ function EditableFileSurface({
 
   const editorBaseline = uniformLineEndings(externalFile.contents);
   const handleEditChange = ({
+    changes,
     file,
     editor,
     lineAnnotations: nextLineAnnotations,
@@ -1319,10 +1435,14 @@ function EditableFileSurface({
     setEditedContents(nextContents);
     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
     changeFileSaveSession(saveTarget, nextContents);
-    if (!nextLineAnnotations || !composerDraftTarget) return;
-    const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+    const editedText = editor.getEditState()?.document;
+    if (!nextLineAnnotations || !composerDraftTarget || !editedText) return;
     // The editor hands back the array it was given until an edit moves an annotation.
-    setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
+    const remapped =
+      nextLineAnnotations === lineAnnotations
+        ? lineAnnotations
+        : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
+    setLineAnnotations(remapped);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
@@ -2685,7 +2805,7 @@ function FilePreviewPanelContent({
                 onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
-              <DelimitedTablePreview
+              <LargeTextPreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}

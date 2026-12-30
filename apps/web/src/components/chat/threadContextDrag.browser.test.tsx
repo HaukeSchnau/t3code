@@ -108,6 +108,7 @@ describe("useThreadContextDrop", () => {
         .getByRole("button", { name: "Thread chip" })
         .element()
         .dispatchEvent(pointer("pointerdown", chip.left + 4, chip.top + 4));
+      window.dispatchEvent(pointer("pointermove", chip.left + 40, chip.top + 40));
       window.dispatchEvent(pointer("pointermove", drop.x, drop.y));
       window.dispatchEvent(pointer("pointerup", drop.x, drop.y));
     });

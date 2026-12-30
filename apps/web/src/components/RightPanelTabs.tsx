@@ -11,14 +11,7 @@ import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  closestCenter,
-  DndContext,
-  type DragEndEvent,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
+import { closestCenter, DndContext, type DragEndEvent, useSensor, useSensors } from "@dnd-kit/core";
 import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import {
   horizontalListSortingStrategy,
@@ -116,6 +109,7 @@ import {
   useSurfaceLauncherKeys,
   type SurfaceLauncherAction,
 } from "./SurfaceLauncher";
+import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { textDirection } from "~/textDirection";
@@ -265,12 +259,15 @@ function tabAudioState(overlay: DesktopPreviewOverlay | null): TabAudioState {
 function PanelTabStrip({
   notched,
   noDrag,
+  fingerDrag,
   ref,
   onKeyDown,
   children,
 }: {
   notched: boolean;
   noDrag: boolean;
+  /** A finger reorders the tabs, which leaves nothing for the browser to pan. */
+  fingerDrag: boolean;
   ref: Ref<HTMLDivElement>;
   onKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
   children: ReactNode;
@@ -298,7 +295,13 @@ function PanelTabStrip({
       data-right-panel-tab-list
       onKeyDown={onKeyDown}
     >
-      <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
+      <div
+        className={cn(
+          "flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip",
+          // Native horizontal panning cancels a finger drag even when there's nothing to scroll.
+          fingerDrag && "touch-pan-y touch-pinch-zoom",
+        )}
+      >
         {children}
       </div>
     </ScrollArea>
@@ -507,6 +510,17 @@ function tabSortingStrategy(selectionStart: number, selectionLength: number): So
     return null;
   };
 }
+
+// `touchNone` keeps the same start distance for a finger as for a mouse.
+const TAB_SENSOR_OPTIONS = {
+  distance: 6,
+  touchNone: true,
+  ignoreLoneMove: true,
+  commitReleasePosition: true,
+  onAttach: () => {},
+  onFinish: () => {},
+};
+
 function SortableTabList(props: {
   surfaces: readonly RightPanelSurface[];
   selectedIds: readonly string[];
@@ -514,7 +528,7 @@ function SortableTabList(props: {
   onMove: RightPanelTabsProps["onMoveSurfaces"];
   children: ReactNode;
 }) {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const sensors = useSensors(useSensor(SidebarPointerSensor, TAB_SENSOR_OPTIONS));
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
   useLayoutEffect(() => {
@@ -1336,6 +1350,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       notched={notched}
       // A scrolling strip in the title bar leaves the drag region, so trackpad scrolls reach it.
       noDrag={ownsDesktopTitleBar && tabScrollState.hasOverflow}
+      fingerDrag={
+        props.onMoveSurfaces !== undefined &&
+        props.surfaces.length > 1 &&
+        !tabScrollState.hasOverflow
+      }
       ref={attachTabList}
       onKeyDown={(event) => {
         if (!hasSelection || event.key !== "Escape" || event.defaultPrevented) return;

@@ -22,6 +22,7 @@ import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPo
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
@@ -64,6 +65,7 @@ import {
   useComposerDraft,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import { shownConnectionPhaseAtom } from "../../state/threads";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
@@ -117,6 +119,7 @@ const DRAFT_CODEX_CONTINUATION = { canPause: false, resume: null, retryNotice: n
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
 // so the project and environment pickers move into the composer controls instead.
 const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
+const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
 function NewTaskWorkspaceIcon(props: {
@@ -237,6 +240,12 @@ export function NewTaskDraftScreen(props: {
   // jj and directory projects pick a managed workspace instead (patches/workspaces.md).
   const managedWorkspaces = flow.managedWorkspaces;
   const environmentConnected = connectionState === "connected";
+  const showsOffline =
+    useAtomValue(
+      selectedProject === null
+        ? NO_CONNECTION_PHASE_ATOM
+        : shownConnectionPhaseAtom(selectedProject.environmentId),
+    ) !== "connected";
   const canOperate = useEnvironmentScope(
     selectedProject?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -443,7 +452,8 @@ export function NewTaskDraftScreen(props: {
     if (next !== null) void switchEnvironment(next);
     return true;
   };
-  const cycleEnvironmentCommands = environments.length > 1 ? (["cycleHost"] as const) : [];
+  const cycleEnvironmentCommands =
+    isFocused && environments.length > 1 ? (["cycleHost"] as const) : [];
   useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
   const { startNewTask } = useAdaptiveWorkspaceLayout();
   const allWorlds = useNewThreadWorlds(selectedProject?.environmentId ?? null);
@@ -878,7 +888,8 @@ export function NewTaskDraftScreen(props: {
 
   const environmentControl = (
     <DraftEnvironmentControl
-      connectionState={connectionState}
+      connected={environmentConnected}
+      showsOffline={showsOffline}
       label={selectedEnvironmentLabel}
       autoLabel={autoEnvironmentLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
@@ -1030,9 +1041,11 @@ export function NewTaskDraftScreen(props: {
     <View className="min-w-0 shrink">
       <ComposerInlineControl
         accessibilityLabel={
-          connectionState === "connected"
-            ? gt`Choose environment, ${{ label: environmentControlLabel }}, Connected`
-            : gt`Choose environment, ${{ label: environmentControlLabel }}, Offline`
+          showsOffline
+            ? gt`Choose environment, ${{ label: environmentControlLabel }}, Offline`
+            : environmentConnected
+              ? gt`Choose environment, ${{ label: environmentControlLabel }}, Connected`
+              : undefined
         }
         chevronDirection="right"
         disabled={isComposerInteractionLocked}
@@ -1050,11 +1063,7 @@ export function NewTaskDraftScreen(props: {
         label={environmentControlLabel}
         maxWidth="100%"
         onPress={() => openContextPicker("NewTaskEnvironment")}
-        suffix={
-          connectionState === "connected" ? null : (
-            <ConnectionStatusDot state="error" pulse={false} size={6} />
-          )
-        }
+        suffix={showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
       />
     </View>
   );

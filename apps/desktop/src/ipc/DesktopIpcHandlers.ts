@@ -11,6 +11,8 @@ import {
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
+import * as ThreadNotificationsIpc from "./methods/threadNotifications.ts";
+import * as DesktopThreadNotifications from "../app/DesktopThreadNotifications.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
@@ -76,7 +78,6 @@ import {
   setTheme,
   syncHtmlFullscreen,
   setWindowButtonsVisible,
-  showContextMenu,
 } from "./methods/window.ts";
 import {
   acknowledgeSnapShot,
@@ -117,6 +118,10 @@ import {
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
+  yield* (yield* DesktopThreadNotifications.DesktopThreadNotifications).register;
+  yield* ipc.handle(ThreadNotificationsIpc.show);
+  yield* ipc.handle(ThreadNotificationsIpc.close);
+  yield* ipc.handle(ThreadNotificationsIpc.setReady);
   yield* PreviewIpc.installPreviewEventForwarding();
 
   yield* ipc.handle(AppActivationIpc.setReady);
@@ -193,7 +198,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(pickThemeFiles);
   yield* ipc.handle(setTheme);
   yield* ipc.handle(setBlackChrome);
-  yield* ipc.handle(showContextMenu);
   yield* ipc.handle(openExternal);
   yield* ipc.handle(readMedia);
   yield* ipc.handle(takeWslImagePaste);

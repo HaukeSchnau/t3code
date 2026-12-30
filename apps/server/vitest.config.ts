@@ -1,20 +1,18 @@
 import { defineConfig, mergeConfig } from "vite-plus/test/config";
 import "vite-plus/test/config";
 
-import baseConfig from "../../vitest.config.ts";
+import packageConfig from "../../vite.package.config.ts";
 import { isolatedTestFiles } from "../../packages/shared/src/testing/isolatedTestFiles.ts";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
-// The root config's `projects` route repo-root runs to package configs,
-// including this one. Inheriting them would make this config a container.
-// Vitest appends a project's `include` to an inherited one, so with the root's in place `isolated`
-// ran every file a second time.
-const { projects: _rootTestProjects, include = [], ...baseTestConfig } = baseConfig.test ?? {};
+// Vitest appends a project's `include` to an inherited one, so with the shared one in place
+// `isolated` ran every file a second time.
+const { include = [], ...baseTestConfig } = packageConfig.test ?? {};
 
 const isolated = isolatedTestFiles(import.meta.dirname, include, []);
 
 export default mergeConfig(
-  { ...baseConfig, test: baseTestConfig },
+  { resolve: packageConfig.resolve!, test: baseTestConfig },
   defineConfig({
     test: {
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.

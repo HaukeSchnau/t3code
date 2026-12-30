@@ -114,7 +114,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
@@ -1731,6 +1731,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
 }
 
 export function BrowserSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const desktopOnly = !isElectron;
   const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
@@ -1740,7 +1741,7 @@ export function BrowserSettingsPanel() {
       <SettingsSection id="browser-agent-access" title={gt`Browser`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
-      <SettingsSection id="browser" title={gt`Browser defaults`} warning={desktopOnlyMessage}>
+      <SettingsSection {...subsection("browser")} warning={desktopOnlyMessage}>
         <SettingsUnavailableGroup unavailable={desktopOnly}>
           <BrowserProfilesSetting disabled={desktopOnly} />
           <BrowserViewportSetting disabled={desktopOnly} />

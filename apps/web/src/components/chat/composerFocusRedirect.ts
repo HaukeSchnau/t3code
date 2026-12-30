@@ -1,5 +1,6 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { openLayerMatches } from "../../lib/openLayers";
+import { OPEN_MODAL_DIALOG_SELECTOR, OPEN_SHEET_SELECTOR } from "~/lib/openModal";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 
@@ -26,15 +27,10 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   '[role="switch"]',
   '[role="tab"]',
 ].join(",");
-// Closed popups can stay mounted; match only open or closing layers.
+
 export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
-  '[role="dialog"][aria-modal="true"]',
-  '[data-slot="alert-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="command-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="media-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
+  OPEN_MODAL_DIALOG_SELECTOR,
+  OPEN_SHEET_SELECTOR,
   '[data-slot="menu-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="select-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="popover-popup"]:is([data-open],[data-ending-style])',
@@ -42,6 +38,14 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="autocomplete-popup"]:is([data-open],[data-ending-style])',
   '[data-context-menu="true"]',
 ].join(",");
+
+/** Whether a modal covers a chat's composer. The right panel's sheet can hold a side chat, so it covers only the main chat. */
+export function isComposerBehindModal(doc: Document, chat: { readonly embedded: boolean }) {
+  return (
+    doc.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null ||
+    (!chat.embedded && doc.querySelector(OPEN_SHEET_SELECTOR) !== null)
+  );
+}
 
 /** Thread find leaves Escape to a focused terminal or preview and to an open model picker. */
 export const threadFindTakesEscape = (context: {
@@ -71,11 +75,7 @@ export function eventPathContainsSelector(event: Event, selector: string): boole
 }
 
 const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
-const TYPE_TO_FOCUS_BLOCKED_SELECTOR = [
-  SECRET_REQUEST_SELECTOR,
-  TYPE_TO_FOCUS_EDITABLE_SELECTOR,
-  TYPE_TO_FOCUS_INTERACTIVE_SELECTOR,
-].join(",");
+const TYPE_TO_FOCUS_BLOCKED_SELECTOR = `${SECRET_REQUEST_SELECTOR},${TYPE_TO_FOCUS_EDITABLE_SELECTOR}`;
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
 const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 
@@ -115,11 +115,30 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
+// Chromium targets a paste at the selection, and a click on empty space can leave that in a nearby
+// button that does not have focus.
+function isPasteIntoUnfocusedControl(event: Event): boolean {
+  if (event.type !== "paste" || !event.isTrusted) return false;
+  let focused = eventDocument(event).activeElement;
+  while (focused) {
+    if (focused.closest(TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+    focused = focused.shadowRoot?.activeElement ?? null;
+  }
+  return true;
+}
+
 export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
-  // Never persist or send secret-request, editable, or interactive typing through the composer.
+  // Never persist or send secret-request or editable typing through the composer.
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_BLOCKED_SELECTOR)) return false;
+  if (
+    eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR) &&
+    !isPasteIntoUnfocusedControl(event)
+  ) {
+    return false;
+  }
   const doc = eventDocument(event);
+  if (doc.fullscreenElement) return false;
   if (openLayerMatches(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR, doc)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;

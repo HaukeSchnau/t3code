@@ -1,10 +1,13 @@
 import { observeResize } from "./observeResize";
+import { isElementOfAnyWindow } from "./ownerWindow";
+
+const isTextNode = (node: Node): node is Text => node.nodeType === Node.TEXT_NODE;
 
 const CAPTURE_SETTLE_MS = 150;
 function nodeEdgeRect(node: Node, scroller: HTMLElement, atEnd: boolean): DOMRect | null {
-  if (node instanceof Element) return node !== scroller ? node.getBoundingClientRect() : null;
-  if (!(node instanceof Text) || node.data.length === 0) return null;
-  const edge = document.createRange();
+  if (isElementOfAnyWindow(node)) return node !== scroller ? node.getBoundingClientRect() : null;
+  if (!isTextNode(node) || node.data.length === 0) return null;
+  const edge = scroller.ownerDocument.createRange();
   edge.setStart(node, atEnd ? node.data.length : 0);
   edge.collapse(true);
   return edge.getBoundingClientRect();
@@ -15,7 +18,7 @@ function collapsedRangeRect(range: Range, scroller: HTMLElement): DOMRect | null
   const rect = range.getBoundingClientRect();
   if (rect.height > 0) return rect;
   const { startContainer: el, startOffset: i } = range;
-  if (!(el instanceof Element)) return null;
+  if (!isElementOfAnyWindow(el)) return null;
   for (const [start, step] of [
     [i, 1],
     [i - 1, -1],
@@ -35,6 +38,9 @@ export function preserveReadingPosition(
   scroller: HTMLElement,
   enabled: () => boolean = () => true,
 ): () => void {
+  // A thread pop-out shows the scroller in another window's document.
+  const document = scroller.ownerDocument;
+  const view = document.defaultView ?? window;
   // Seeded by the observer's first report or an earlier scroll, never read here: that would force
   // a layout mid-commit. A resize before either is not corrected.
   let width: number | null = null;
@@ -47,7 +53,7 @@ export function preserveReadingPosition(
 
   const clearSettle = () => {
     if (settleTimer !== null) {
-      window.clearTimeout(settleTimer);
+      view.clearTimeout(settleTimer);
       settleTimer = null;
     }
   };
@@ -110,7 +116,7 @@ export function preserveReadingPosition(
   const deferCapture = (needsCapture: boolean) => {
     if (needsCapture) pendingCapture = true;
     clearSettle();
-    settleTimer = window.setTimeout(finishSettle, CAPTURE_SETTLE_MS);
+    settleTimer = view.setTimeout(finishSettle, CAPTURE_SETTLE_MS);
   };
   const restore = () => {
     // Replacing an anchored node relocates a live Range onto its parent element.
@@ -138,9 +144,9 @@ export function preserveReadingPosition(
     gestureActive = false;
     width = nextWidth;
     restore();
-    if (frame !== null) cancelAnimationFrame(frame);
+    if (frame !== null) view.cancelAnimationFrame(frame);
     // Virtualized rows can finish measuring in the next frame. Keep the same text anchor then.
-    frame = requestAnimationFrame(() => {
+    frame = view.requestAnimationFrame(() => {
       restore();
       frame = null;
       capture();
@@ -166,7 +172,7 @@ export function preserveReadingPosition(
   };
   const interrupt = () => {
     if (frame !== null) {
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
       frame = null;
       width = null;
     }
@@ -183,7 +189,7 @@ export function preserveReadingPosition(
   return () => {
     stop();
     clearSettle();
-    if (frame !== null) cancelAnimationFrame(frame);
+    if (frame !== null) view.cancelAnimationFrame(frame);
     scroller.removeEventListener("scroll", onScroll);
     scroller.removeEventListener("input", onEdit);
     document.removeEventListener("selectionchange", captureSelection);

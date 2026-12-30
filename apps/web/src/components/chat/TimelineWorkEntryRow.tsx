@@ -684,7 +684,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : buildToolCallExpandedBody(workEntry, workspaceRoot, previewText, m)
       : null;
   const plainBody = expandedBody ? (
-    <pre className={WORK_LOG_OUTPUT_CLASS_NAME}>{expandedBody}</pre>
+    <pre aria-keyshortcuts="Space Shift+Space" className={WORK_LOG_OUTPUT_CLASS_NAME}>
+      {expandedBody}
+    </pre>
   ) : null;
   const showsPlainToolOutput =
     plainOutput !== undefined &&

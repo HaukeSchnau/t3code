@@ -71,7 +71,7 @@ export function IssueEditScreen() {
       return;
     }
     refreshIssueLists(target.environmentId);
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
   const heading = isTitle ? m(msg("Edit title")) : m(msg("Edit description"));
   const dictation = useDictationField({

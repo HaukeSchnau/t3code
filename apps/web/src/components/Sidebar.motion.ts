@@ -5,6 +5,8 @@ const ENTRY_FADE_START = 0.6;
 const MAX_SLIDE_ROWS = 1.5;
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
+// Animating an offscreen row defeats its content-visibility: auto.
+const VIEWPORT_ANIMATION_OVERSCAN_PX = 100;
 
 type RowPosition = {
   top: number;
@@ -294,6 +296,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (scrollTop > max && scroller.scrollTop >= max - 1)
           shift = scroller.scrollTop - scrollTop;
       }
+      const visibleTop =
+        scroller === null
+          ? -Infinity
+          : scroller.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+      const visibleBottom = scroller === null ? Infinity : visibleTop + scroller.clientHeight;
+      // Covers the whole path: a row can cross the viewport with both ends outside it.
+      const passesViewport = (top: number, offset: number, height: number) =>
+        top + Math.max(offset, 0) + height >= visibleTop - VIEWPORT_ANIMATION_OVERSCAN_PX &&
+        top + Math.min(offset, 0) <= visibleBottom + VIEWPORT_ANIMATION_OVERSCAN_PX;
       const movedDelta = new Map<HTMLElement, number>();
       const stays = (node: HTMLElement) => next.has(node) && !crossing.has(node);
       const ridingDelta = (
@@ -325,7 +336,11 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         for (const [node, position] of positions!) {
           if (stays(node)) continue;
           const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), stays);
-          fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
+          const travel = delta === undefined ? rowTravel(position.height) : -delta;
+          const startTop = position.top + remainingOffset(node) + shift;
+          if (passesViewport(startTop, travel, position.height)) {
+            fadeOut(node, position, travel, shift);
+          }
         }
         // The clones above read these animations, so they stop only now.
         for (const node of crossing) {
@@ -354,7 +369,9 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
                 index,
                 (n) => positions!.has(n) && !crossing.has(n),
               );
-              const travel = delta === undefined ? -rowTravel(position.height) : delta - shift;
+              const offset = delta ?? -rowTravel(position.height);
+              if (!passesViewport(position.top, offset, position.height)) continue;
+              const travel = delta === undefined ? offset : delta - shift;
               const animation = node.animate(
                 [
                   { opacity: 0, transform: `translateY(${travel}px)` },
@@ -379,6 +396,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           // Computed progress includes easing; carry forward only our translation, never dnd-kit's
           // transforms.
           if (delta === undefined) continue;
+          if (!passesViewport(position.top, delta, position.height)) {
+            cancel(node);
+            continue;
+          }
           move(node, delta - shift);
           if (shift !== 0) shiftBy(node, shift);
         }
@@ -387,7 +408,9 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (!reducedMotion?.matches) {
           for (const [node, position] of next) {
             const top = released.tops.get(node);
-            if (top !== undefined) move(node, top - position.top);
+            if (top === undefined) continue;
+            const offset = top - position.top;
+            if (passesViewport(position.top, offset, position.height)) move(node, offset);
           }
         }
         released = null;

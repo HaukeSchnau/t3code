@@ -2,6 +2,7 @@ import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orches
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   deriveThreadFeedPresentation,
+  messageFoldRunId,
   type ThreadFeedActivity,
   type ThreadFeedDisplay,
   type ThreadFeedEntry,
@@ -91,9 +92,16 @@ export function resolveThreadFindReveal(input: {
     );
   let runIds = input.expandedRunIds;
   let runId: RunId | null = null;
-  let row = presentedRowFor(present(runIds, input.expandedWorkGroupIds), entryId);
-  if (row === undefined && input.match.runId !== null && !runIds.has(input.match.runId)) {
-    runId = input.match.runId;
+  const presented = present(runIds, input.expandedWorkGroupIds);
+  let row = presentedRowFor(presented, entryId);
+  // A background update can fold under an earlier run than its own.
+  const foldRunId =
+    row === undefined
+      ? (messageFoldRunId(input.feed, entryId, presented, input.latestRun, input.display) ??
+        input.match.runId)
+      : null;
+  if (foldRunId !== null && !runIds.has(foldRunId)) {
+    runId = foldRunId;
     runIds = new Set([...runIds, runId]);
     row = presentedRowFor(present(runIds, input.expandedWorkGroupIds), entryId);
   }

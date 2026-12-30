@@ -27,6 +27,7 @@ export function useThreadFindPositionReader({
   runlessWorkActive,
   toolCallVisibility,
   turnWorkFold,
+  foldBackgroundUpdates,
   rows,
   contentInsetEndAdjustment,
 }: {
@@ -41,6 +42,7 @@ export function useThreadFindPositionReader({
   readonly runlessWorkActive: boolean;
   readonly toolCallVisibility: ToolCallVisibility;
   readonly turnWorkFold: boolean;
+  readonly foldBackgroundUpdates: boolean;
   readonly rows: MessagesTimelineRow[];
   readonly contentInsetEndAdjustment: number;
 }) {
@@ -62,6 +64,7 @@ export function useThreadFindPositionReader({
             runlessWorkActive,
             toolCallVisibility,
             turnWorkFold,
+            foldBackgroundUpdates,
           },
           m,
         );
@@ -122,5 +125,6 @@ export function useThreadFindPositionReader({
     timelineViewportElement,
     toolCallVisibility,
     turnWorkFold,
+    foldBackgroundUpdates,
   ]);
 }

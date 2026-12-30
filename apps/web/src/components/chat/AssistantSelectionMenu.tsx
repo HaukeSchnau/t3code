@@ -40,6 +40,7 @@ export function AssistantSelectionMenu({
       onBlur={onBlur}
       onKeyUp={onKeyUp}
       role="toolbar"
+      data-assistant-selection-menu=""
       tabIndex={-1}
       aria-label={gt`Selection actions`}
       className={`${className} z-50 flex flex-wrap items-center gap-0.5 rounded-control surface-popover p-0.5`}

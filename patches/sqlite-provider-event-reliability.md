@@ -20,7 +20,9 @@ whether this run still owns the provider thread before interrupting.
 
 `apps/server/src/orchestration-v2/RunExecutionService.ts`: the ingestion-failure handler adds
 `ownsProviderThread` to upstream's interrupt condition. The run owns the thread unless
-`providerThreadOwnerLost` is set or `shouldFinalizeRun` returns false or fails.
+`providerThreadOwnerLost` is set or `shouldFinalizeRun` returns false. A read that keeps failing
+doesn't count as lost ownership: upstream fails ingestion for exactly that read (#66409), and the
+interrupt that follows is what ends a stopped turn.
 
 Test: "does not interrupt the provider after a failed ingestion loses ownership to a newer run" in
 `apps/server/stories/RunExecution.story.ts`. Upstream's ingestion-failure stories cover the stop.

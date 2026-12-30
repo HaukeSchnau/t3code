@@ -7,12 +7,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 interface Props {
   entry: BrowserHistoryEntry;
+  disabled: boolean;
   onOpen: () => void;
   onRemove: () => void;
 }
 
 /** A plain history row: page title, then its address; the visit time is in the tooltip. */
-export function PreviewRecentUrlCard({ entry, onOpen, onRemove }: Props) {
+export function PreviewRecentUrlCard({ entry, disabled, onOpen, onRemove }: Props) {
   const gt = useGT();
   const parsed = new URL(entry.url);
   const path = parsed.pathname === "/" ? "" : parsed.pathname;
@@ -28,7 +29,8 @@ export function PreviewRecentUrlCard({ entry, onOpen, onRemove }: Props) {
             <button
               type="button"
               onClick={onOpen}
-              className="flex h-8 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 pr-9 text-left hover:surface-ghost-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              disabled={disabled}
+              className="flex h-8 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 pr-9 text-left hover:surface-ghost-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64"
             />
           }
         >
@@ -67,7 +69,7 @@ export function PreviewRecentUrlCard({ entry, onOpen, onRemove }: Props) {
         type="button"
         aria-label={gt`Remove ${{ url: label }} from history`}
         onClick={onRemove}
-        className="absolute right-2 rounded-kbd p-1 text-muted-foreground opacity-0 hover:surface-ghost-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+        className="absolute right-2 rounded-kbd p-1 text-muted-foreground opacity-0 pointer-coarse:opacity-100 hover:surface-ghost-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
       >
         <X className="size-3.5" />
       </button>

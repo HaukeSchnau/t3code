@@ -45,6 +45,7 @@ export interface PendingUserInputPrimaryAction {
 
 interface PendingUserInputPanelProps {
   actionsInComposer?: boolean;
+  embedded?: boolean;
   pendingUserInputs: PendingUserInput[];
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
@@ -71,6 +72,7 @@ interface PendingUserInputPanelProps {
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
   actionsInComposer = false,
+  embedded = false,
   pendingUserInputs,
   cwd,
   threadRef,
@@ -97,6 +99,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
     <ComposerPendingUserInputCard
       key={activePrompt.requestId}
       actionsInComposer={actionsInComposer}
+      embedded={embedded}
       prompt={activePrompt}
       questionCount={countPendingUserInputQuestions(pendingUserInputs)}
       cwd={cwd}
@@ -121,6 +124,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
 
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
   actionsInComposer,
+  embedded,
   prompt,
   questionCount,
   cwd,
@@ -141,6 +145,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onWriteAnswer,
 }: {
   actionsInComposer: boolean;
+  embedded: boolean;
   prompt: PendingUserInput;
   questionCount: number;
   cwd: string | undefined;
@@ -337,8 +342,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     ]),
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
+  // Side chats take no number keys. Not `shortcutOptionCount`: it also drops to 0 while responding
+  // or under Settings, which would rewrap the rows.
   const writeOptionKey =
-    activeQuestion.options.length < 9 ? activeQuestion.options.length + 1 : null;
+    activeQuestion.options.length < 9 && !embedded ? activeQuestion.options.length + 1 : null;
   const hint = customAnswerActive
     ? gt`Your answer is ready to submit.`
     : activeQuestion.multiSelect
@@ -422,19 +429,24 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       />
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
-        <ComposerBanner.Scroll key={activeQuestion.id}>
-          <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-            <ComposerRequestCard.Body>
-              <div id={questionTextId}>
-                <ChatMarkdown
-                  text={activeQuestion.question}
-                  cwd={cwd}
-                  threadRef={threadRef}
-                  lineBreaks
-                  className={cn("text-foreground", questionTextAlign)}
-                />
-              </div>
-            </ComposerRequestCard.Body>
+        <ComposerBanner.ScrollGroup key={activeQuestion.id} className="gap-1 wrap-anywhere">
+          {/* The options get their room first. A longer question shrinks to this height, at most half of the group, and scrolls; `basis-[content]` keeps a shorter one at its own. */}
+          <div className="flex h-[min(5rem,20dvh)] shrink-999 basis-[content] flex-col">
+            <ComposerBanner.Scroll className="flex flex-col">
+              <ComposerRequestCard.Body>
+                <div id={questionTextId}>
+                  <ChatMarkdown
+                    text={activeQuestion.question}
+                    cwd={cwd}
+                    threadRef={threadRef}
+                    lineBreaks
+                    className={cn("text-foreground", questionTextAlign)}
+                  />
+                </div>
+              </ComposerRequestCard.Body>
+            </ComposerBanner.Scroll>
+          </div>
+          <ComposerBanner.Scroll className="flex flex-col">
             <ComposerRequestCard.Well
               ref={optionsRef}
               role="group"
@@ -461,7 +473,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       }
                       multiSelect={activeQuestion.multiSelect === true}
                       selected={isSelected}
-                      shortcutKey={index < 9 ? index + 1 : null}
+                      shortcutKey={index < 9 && !embedded ? index + 1 : null}
                       shortcutPrefix={shortcutBadgePrefix}
                       disabled={disabled || optionsDisabled || isResponding}
                       onSelect={() => handleOptionSelection(activeQuestion.id, optionValue)}
@@ -492,8 +504,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 />
               ) : null}
             </ComposerRequestCard.Well>
-          </div>
-        </ComposerBanner.Scroll>
+          </ComposerBanner.Scroll>
+        </ComposerBanner.ScrollGroup>
         <ComposerRequestCard.Footer>
           <span className="min-w-0 truncate text-dim-foreground">{hint}</span>
           <ComposerRequestCard.Spacer />

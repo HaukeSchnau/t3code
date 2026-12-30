@@ -269,13 +269,13 @@ function HostPressureAgentRow(props: {
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
   return (
-    <li className="flex min-w-0 items-center gap-2 text-meta">
+    <li className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-meta">
       {threadRef === null ? (
         <span dir="auto" className="min-w-0 flex-1 truncate">
           {name}
         </span>
       ) : (
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-18 flex-1 truncate">
           <InlineButton
             className="max-w-full"
             onClick={() =>

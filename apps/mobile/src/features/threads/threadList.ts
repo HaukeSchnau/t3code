@@ -28,12 +28,25 @@ export type ThreadListRowItem = SharedThreadListRowItem<PendingNewTask>;
 /** Shared statuses plus `room`, a run that waits for a machine (patches/fleet-placement.md). */
 export type ThreadListStatus = SharedThreadListStatus | "room";
 
-export function resolveThreadListStatus(
-  thread: ThreadListStatusInput &
-    Pick<EnvironmentThreadShell, "pendingUserInputAt" | "openAsks"> &
-    Partial<Pick<EnvironmentThreadShell, "placement" | "roomWait">>,
+type ThreadListStatusSource = ThreadListStatusInput &
+  Pick<EnvironmentThreadShell, "pendingUserInputAt" | "openAsks"> &
+  Partial<Pick<EnvironmentThreadShell, "placement" | "roomWait">>;
+
+export function resolveThreadListStatus(thread: ThreadListStatusSource): ThreadListStatus {
+  return withForkStatus(thread, resolveSharedThreadListStatus(thread));
+}
+
+/** Row status: what the user has already opened settles to ready (the shared resolver's rules). */
+export function resolveThreadListRowStatus(
+  thread: ThreadListStatusSource & ThreadListRowStatusInput,
 ): ThreadListStatus {
-  const status = resolveSharedThreadListStatus(thread);
+  return withForkStatus(thread, resolveSharedThreadListRowStatus(thread));
+}
+
+function withForkStatus(
+  thread: ThreadListStatusSource,
+  status: SharedThreadListStatus,
+): ThreadListStatus {
   if (status === "approval" || status === "input") return status;
   // A guest is waiting on the owner; the agent's own requests come first. An ask reads like a
   // question even while the thread works on, since the agent waits on the answer.
@@ -54,14 +67,6 @@ export function resolveThreadListStatus(
     return "room";
   }
   return status;
-}
-
-/** Row status: a failure the user has already opened settles to ready, like Done. */
-export function resolveThreadListRowStatus(
-  thread: Parameters<typeof resolveThreadListStatus>[0] & ThreadListRowStatusInput,
-): ThreadListStatus {
-  const status = resolveThreadListStatus(thread);
-  return status === "failed" ? resolveSharedThreadListRowStatus(thread) : status;
 }
 
 export function isThreadListRowItem(value: { readonly type: string }): value is ThreadListRowItem {

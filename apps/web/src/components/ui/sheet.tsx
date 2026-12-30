@@ -4,7 +4,11 @@ import { XIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
-import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
+import {
+  ControlledOpenContext,
+  ignoreHeldEscape,
+  renderRetainedPopup,
+} from "~/components/ui/dialog";
 import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
@@ -13,7 +17,11 @@ function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   return (
     <ControlledOpenContext value={props.open}>
       <PopupActionsProvider value={actionsRef}>
-        <SheetPrimitive.Root {...props} actionsRef={actionsRef} />
+        <SheetPrimitive.Root
+          {...props}
+          actionsRef={actionsRef}
+          onOpenChange={ignoreHeldEscape(props.onOpenChange)}
+        />
       </PopupActionsProvider>
     </ControlledOpenContext>
   );
@@ -23,11 +31,19 @@ function SheetPortal(props: SheetPrimitive.Portal.Props) {
   return <SheetPrimitive.Portal container={usePortalContainer()} {...props} />;
 }
 
-function SheetBackdrop({ className, ...props }: SheetPrimitive.Backdrop.Props) {
+/** `page` keeps the floating preview player visible over the sheet; `navigation` covers it. */
+type SheetLayer = "page" | "navigation";
+
+function SheetBackdrop({
+  className,
+  layer = "page",
+  ...props
+}: SheetPrimitive.Backdrop.Props & { layer?: SheetLayer }) {
   return (
     <SheetPrimitive.Backdrop
       className={cn(
-        "dialog-backdrop fixed inset-0 z-(--z-sheet) transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "dialog-backdrop fixed inset-0 transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        layer === "navigation" ? "z-(--z-navigation-sheet)" : "z-(--z-sheet)",
         className,
       )}
       data-slot="sheet-backdrop"
@@ -39,14 +55,17 @@ function SheetBackdrop({ className, ...props }: SheetPrimitive.Backdrop.Props) {
 function SheetViewport({
   className,
   side,
+  layer = "page",
   ...props
 }: SheetPrimitive.Viewport.Props & {
+  layer?: SheetLayer;
   side?: "right" | "left" | "top" | "bottom";
 }) {
   return (
     <SheetPrimitive.Viewport
       className={cn(
-        "fixed inset-0 z-(--z-sheet) grid [-webkit-app-region:no-drag]",
+        "fixed inset-0 grid [-webkit-app-region:no-drag]",
+        layer === "navigation" ? "z-(--z-navigation-sheet)" : "z-(--z-sheet)",
         side === "bottom" && "grid grid-rows-[1fr_auto] pt-12",
         side === "top" && "grid grid-rows-[auto_1fr] pb-12",
         side === "left" && "flex justify-start",
@@ -66,6 +85,7 @@ function SheetPopup({
   keepMounted = false,
   transitionDurationMs,
   side = "right",
+  layer = "page",
   style,
   ...props
 }: SheetPrimitive.Popup.Props & {
@@ -73,6 +93,7 @@ function SheetPopup({
   keepMounted?: boolean;
   transitionDurationMs?: number;
   side?: "right" | "left" | "top" | "bottom";
+  layer?: SheetLayer;
 }) {
   const gt = useGT();
   const transitionStyle =
@@ -84,6 +105,7 @@ function SheetPopup({
   return (
     <SheetPortal keepMounted={keepMounted}>
       <SheetBackdrop
+        layer={layer}
         className={
           instant
             ? "transition-none! data-ending-style:opacity-100! data-starting-style:opacity-100!"
@@ -91,7 +113,7 @@ function SheetPopup({
         }
         style={transitionStyle}
       />
-      <SheetViewport side={side}>
+      <SheetViewport side={side} layer={layer}>
         <SheetPrimitive.Popup
           className={cn(
             "kbd-in-popover relative flex max-h-full min-h-0 w-full min-w-0 flex-col bg-[linear-gradient(180deg,var(--popover-top),var(--popover-bottom))] not-dark:bg-clip-padding text-popover-foreground outline-none [box-shadow:var(--popover-shadow)] transition-[opacity,translate] duration-200 ease-in-out will-change-transform data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",

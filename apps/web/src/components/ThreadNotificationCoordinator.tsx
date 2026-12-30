@@ -17,6 +17,10 @@ import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-al
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopThreadNotification,
+  DesktopThreadNotificationTarget,
+} from "@t3tools/contracts/ipc";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -28,11 +32,16 @@ import {
   MessageCircleQuestionIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
-import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import {
+  getClientSettings,
+  isClientSettingsHydrated,
+  subscribeClientSettings,
+  subscribeClientSettingsHydration,
+} from "../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
-import { isWindowsPlatform } from "../lib/utils";
+import { isWindowsPlatform, randomUUID } from "../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
-import { environmentSummaries } from "../state/presentation";
+import { environmentSummaries, environmentUnreachableAtom } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -64,6 +73,7 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   threadNeedKindLabel,
@@ -94,8 +104,11 @@ export const needsYouCountAtom = Atom.make(0).pipe(
 );
 
 const SUBJECTS_INPUT = { keepsQuietHours: true };
-/** The summary's place among notifications and toasts: it covers every environment. */
-const SUMMARY_TAG = "t3-needs-you-digest";
+/**
+ * The summary's place among notifications and toasts: it covers every environment. The desktop app
+ * takes only 16 hex digits.
+ */
+const SUMMARY_TAG = "0000000000d16e57";
 const needsYouTitle = (count: number) =>
   msg`${plural({ count }, { one: part`${{ count }} thread needs you`, other: part`${{ count }} threads need you` })}`;
 const moreWaits = (count: number) =>
@@ -123,6 +136,13 @@ function needsYouStorage(): Storage | null {
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
+/** A shown notification; on Windows desktop it lives in the main process and has no events here. */
+type PendingNotification = Pick<Notification, "close"> &
+  Partial<Pick<Notification, "addEventListener">> & { nativeId?: string };
+type ThreadNotification = Omit<DesktopThreadNotification, "id"> & {
+  readonly subjectId: string | null;
+  readonly several: boolean;
+};
 
 /**
  * Presents what each connected environment alerts about (its needs-you subjects) as sounds,
@@ -138,11 +158,13 @@ export function startThreadNotifications(
     {
       environmentId: EnvironmentId;
       threadId: ThreadId;
-      /** What the thread's notification is about now. */
-      subjectId: string;
+      /** What the thread's notification is about now; null when a reload lost it. */
+      subjectId: string | null;
       /** It names several threads, so what happens to one of them does not close it. */
       several: boolean;
-      notification: Notification;
+      notification: PendingNotification;
+      /** Read past this, a finished turn's native notification closes; null for what needs the user. */
+      visitedAtMs: number | null;
       /** The window gained focus since it was shown; set only where focus leaves it on screen. */
       focusedSince: boolean;
     }
@@ -152,15 +174,28 @@ export function startThreadNotifications(
     EnvironmentId,
     { readonly unsubscribe: () => void; readonly retry: () => void }
   >();
+  const windowsDesktop = window.desktopBridge?.getClientPlatform() === "win32";
+  const nativeNotifications = windowsDesktop
+    ? window.desktopBridge?.threadNotifications
+    : undefined;
   let notificationSequence = 0;
+  let excludedEnvironmentIds: ReadonlySet<EnvironmentId> = new Set();
   let scopedProjectKeys: ReadonlySet<string> | null = null;
-  const inProjectScope = (environmentId: EnvironmentId, thread: { readonly projectId: string }) =>
-    scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+  const inSidebarScope = (
+    environmentId: EnvironmentId,
+    thread: Pick<EnvironmentThreadShell, "projectId">,
+  ) =>
+    !excludedEnvironmentIds.has(environmentId) &&
+    (scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`));
   const shellThread = (environmentId: EnvironmentId, threadId: ThreadId) => {
     const shell = registry.get(environmentShell.stateValueAtom(environmentId));
     return Option.isSome(shell.snapshot)
       ? shell.snapshot.value.threads.find((thread) => thread.id === threadId)
       : undefined;
+  };
+  const shellIsLive = (environmentId: EnvironmentId) => {
+    const shell = registry.get(environmentShell.stateValueAtom(environmentId));
+    return shell.status === "live" && Option.isSome(shell.snapshot);
   };
   /**
    * Calls back on shell events that can change the threads. Cursor and project events keep the
@@ -186,7 +221,7 @@ export function startThreadNotifications(
       options,
     );
   };
-  const forgetNotification = (tag: string, notification: Notification) => {
+  const forgetNotification = (tag: string, notification: PendingNotification) => {
     if (pending.get(tag)?.notification === notification) pending.delete(tag);
   };
 
@@ -259,6 +294,36 @@ export function startThreadNotifications(
       onScreenPanelThreads().some(
         (shown) => shown.environmentId === environmentId && shown.threadId === thread.id,
       ));
+  const trackNotification = (
+    {
+      tag,
+      environmentId,
+      threadId,
+      visitedAtMs,
+      subjectId,
+      several,
+    }: Pick<
+      ThreadNotification,
+      "tag" | "environmentId" | "threadId" | "visitedAtMs" | "several"
+    > & {
+      readonly subjectId: string | null;
+    },
+    notification: PendingNotification,
+  ) => {
+    pending.get(tag)?.notification.close();
+    pending.set(tag, {
+      environmentId,
+      threadId,
+      subjectId,
+      several,
+      notification,
+      visitedAtMs,
+      focusedSince: false,
+    });
+    if (macDesktop) {
+      notification.addEventListener?.("close", () => forgetNotification(tag, notification));
+    }
+  };
   const closeThreadNotifications = (environmentId: EnvironmentId, threadId: ThreadId) => {
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
@@ -292,13 +357,21 @@ export function startThreadNotifications(
       ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
       : null;
     const shouldClose = (key: string) => {
+      if (hidden.has(key)) return true;
       const ref = parseThreadKey(key);
+      if (excludedEnvironmentIds.has(ref.environmentId)) return true;
+      // Restored Windows notifications can precede both discovery and the first live snapshot.
+      if (
+        nativeNotifications &&
+        (!watched.has(ref.environmentId) || !shellIsLive(ref.environmentId))
+      ) {
+        return false;
+      }
       const thread =
         scopedProjectKeys === null ? undefined : shellThread(ref.environmentId, ref.threadId);
       return (
-        hidden.has(key) ||
         (live !== null && !live.has(key)) ||
-        (scopedProjectKeys !== null && (!thread || !inProjectScope(ref.environmentId, thread)))
+        (scopedProjectKeys !== null && (!thread || !inSidebarScope(ref.environmentId, thread)))
       );
     };
     closeMatchingNotifications(shouldClose);
@@ -321,14 +394,146 @@ export function startThreadNotifications(
         if (toast.tag === tag && toast.subjectId === subjectId) toastManager.close(toast.id);
       }
     }
-    if (pending.get(tag)?.subjectId === subjectId) {
-      pending.get(tag)?.notification.close();
+    const shown = pending.get(tag);
+    if (shown && (shown.subjectId === null || shown.subjectId === subjectId)) {
+      shown.notification.close();
       pending.delete(tag);
     }
   };
 
-  const isFinishedTurn = (subject: NeedsYouSubject) =>
-    subject.source === "run" && subject.kind === "completed";
+  const openTarget = (
+    { environmentId, threadId, sideChatParentId }: Omit<DesktopThreadNotificationTarget, "id">,
+    several: boolean,
+    revealWindow?: () => void,
+  ) => {
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    if (!several && revealThreadPopout(threadRef)) return;
+    revealWindow?.();
+    if (several) {
+      void router.navigate({ to: "/triage", search: { all: true } });
+      return;
+    }
+    followLayoutCompanions(() =>
+      useLayoutStore.getState().focusChat({ kind: "server", threadRef }),
+    );
+    // A notification can launch the app before this environment connects.
+    const thread =
+      shellThread(environmentId, threadId) ??
+      (sideChatParentId ? { lineage: { sideChat: true, parentThreadId: sideChatParentId } } : null);
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: resolveThreadOpenRoute(threadRef, thread, false),
+    });
+  };
+  const openNotification = (
+    target: Omit<DesktopThreadNotificationTarget, "id">,
+    several: boolean,
+    focusBrowser: boolean,
+  ) =>
+    openTarget(target, several, () => {
+      if (focusBrowser) window.focus();
+      void window.desktopBridge?.revealWindow().catch(() => undefined);
+    });
+  /** False when the browser rejected it. */
+  const presentBrowserNotification = (input: ThreadNotification): boolean => {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
+    const { tag } = input;
+    try {
+      const notification = new Notification(input.title, {
+        body: input.body,
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires.
+        // On macOS, closing the previous banner would withdraw a replacement with the same native ID.
+        tag:
+          isWindowsPlatform(navigator.platform) || macDesktop
+            ? `${tag}-${(notificationSequence += 1)}`
+            : tag,
+        silent: true,
+        // Electron on Windows drops clicks after a toast moves into Notification Center.
+        requireInteraction: input.completion && windowsDesktop,
+      });
+      trackNotification(input, notification);
+      notification.addEventListener("click", () => {
+        notification.close();
+        forgetNotification(tag, notification);
+        openNotification(input, input.several, true);
+      });
+      return true;
+    } catch {
+      // Some browsers expose Notification but reject desktop presentation.
+      return false;
+    }
+  };
+  const fallback = (input: DesktopThreadNotification) => {
+    const current = pending.get(input.tag);
+    if (current?.notification.nativeId !== input.id) return;
+    const { subjectId, several } = current;
+    presentBrowserNotification({ ...input, subjectId, several });
+    forgetNotification(input.tag, current.notification);
+  };
+  const nativeHandle = (nativeId: string) => ({
+    nativeId,
+    close: () => {
+      void nativeNotifications?.close(nativeId).catch(() => undefined);
+    },
+  });
+  /** Closes the environment's native notifications whose thread went away while none could tell. */
+  const reconcileNativeNotifications = (environmentId: EnvironmentId) => {
+    if (!nativeNotifications || !shellIsLive(environmentId)) return;
+    for (const [tag, item] of pending) {
+      if (!item.notification.nativeId || item.several || item.environmentId !== environmentId) {
+        continue;
+      }
+      const thread = shellThread(environmentId, item.threadId);
+      if (
+        thread &&
+        !thread.archivedAt &&
+        inSidebarScope(environmentId, thread) &&
+        (item.visitedAtMs === null ||
+          (thread.lastVisitedAt?.epochMilliseconds ?? -Infinity) <= item.visitedAtMs)
+      ) {
+        continue;
+      }
+      item.notification.close();
+      forgetNotification(tag, item.notification);
+    }
+  };
+  const stopNativeEvents = nativeNotifications?.onEvent((event) => {
+    if (event.type === "failed") return fallback(event.notification);
+    if (event.type === "restore") {
+      const hydrated = isClientSettingsHydrated();
+      const disabled = hydrated && !hasDesktopNotifications(getClientSettings().notificationMode);
+      for (const input of event.notifications) {
+        if (pending.has(input.tag)) continue;
+        const notification = nativeHandle(input.id);
+        if (disabled) {
+          notification.close();
+          continue;
+        }
+        trackNotification(
+          { ...input, subjectId: null, several: input.tag === SUMMARY_TAG },
+          notification,
+        );
+      }
+      if (!hydrated) return;
+      pruneRemovedEnvironments();
+      for (const environmentId of watched.keys()) reconcileNativeNotifications(environmentId);
+      closeHiddenPending();
+      return;
+    }
+    let named = false;
+    for (const [tag, { notification, several }] of pending) {
+      if (notification.nativeId !== event.target.id) continue;
+      named = several;
+      forgetNotification(tag, notification);
+    }
+    openNotification(event.target, named, false);
+  });
+
+  /** A run that ended on blocked tool calls alerts like a finished one, but asks for the user. */
+  const endedBlocked = (subject: NeedsYouSubject, thread: EnvironmentThreadShell) =>
+    subject.id === `run:${thread.latestRun?.runId}` && hasUnseenPermissionDenial(thread);
+  const isFinishedTurn = (subject: NeedsYouSubject, thread: EnvironmentThreadShell) =>
+    subject.source === "run" && subject.kind === "completed" && !endedBlocked(subject, thread);
 
   /** `covered`: the summary after a night speaks for it, so only a toast shows it. */
   const tabState = (finishedTurn: boolean, covered = false) => {
@@ -343,8 +548,8 @@ export function startThreadNotifications(
     return {
       system:
         hasDesktopNotifications(mode) &&
-        typeof Notification !== "undefined" &&
-        Notification.permission === "granted",
+        (nativeNotifications !== undefined ||
+          (typeof Notification !== "undefined" && Notification.permission === "granted")),
       sound: hasNotificationSound(mode),
       focused: document.visibilityState === "visible" && document.hasFocus(),
       toasts: inAppNotificationsEnabled,
@@ -380,7 +585,7 @@ export function startThreadNotifications(
     if (
       thread.archivedAt !== null ||
       registry.get(environmentThreadShells.hiddenThreadKeysAtom).has(key) ||
-      !inProjectScope(environmentId, thread) ||
+      !inSidebarScope(environmentId, thread) ||
       (!failureWoke && effectiveSnoozed(thread, { now: new Date().toISOString() }))
     ) {
       return null;
@@ -412,7 +617,8 @@ export function startThreadNotifications(
     named = 1,
   ): boolean => {
     const { thread, status } = target;
-    const completion = isFinishedTurn(subject);
+    const completion = isFinishedTurn(subject, thread);
+    const blocked = endedBlocked(subject, thread);
     const title =
       subject.source === "digest"
         ? m(needsYouTitle(named))
@@ -420,7 +626,7 @@ export function startThreadNotifications(
           ? m(msg("Still waiting for you"))
           : completion
             ? m(msg("Thread completed"))
-            : subject.source === "run"
+            : subject.source === "run" && !blocked
               ? status === "limited"
                 ? m(msg("Usage limit reached"))
                 : m(msg("Thread failed"))
@@ -436,23 +642,8 @@ export function startThreadNotifications(
           ? `${thread.title}: ${subject.text ?? ""}`
           : thread.title;
     const tag = subjectTag(environmentId, subject);
-    const threadRef = scopeThreadRef(environmentId, thread.id);
-    const navigate = () => {
-      if (named > 1) {
-        void router.navigate({ to: "/triage", search: { all: true } });
-        return;
-      }
-      followLayoutCompanions(() =>
-        useLayoutStore.getState().focusChat({ kind: "server", threadRef }),
-      );
-      void router.navigate({
-        to: "/$environmentId/$threadId",
-        params: resolveThreadOpenRoute(threadRef, thread, false),
-      });
-    };
-    const open = () => {
-      if (named > 1 || !revealThreadPopout(threadRef)) navigate();
-    };
+    const several = named > 1;
+    const sideChatParentId = thread.lineage.sideChat ? thread.lineage.parentThreadId : null;
     const sound = () => {
       if (!tabState(completion).sound || quiet) return;
       void playNotificationSound(
@@ -461,7 +652,7 @@ export function startThreadNotifications(
       );
     };
     if (channel === "toast") {
-      const toastKey = named > 1 ? SUMMARY_TAG : threadKey({ environmentId, threadId: thread.id });
+      const toastKey = several ? SUMMARY_TAG : threadKey({ environmentId, threadId: thread.id });
       // Like a notification's tag, a newer toast takes the place of the one it replaces.
       for (const toast of openToasts.get(toastKey) ?? []) {
         if (toast.tag === tag) toastManager.close(toast.id);
@@ -479,17 +670,17 @@ export function startThreadNotifications(
             <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
           ) : status === "limited" && subject.source === "run" ? (
             <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
-          ) : subject.source === "run" ? (
+          ) : subject.source === "run" && !blocked ? (
             <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
           ) : (
             <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
           ),
         },
         actionProps: {
-          children: named > 1 ? m(msg("Needs you")) : m(msg("Open thread")),
+          children: several ? m(msg("Needs you")) : m(msg("Open thread")),
           onClick: () => {
             toastManager.close(toastId);
-            open();
+            openTarget({ environmentId, threadId: thread.id, sideChatParentId }, several);
           },
         },
       });
@@ -504,39 +695,30 @@ export function startThreadNotifications(
       sound();
       return true;
     }
-    const windows = isWindowsPlatform(navigator.platform);
-    try {
-      const notification = new Notification(title, {
-        body,
-        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires.
-        // On macOS, closing the previous banner would withdraw a replacement with the same native ID.
-        tag: windows || macDesktop ? `${tag}-${(notificationSequence += 1)}` : tag,
-        silent: true,
-        // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: completion && windows,
-      });
-      pending.get(tag)?.notification.close();
-      pending.set(tag, {
-        environmentId,
-        threadId: thread.id,
-        subjectId: subject.id,
-        several: named > 1,
-        notification,
-        focusedSince: false,
-      });
-      if (macDesktop) {
-        notification.addEventListener("close", () => forgetNotification(tag, notification));
-      }
-      notification.addEventListener("click", () => {
-        notification.close();
-        forgetNotification(tag, notification);
-        if (named <= 1 && revealThreadPopout(threadRef)) return;
-        window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
-        navigate();
-      });
-    } catch {
-      // Some browsers expose Notification but reject desktop presentation.
+    const input: ThreadNotification = {
+      tag,
+      environmentId,
+      threadId: thread.id,
+      sideChatParentId,
+      title: title.slice(0, 128),
+      body: body.slice(0, 1024),
+      // Only a finished turn is done once read; what needs the user stays until it is answered.
+      visitedAtMs: completion ? Date.parse(thread.lastVisitedAt ?? "") || 0 : null,
+      completion,
+      subjectId: subject.id,
+      several,
+    };
+    if (nativeNotifications) {
+      const { subjectId: _subjectId, several: _several, ...shown } = input;
+      const native = { ...shown, id: randomUUID() };
+      trackNotification(input, nativeHandle(native.id));
+      void nativeNotifications
+        .show(native)
+        .then((accepted) => {
+          if (!accepted) fallback(native);
+        })
+        .catch(() => fallback(native));
+    } else if (!presentBrowserNotification(input)) {
       return false;
     }
     sound();
@@ -603,7 +785,7 @@ export function startThreadNotifications(
           },
           nowMs,
         );
-        const state = tabState(isFinishedTurn(subject), covered);
+        const state = tabState(isFinishedTurn(subject, target.thread), covered);
         const tab = {
           ...state,
           focused: state.focused || popoutFocused,
@@ -737,7 +919,14 @@ export function startThreadNotifications(
     // Presenting reads the environment's threads, so they stay loaded while it is watched.
     const unmountShell = registry.mount(environmentShell.stateValueAtom(environmentId));
     // A subject can arrive before its thread does.
-    const unsubscribeShell = subscribeShellThreads(environmentId, retry);
+    const unsubscribeShell = subscribeShellThreads(
+      environmentId,
+      () => {
+        reconcileNativeNotifications(environmentId);
+        retry();
+      },
+      { immediate: true },
+    );
     let source: NeedsYouSource | null = null;
     let shellAlertsWatch: ReturnType<typeof watchShellAlerts> | null = null;
     const unsubscribeSubjects = registry.subscribe(
@@ -798,7 +987,15 @@ export function startThreadNotifications(
 
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
-    closeMatchingNotifications((key) => !activeIds.has(parseThreadKey(key).environmentId));
+    closeMatchingNotifications((key) => {
+      const { environmentId } = parseThreadKey(key);
+      if (activeIds.has(environmentId)) return false;
+      return (
+        !nativeNotifications ||
+        watched.has(environmentId) ||
+        registry.get(environmentUnreachableAtom(environmentId))
+      );
+    });
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.
@@ -807,9 +1004,10 @@ export function startThreadNotifications(
   const applyMode = () => {
     const nextMode = getClientSettings().notificationMode;
     if (nextMode === appliedMode) return;
-    appliedMode = nextMode;
     stopModeListeners();
-    clearPending();
+    // At startup a mode with notifications on keeps the ones the desktop app restored.
+    if (appliedMode !== null || !hasDesktopNotifications(nextMode)) clearPending();
+    appliedMode = nextMode;
     const stops: Array<() => void> = [];
     if (hasDesktopNotifications(nextMode)) {
       window.addEventListener("focus", clearOnFocus);
@@ -885,6 +1083,7 @@ export function startThreadNotifications(
     // Right after a machine wakes, a list is last night's until its server answers.
     const live = threadsThatNeedYou().filter(
       ({ environmentId }) =>
+        !excludedEnvironmentIds.has(environmentId) &&
         registry.get(environmentShell.stateValueAtom(environmentId)).status === "live",
     );
     const summary = nightSummary(
@@ -952,12 +1151,15 @@ export function startThreadNotifications(
     summarize();
   }, 60_000);
 
-  const syncProjectScope = () => {
+  const syncSidebarScope = () => {
+    const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } = useUiStateStore.getState();
+    excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
     const settings = selectProjectGroupingSettings(getClientSettings());
     const groups = buildSidebarProjectSnapshots(
       {
         projects: registry.get(environmentProjects.projectsAtom),
         settings,
+        excludedEnvironmentIds,
         groupScratchProjects: true,
         primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
         resolveEnvironmentLabel: () => null,
@@ -966,27 +1168,36 @@ export function startThreadNotifications(
     );
     const scope = resolveSidebarProjectScope({
       groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+      keys: sidebarProjectScopeKeys,
       settings,
     });
     scopedProjectKeys = scope.projectGroups.length === 0 ? null : scope.scopedProjectKeys;
     closeHiddenPending();
   };
-  const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
-    if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+  const unsubscribeSidebarScope = useUiStateStore.subscribe((state, previous) => {
+    if (
+      state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys ||
+      state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds
+    ) {
+      syncSidebarScope();
+    }
   });
   const unsubscribeProjects = [
-    registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
-    registry.subscribe(primaryEnvironmentIdAtom, syncProjectScope),
+    registry.subscribe(environmentProjects.projectsAtom, syncSidebarScope),
+    registry.subscribe(primaryEnvironmentIdAtom, syncSidebarScope),
   ];
   const onSettings = () => {
-    syncProjectScope();
+    // A failed read leaves the default mode off. Only saved settings can withdraw retained toasts.
+    if (nativeNotifications && !isClientSettingsHydrated()) return;
+    syncSidebarScope();
     applyMode();
+    if (nativeNotifications && pending.size > 0) pruneRemovedEnvironments();
     syncEnvironments();
     // Hours that changed can end the night, and a new browser starts to keep them.
     summarize();
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
+  const unsubscribeHydration = nativeNotifications && subscribeClientSettingsHydration(onSettings);
   const unsubscribeEnvironmentIds = registry.subscribe(
     environmentSummaries.environmentIdsAtom,
     () => {
@@ -1013,9 +1224,13 @@ export function startThreadNotifications(
   });
   onSettings();
 
+  void nativeNotifications?.setReady(true).catch(() => undefined);
   return () => {
+    unsubscribeHydration?.();
+    stopNativeEvents?.();
+    void nativeNotifications?.setReady(false).catch(() => undefined);
     unsubscribeSettings();
-    unsubscribeProjectScope();
+    unsubscribeSidebarScope();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();

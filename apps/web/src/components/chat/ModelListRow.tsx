@@ -26,6 +26,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   acpRegistryIconUrl?: string | undefined;
   isFavorite: boolean;
   isSelected: boolean;
+  /** Off where the rail icon, or a sub-provider heading, already names it. */
   showProvider: boolean;
   showNewBadge?: boolean;
   unavailable?: boolean;
@@ -58,7 +59,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         <div className="flex min-w-0 items-center gap-2">
           <div
             className={cn(
-              "min-w-0 truncate text-label group-data-highlighted:text-foreground",
+              "line-clamp-2 min-w-0 text-label wrap-break-word group-data-highlighted:text-foreground",
               props.isSelected
                 ? "text-foreground"
                 : "text-(--model-picker-label,var(--foreground))",
@@ -66,10 +67,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
             // Names the row in full on hover only when it is cut off.
             onPointerEnter={(event) => {
               const name = event.currentTarget;
-              name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
+              name.title = name.scrollHeight > name.clientHeight ? getDisplayModelName(model) : "";
             }}
           >
             {getDisplayModelName(model)}
+            {/* The rail icon and the heading name these on screen; screen readers hear them here. */}
+            {props.showProvider ? null : <span className="sr-only">, {providerLabel}</span>}
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
           {props.showNewBadge ? (

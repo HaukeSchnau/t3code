@@ -1142,6 +1142,7 @@ export function PullRequestDetailPanel({
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
   const guideWriter = useReviewGuideWriter({
+    enabled: reviewGuidesEnabled,
     environmentId,
     reference,
     title: detail?.title ?? null,
@@ -1307,7 +1308,7 @@ export function PullRequestDetailPanel({
       acting?.projectId ?? handoffSummary.projectId,
     );
     // Checkout setup requires the thread to exist first.
-    const opened = await newThread(projectRef).then(
+    const opened = await newThread(projectRef, { environmentSelection: "manual" }).then(
       (session) => session,
       () => null,
     );
@@ -2199,7 +2200,7 @@ export function PullRequestDetailPanel({
               canFixFindings={canFixFindings}
               startFixFindings={startFixFindings}
               handoffLabels={handoffLabels}
-              canWriteGuide={reviewGuidesEnabled && guideWriter.canWrite}
+              canWriteGuide={guideWriter.canWrite}
               guideRunning={guideWriter.running}
               guideWritten={guideWriter.data?.guide != null}
               writeGuide={writeGuide}
@@ -2589,32 +2590,35 @@ export function PullRequestDetailPanel({
                 // Read by the guide run notifier, which stays quiet for a guide on screen.
                 data-guide-shown={tab === "guide" ? guideKey : undefined}
               >
-                <PullRequestGuideTab
-                  environmentId={environmentId}
-                  reference={reference}
-                  active={tab === "guide"}
-                  getShortcutContext={getShortcutContext}
-                  title={detail.title}
-                  workspaceRoot={detail.workspaceRoot}
-                  canComment={
-                    detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
-                  }
-                  rangeComments={detail.capabilities.review.rangeComment === true}
-                  completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
-                  onAskAboutLines={(comment, request) =>
-                    addSelectionToAgent({ comment, request }, { keepGuide: true })
-                  }
-                  onAskAboutStop={askAboutGuideStop}
-                  onFinishReview={
-                    detail.capabilities.review.verdicts.some((verdict) =>
-                      detail.viewerPermissions.verdicts.includes(verdict),
-                    )
-                      ? () => setOpenReviewRequest((count) => count + 1)
-                      : null
-                  }
-                  onOpenFile={openFileInCode}
-                  onTourShown={onGuideShown}
-                />
+                <TextFieldSpeechPresentedContext value={tab === "guide"}>
+                  <PullRequestGuideTab
+                    key={guideKey}
+                    environmentId={environmentId}
+                    reference={reference}
+                    active={tab === "guide"}
+                    getShortcutContext={getShortcutContext}
+                    writer={guideWriter}
+                    workspaceRoot={detail.workspaceRoot}
+                    canComment={
+                      detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
+                    }
+                    rangeComments={detail.capabilities.review.rangeComment === true}
+                    completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
+                    onAskAboutLines={(comment, request) =>
+                      addSelectionToAgent({ comment, request }, { keepGuide: true })
+                    }
+                    onAskAboutStop={askAboutGuideStop}
+                    onFinishReview={
+                      detail.capabilities.review.verdicts.some((verdict) =>
+                        detail.viewerPermissions.verdicts.includes(verdict),
+                      )
+                        ? () => setOpenReviewRequest((count) => count + 1)
+                        : null
+                    }
+                    onOpenFile={openFileInCode}
+                    onTourShown={onGuideShown}
+                  />
+                </TextFieldSpeechPresentedContext>
               </div>
             ) : null}
             {mountedTabs.has("timeline") ? (

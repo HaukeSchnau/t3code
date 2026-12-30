@@ -112,6 +112,13 @@ async function renderHost({ insetSidebar = false, edges = [0, 0], viewport = 900
   );
 }
 
+/** A tab drag starts on the second move in a row past its threshold, as a real pointer sends. */
+function dragMove(init: PointerEventInit) {
+  for (let move = 0; move < 2; move++) {
+    window.dispatchEvent(new PointerEvent("pointermove", init));
+  }
+}
+
 const focusedTabId = () => selectFocusedTab(useLayoutStore.getState().layout)?.id;
 
 const inSecondPane = (selector: string) => {
@@ -1429,14 +1436,24 @@ it("does not switch tabs when releasing the pointer after Escape cancels a tab d
       clientY: rect.top + 8,
     }),
   );
+  // regression: #67674 macOS fullscreen on a second display reports one stray move after a press.
+  window.dispatchEvent(
+    new PointerEvent("pointermove", { pointerId: 1, clientX: rect.left + 240, clientY: 900 }),
+  );
   window.dispatchEvent(
     new PointerEvent("pointermove", {
-      bubbles: true,
       pointerId: 1,
-      clientX: rect.left + 32,
+      clientX: rect.left + 8,
       clientY: rect.top + 8,
     }),
   );
+  expect(isLayoutDragActive()).toBe(false);
+  dragMove({
+    bubbles: true,
+    pointerId: 1,
+    clientX: rect.left + 32,
+    clientY: rect.top + 8,
+  });
   expect(isLayoutDragActive()).toBe(true);
   window.dispatchEvent(
     new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
@@ -1488,14 +1505,12 @@ it("keeps the tab drag insertion marker inside an overflowing tab strip", async 
         clientY: startRect.top + 8,
       }),
     );
-    window.dispatchEvent(
-      new PointerEvent("pointermove", {
-        bubbles: true,
-        pointerId: 1,
-        clientX: paneRect.right - 12,
-        clientY: stripRect.top + 8,
-      }),
-    );
+    dragMove({
+      bubbles: true,
+      pointerId: 1,
+      clientX: paneRect.right - 12,
+      clientY: stripRect.top + 8,
+    });
     await vi.waitFor(() =>
       expect(document.querySelector("[data-layout-drag-overlay] .w-0\\.5")).not.toBeNull(),
     );
@@ -2139,14 +2154,12 @@ it("handles real right-click context menus on non-launcher tabs and multi-tab dr
       clientY: issuesRect.top + 8,
     }),
   );
-  window.dispatchEvent(
-    new PointerEvent("pointermove", {
-      bubbles: true,
-      pointerId: 11,
-      clientX: issuesRect.left + 40,
-      clientY: issuesRect.top + 8,
-    }),
-  );
+  dragMove({
+    bubbles: true,
+    pointerId: 11,
+    clientX: issuesRect.left + 40,
+    clientY: issuesRect.top + 8,
+  });
   await vi.waitFor(() => expect(isLayoutDragActive()).toBe(true));
   expect(document.querySelector("[data-layout-drag-overlay]")?.textContent).toContain("3");
   window.dispatchEvent(
@@ -2170,14 +2183,12 @@ it("handles real right-click context menus on non-launcher tabs and multi-tab dr
       clientY: prsRect.top + 8,
     }),
   );
-  window.dispatchEvent(
-    new PointerEvent("pointermove", {
-      bubbles: true,
-      pointerId: 12,
-      clientX: prsRect.left + 40,
-      clientY: prsRect.top + 8,
-    }),
-  );
+  dragMove({
+    bubbles: true,
+    pointerId: 12,
+    clientX: prsRect.left + 40,
+    clientY: prsRect.top + 8,
+  });
   await vi.waitFor(() => expect(hasPaneTabSelection(pane.id)).toBe(false));
   window.dispatchEvent(
     new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),

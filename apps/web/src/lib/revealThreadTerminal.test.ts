@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { beforeEach, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -17,6 +17,9 @@ beforeEach(() => {
   useRightPanelStore.setState({ byThreadKey: {} });
   useThreadPopoutStore.setState({ popouts: [] });
 });
+
+// Unit files share one store, so a fake pop-out left here breaks a later file.
+afterEach(() => useThreadPopoutStore.setState({ popouts: [] }));
 
 const panelState = () =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);

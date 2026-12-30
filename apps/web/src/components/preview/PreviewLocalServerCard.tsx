@@ -6,11 +6,12 @@ import { Button } from "~/components/ui/button";
 
 interface Props {
   server: PreviewableServer;
+  disabled: boolean;
   onOpen: () => void;
 }
 
 /** One live local server: a live dot, its address, the owning process, and Open. */
-export function PreviewLocalServerCard({ server, onOpen }: Props) {
+export function PreviewLocalServerCard({ server, disabled, onOpen }: Props) {
   const gt = useGT();
   const m = useMessages();
   const address = `${server.host}:${server.port}`;
@@ -28,6 +29,7 @@ export function PreviewLocalServerCard({ server, onOpen }: Props) {
         variant="secondary"
         size="xs"
         aria-label={gt`Open ${{ address }}`}
+        disabled={disabled}
         onClick={onOpen}
       >
         <ArrowUpRight />

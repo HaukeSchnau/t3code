@@ -81,7 +81,6 @@ export function useTextFieldSpeech(input: {
     speech,
     disabled: input.disabled ?? false,
     terminalOpen: false,
-    modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
   const unavailableReason = useSpeechUnavailableReason(speech);

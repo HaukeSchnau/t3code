@@ -13,8 +13,13 @@ import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
+  skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
-import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -92,12 +97,8 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import {
-  buildModelOptions,
-  findModelOption,
-  isModelSelectionUnavailable,
-} from "../modelPicker/modelOptions.ts";
-import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
@@ -283,7 +284,7 @@ function ComposerSendPillSlot(props: {
   readonly large?: boolean;
   readonly enabled?: boolean;
   readonly busy?: boolean;
-  /** A native menu over the slot, opened by a long press. */
+  /** A native menu over the slot, opened by a long press. It takes the taps: give it `onPress`. */
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
@@ -293,20 +294,14 @@ function ComposerSendPillSlot(props: {
   const slotWidth = props.large ? 40 : 34;
   const stopSquareSize = props.large ? 13 : 11;
   const iconSize = props.kind === "mic" ? (props.large ? 19 : 16) : props.large ? 19 : 15;
-  return (
-    <Pressable
-      onPress={() => {
-        if (enabled) props.onPress();
-      }}
-      // The menu over the button brings its own title.
-      accessibilityTitle={props.menu ? undefined : props.title}
-      layout={{
-        width: slotWidth,
-        height: pillHeight,
-        justifyContent: "center",
-        alignItems: "center",
-      }}
-    >
+  const layout = {
+    width: slotWidth,
+    height: pillHeight,
+    justifyContent: "center",
+    alignItems: "center",
+  } as const;
+  const content = (
+    <>
       {props.busy ? (
         <ActivityIndicator layout={{ width: iconSize, height: iconSize }} />
       ) : props.kind === "stop" ? (
@@ -326,7 +321,27 @@ function ComposerSendPillSlot(props: {
           opacity={enabled ? 1 : 0.58}
         />
       ) : null}
-      {props.menu}
+    </>
+  );
+  // The menu's native button covers this one and takes its taps. Android shows a parent's
+  // recognizer every touch its children take, so a Pressable here would press a second time.
+  if (props.menu) {
+    return (
+      <View layout={layout}>
+        {content}
+        {props.menu}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      onPress={() => {
+        if (enabled) props.onPress();
+      }}
+      accessibilityTitle={props.title}
+      layout={layout}
+    >
+      {content}
     </Pressable>
   );
 }
@@ -442,15 +457,24 @@ function DictationLevelPill() {
   );
 }
 
-/** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
-function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
+function ModelChip(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly compact: boolean;
+  readonly summary: ReturnType<typeof useModelSummary>;
+}) {
   const theme = useTheme();
-  const summary = useModelSummary(props.threadRef);
+  const { summary } = props;
   const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
   return (
     <Pressable
       onPress={() => openModelPicker(props.threadRef)}
-      accessibilityTitle={props.compact ? title : undefined}
+      accessibilityTitle={
+        !props.compact
+          ? undefined
+          : summary.badge?.showBadge
+            ? `${title}, ${summary.badge.displayName}`
+            : title
+      }
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -465,7 +489,16 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
       }}
     >
       {summary.driver === null ? null : (
-        <ProviderIcon driver={summary.driver} iconUrl={summary.iconUrl} size={16} />
+        <ProviderInstanceIcon
+          driver={summary.driver}
+          iconUrl={summary.iconUrl}
+          displayName={summary.badge?.displayName ?? ""}
+          accentColor={summary.badge?.accentColor}
+          badgeText={summary.badge?.initials}
+          showBadge={summary.badge?.showBadge === true}
+          surfaceColor={theme.composerSurface}
+          size={16}
+        />
       )}
       {props.compact ? null : (
         <Text
@@ -945,16 +978,9 @@ export const Composer = memo(function Composer(props: {
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const audioModel =
-    queuedEdit && !queuedEdit.followsThreadSelection
-      ? findModelOption(
-          picks.config,
-          buildModelOptions(picks.config, queuedEdit.modelSelection, picks.projectId),
-          queuedEdit.modelSelection,
-        )
-      : picks.current;
+  const summary = useModelSummary(picks.current, picks.selection);
   const acceptsAudio =
-    dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
+    dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
@@ -968,7 +994,7 @@ export const Composer = memo(function Composer(props: {
               key: composerDraftKey(props.threadRef),
               environmentId,
               path,
-              driver: audioModel?.driver,
+              driver: picks.current?.driver,
               durationMillis,
               capabilities: picks.config?.environment.capabilities,
               selectableModels: picks.options,
@@ -1312,6 +1338,22 @@ export const Composer = memo(function Composer(props: {
       setError(failure);
       restoreDraft(text, records, sending, restoreReviewComments);
     };
+    const refreshReloadedSkills = (sentText: string) => {
+      const refresh = skillReloadRefresh({
+        prompt: sentText,
+        environmentId,
+        // A loaded thread can have no shell row, and then no pick; it sends with its stored model.
+        instanceId:
+          picks.selection?.instanceId ??
+          appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))?.projection
+            .thread.modelSelection.instanceId,
+        cwd,
+      });
+      if (!refresh) return;
+      void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, refresh, {
+        reportFailure: false,
+      });
+    };
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
     if (props.onSend) {
@@ -1329,6 +1371,13 @@ export const Composer = memo(function Composer(props: {
       if (failure === undefined) return;
       if (failure === null) {
         release();
+        if (
+          sendingReviewCommentIds.size === 0 &&
+          appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
+            .phase === "connected"
+        ) {
+          refreshReloadedSkills(text);
+        }
         return true;
       }
       setHandingOff(false);
@@ -1438,6 +1487,7 @@ export const Composer = memo(function Composer(props: {
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
+      refreshReloadedSkills(reviewComments.text);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
@@ -1751,7 +1801,7 @@ export const Composer = memo(function Composer(props: {
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
-      <ModelChip threadRef={props.threadRef} compact={!expanded} />
+      <ModelChip threadRef={props.threadRef} compact={!expanded} summary={summary} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       <ComposerSendPill large={usesLargeControls}>
         {dictation.isAvailable || dictating ? (

@@ -119,6 +119,9 @@ export function PullRequestCandidatePicker<T>({
         }
         onOpenChange(nextOpen);
       }}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) onQueryChange("");
+      }}
     >
       <ComboboxTrigger render={trigger(false)} />
       <ComboboxPopup

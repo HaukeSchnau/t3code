@@ -763,7 +763,7 @@ export function WorkflowInbox({
         const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
         if (choice !== undefined) {
           event.preventDefault();
-          answerInPreview.current?.(choice);
+          if (!event.repeat) answerInPreview.current?.(choice);
         }
       }
       return;
@@ -809,7 +809,7 @@ export function WorkflowInbox({
       const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
       if (choice === undefined) return;
       event.preventDefault();
-      answerInPreview.current?.(choice);
+      if (!event.repeat) answerInPreview.current?.(choice);
     };
     const navigate = () => {
       if (key === "j" || key === "k") {

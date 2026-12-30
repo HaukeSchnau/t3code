@@ -14,6 +14,7 @@
     transparent
   );
   --diffs-fg-search-match-override: currentColor;
+  --diffs-selection-base: var(--diff-selection, var(--diff-modified));
 }
 
 :is(
@@ -23,14 +24,18 @@
   [data-merge-conflict-actions],
   [data-no-newline]
 )[data-selected-line] {
-  --diffs-line-bg: color-mix(in srgb, var(--code-background) 88%, var(--diff-modified)) !important;
+  --diffs-line-bg: color-mix(
+    in srgb,
+    var(--code-background) 88%,
+    var(--diffs-selection-base)
+  ) !important;
 }
 
 :is([data-gutter-buffer], [data-column-number])[data-selected-line] {
   --diffs-line-bg: color-mix(
     in srgb,
     var(--code-background) 70.6%,
-    var(--diff-modified)
+    var(--diffs-selection-base)
   ) !important;
 }
 
@@ -51,7 +56,7 @@
   height: auto !important;
   padding: 0 !important;
   content: "" !important;
-  background-color: var(--diffs-modified-base) !important;
+  background-color: var(--diffs-selection-base) !important;
   background-image: none !important;
 }
 

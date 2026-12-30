@@ -1,3 +1,5 @@
+import { useLayoutEffect } from "react";
+import { type StoreApi, useStore } from "zustand";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -78,8 +80,8 @@ export function ComposerControlsBar(props: {
   keybindings: ChatComposerProps["keybindings"];
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   terminalOpen: boolean;
-  modelPickerOpen: boolean;
-  onModelPickerOpenChange: (open: boolean) => void;
+  modelPickerOpen: StoreApi<boolean>;
+  menusClosed: boolean;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
@@ -124,10 +126,15 @@ export function ComposerControlsBar(props: {
     modelOptionsByInstance,
     terminalOpen,
     modelPickerOpen,
-    onModelPickerOpenChange,
+    menusClosed,
     modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
+  const pickerOpen = useStore(modelPickerOpen);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss the portaled menu when its thread hides or voice input locks the editor
+  useLayoutEffect(() => {
+    if (menusClosed && pickerOpen) modelPickerOpen.setState(false);
+  }, [menusClosed, pickerOpen, modelPickerOpen]);
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
@@ -219,12 +226,12 @@ export function ComposerControlsBar(props: {
         ) : undefined
       }
       terminalOpen={terminalOpen}
-      open={modelPickerOpen}
+      open={pickerOpen && !menusClosed}
       instanceIndicatorBackground="var(--chat-composer-surface)"
       {...(modelPickerIconClassName
         ? { activeProviderIconClassName: modelPickerIconClassName }
         : {})}
-      onOpenChange={onModelPickerOpenChange}
+      onOpenChange={modelPickerOpen.setState}
       getModelDisabledReason={getModelDisabledReason}
       onOpenProviderSetup={onOpenProviderSetup}
       {...(onAddProvider ? { onAddProvider } : {})}

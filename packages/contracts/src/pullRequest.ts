@@ -114,6 +114,8 @@ export type PullRequestCheckStatus = typeof PullRequestCheckStatus.Type;
 export const PullRequestCheck = Schema.Struct({
   name: TrimmedNonEmptyString,
   status: PullRequestCheckStatus,
+  /** Stable across reads of the same failed attempt, distinct on retry. */
+  attemptId: Schema.optional(TrimmedNonEmptyString),
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   /**
@@ -123,7 +125,10 @@ export const PullRequestCheck = Schema.Struct({
   startedAt: Schema.optional(IsoDateTime),
   completedAt: Schema.optional(IsoDateTime),
   required: Schema.optional(Schema.Boolean),
-  /** The base branch requires it, but nothing has reported it on this head. */
+  /**
+   * The base branch requires it, but nothing has reported it on this head, so the host's overall
+   * status leaves it out.
+   */
   unreported: Schema.optional(Schema.Boolean),
   /**
    * Not a check: it stands for ones the host could not list, such as workflow runs awaiting

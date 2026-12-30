@@ -28,6 +28,11 @@ export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 /** A task pauses itself after this many failed runs in a row. */
 export const SCHEDULED_TASK_MAX_CONSECUTIVE_FAILURES = 3;
 
+/** Older tasks can store intervals shorter than the scheduler allows. */
+export function scheduledTaskEffectiveIntervalMs(everyMs: number): number {
+  return Math.max(everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
+}
+
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
 const ScheduledTaskIntervalSchedule = Schema.Struct({

@@ -14,15 +14,9 @@ import {
 import * as NodeURL from "node:url";
 
 // Calder keys this file by the paths `new URL` and `import()` name, comments included. Here: all of src,
-// and the Metro config with the app around it.
+// and the Metro config's base, which reads import("../generated-uniwind-theme-names.json").
 const sourceRoot = NodeURL.fileURLToPath(new URL(".", import.meta.url));
-const metroConfigPath = NodeURL.fileURLToPath(new URL("../metro.config.js", import.meta.url));
-// Loading it bundles import("./features/devices/device-stream.browser.ts") and
-// import("./features/browser/preview-stream.browser.ts"), and writes the license notices from
-// import("../../../scripts/lib/third-party-licenses.ts"), import("../../../third-party-licenses.config.json"),
-// import("../../../third-party-licenses") and import("../../../native/libghostty-vt/LICENSE").
-const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
-  requireFromMobile(metroConfigPath);
+const metroConfigPath = NodeURL.fileURLToPath(new URL("../metro.base.js", import.meta.url));
 
 // Remove bailout entries and manual memoization when compilation starts; this check rejects stale entries.
 const KNOWN_BAILOUTS: Record<string, string> = {
@@ -42,10 +36,18 @@ const sourceFiles = NodeFS.readdirSync(sourceRoot, { recursive: true })
   .sort();
 
 const MAX_WORKERS = 8;
-// Loading Babel in a thread costs more than compiling a few files here.
-const MIN_POOL_FILES = 8;
+// Each worker loads its own copy of Babel. Amortize that cost across a batch.
+const FILES_PER_WORKER = 8;
 
 function startCompilerPool(files: readonly string[]) {
+  if (files.length < FILES_PER_WORKER) return;
+  let running = Math.min(
+    MAX_WORKERS,
+    NodeOS.availableParallelism(),
+    Math.max(2, Math.ceil(files.length / FILES_PER_WORKER)),
+  );
+  if (running < 2) return;
+
   const results = new Map(
     files.map((file) => [file, Promise.withResolvers<readonly string[]>()] as const),
   );
@@ -60,7 +62,6 @@ function startCompilerPool(files: readonly string[]) {
     files,
     nextIndex: new Int32Array(new SharedArrayBuffer(4)),
   };
-  let running = Math.min(MAX_WORKERS, NodeOS.availableParallelism());
   const workers = Array.from({ length: running }, () => {
     const worker = new NodeWorkerThreads.Worker(
       NodePath.join(import.meta.dirname, "reactCompilerCoverage.worker.mts"),
@@ -129,8 +130,9 @@ function compilerCachedCalls(file: string, callee: string): boolean[] {
 }
 
 describe("React Compiler coverage", () => {
-  it("Metro's transformer applies the compiler", async () => {
-    const { transformer } = await metroConfig;
+  it("Metro's transformer applies the compiler", () => {
+    const { transformer }: { transformer: { babelTransformerPath: string } } =
+      requireFromMobile(metroConfigPath);
     const metroTransformer = requireFromMobile(transformer.babelTransformerPath);
     const filename = NodePath.join(
       mobileRoot,
@@ -159,7 +161,7 @@ describe("React Compiler coverage", () => {
   });
 
   describe("source files", () => {
-    let pool: ReturnType<typeof startCompilerPool> | undefined;
+    let pool: ReturnType<typeof startCompilerPool>;
 
     // `vp run check:changed` filters to the changed files, so pool only the selected ones.
     // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring the first argument.
@@ -167,7 +169,7 @@ describe("React Compiler coverage", () => {
       const files = suite.tasks
         .filter((task) => task.mode === "run")
         .map((task) => task.name.slice("compiles ".length));
-      if (files.length >= MIN_POOL_FILES) pool = startCompilerPool(files);
+      pool = startCompilerPool(files);
     });
 
     afterAll(async () => {

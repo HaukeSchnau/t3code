@@ -24,6 +24,7 @@ import {
   GiftIcon,
   TerminalIcon,
 } from "lucide-react";
+import { LegendList } from "@legendapp/list/react";
 import { msg, useGT, useMessages, mSource } from "gt-react";
 import {
   memo,
@@ -42,7 +43,14 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList, CommandGroupLabel } from "../ui/command";
+import {
+  Command,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandItem,
+  CommandList,
+  CommandListHeading,
+} from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -122,6 +130,7 @@ export type ComposerCommandItem = {
       acpRegistryIconUrl: string | undefined;
       label: string;
       description: string;
+      modelSearchText: string;
     }
 );
 
@@ -210,6 +219,32 @@ const SLASH_COMMAND_ICONS: Record<ComposerSlashCommand, LucideIcon> = {
   wrapped: GiftIcon,
 };
 
+// Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
+const MAX_PLAIN_ROWS = 50;
+
+type ComposerCommandRow =
+  | { readonly kind: "heading"; readonly key: string; readonly label: string }
+  | {
+      readonly kind: "item";
+      readonly key: string;
+      readonly item: ComposerCommandItem;
+      readonly index: number;
+    };
+
+/** Every row in display order; `index` counts the options only, as the listbox does. */
+function composerCommandRows(groups: ReadonlyArray<ComposerCommandGroup>): ComposerCommandRow[] {
+  let index = 0;
+  return groups.flatMap((group): ComposerCommandRow[] => [
+    { kind: "heading", key: `heading:${group.key}`, label: group.label },
+    ...group.items.map((item) => ({
+      kind: "item" as const,
+      key: `item:${item.id}`,
+      item,
+      index: index++,
+    })),
+  ]);
+}
+
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
 function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
@@ -242,6 +277,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     props.isLoading &&
     props.triggerKind === "pull-request" &&
     !groups.some((group) => group.key === "pull-requests");
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
   const pointerHighlightedItemIdRef = useRef<string | null>(null);
   const previousActiveItemIdRef = useRef(props.activeItemId);
@@ -259,20 +295,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     onHighlightedItemChange(itemId);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
-  useLayoutEffect(() => {
+  const onRowHighlighted = (itemId: string, row: HTMLElement) => {
     const pointerHighlightedItemId = pointerHighlightedItemIdRef.current;
     pointerHighlightedItemIdRef.current = null;
-    if (!props.activeItemId || !listRef.current) return;
-    const el = listRef.current.querySelector<HTMLElement>(
-      `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
-    );
-    if (pointerHighlightedItemId !== props.activeItemId) {
-      el?.scrollIntoView({ block: "nearest" });
-    }
+    if (pointerHighlightedItemId !== itemId) row.scrollIntoView({ block: "nearest" });
     highlightScrollTopRef.current =
-      el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
-  }, [props.activeItemId]);
+      row.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
+  };
 
   // Passive so the editor has published aria-controls for the new highlight in its own layout effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a highlight that arrives while focus is elsewhere keeps its tooltip closed
@@ -329,10 +358,31 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     };
   }, [props.listId]);
 
+  const virtualized = props.items.length > MAX_PLAIN_ROWS;
+  const rows = virtualized ? composerCommandRows(groups) : [];
+  const renderItem = (item: ComposerCommandItem, index: number) => (
+    <ComposerCommandMenuItem
+      key={item.id}
+      index={index}
+      itemCount={props.items.length}
+      optionId={composerSuggestionOptionId(props.listId, item.id)}
+      item={item}
+      triggerKind={props.triggerKind}
+      resolvedTheme={props.resolvedTheme}
+      isActive={props.activeItemId === item.id}
+      descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+      onDescriptionDismissedChange={setDescriptionDismissed}
+      onHighlighted={onRowHighlighted}
+      onPointerHighlight={onPointerHighlight}
+      onSelect={props.onSelect}
+    />
+  );
+
   return (
     <Command
       autoHighlight={false}
       mode="none"
+      virtualized
       onItemHighlighted={(highlightedValue, { reason }) => {
         const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
         if (reason === "pointer" && itemId !== null && itemId !== props.activeItemId) {
@@ -381,25 +431,49 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                 </div>
               </CommandGroup>
             ) : null}
-            {groups.map((group) => (
-              <CommandGroup key={group.key}>
-                <CommandGroupLabel>{group.label}</CommandGroupLabel>
-                {group.items.map((item) => (
-                  <ComposerCommandMenuItem
-                    key={item.id}
-                    optionId={composerSuggestionOptionId(props.listId, item.id)}
-                    item={item}
-                    triggerKind={props.triggerKind}
-                    resolvedTheme={props.resolvedTheme}
-                    isActive={props.activeItemId === item.id}
-                    descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                    onDescriptionDismissedChange={setDescriptionDismissed}
-                    onPointerHighlight={onPointerHighlight}
-                    onSelect={props.onSelect}
-                  />
-                ))}
-              </CommandGroup>
-            ))}
+            {virtualized ? (
+              <div
+                ref={(node) =>
+                  setScrollElement(
+                    node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
+                  )
+                }
+              >
+                <LegendList<ComposerCommandRow>
+                  scrollElement={scrollElement}
+                  data={rows}
+                  keyExtractor={(row) => row.key}
+                  renderItem={({ item: row }) =>
+                    row.kind === "heading" ? (
+                      <CommandListHeading>{row.label}</CommandListHeading>
+                    ) : (
+                      renderItem(row.item, row.index)
+                    )
+                  }
+                  extraData={renderItem}
+                  getItemType={(row) => row.kind}
+                  estimatedItemSize={46}
+                  // aria-activedescendant names the highlighted row even when it is scrolled away.
+                  alwaysRender={{
+                    indices: rows.flatMap((row, index) =>
+                      row.kind === "item" && row.item.id === props.activeItemId ? [index] : [],
+                    ),
+                  }}
+                />
+              </div>
+            ) : (
+              groups.map((group, groupIndex) => {
+                const firstIndex = groups
+                  .slice(0, groupIndex)
+                  .reduce((count, { items }) => count + items.length, 0);
+                return (
+                  <CommandGroup key={group.key}>
+                    <CommandGroupLabel>{group.label}</CommandGroupLabel>
+                    {group.items.map((item, index) => renderItem(item, firstIndex + index))}
+                  </CommandGroup>
+                );
+              })
+            )}
           </CommandList>
         ) : (
           // Nothing to list yet: the menu keeps its header and one row's height,
@@ -594,6 +668,8 @@ function ActiveComposerItemDescription(props: {
 }
 
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+  index: number;
+  itemCount: number;
   optionId: string;
   item: ComposerCommandItem;
   triggerKind: ComposerTriggerKind | null;
@@ -601,6 +677,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   isActive: boolean;
   descriptionDismissed: boolean;
   onDescriptionDismissedChange: (dismissed: boolean) => void;
+  onHighlighted: (itemId: string, row: HTMLElement) => void;
   onPointerHighlight: (itemId: string) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
@@ -610,10 +687,23 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
   const descriptionDir = props.item.type === "path" ? "ltr" : "auto";
+  const rowRef = useRef<HTMLDivElement>(null);
+  const onHighlighted = useEffectEvent(props.onHighlighted);
+  // The list can mount and highlight a far row in one commit, and only then measure and place it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted row's DOM node into view
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (props.isActive && row) queueMicrotask(() => onHighlighted(props.item.id, row));
+  }, [props.isActive, props.item.id]);
 
   return (
     <CommandItem
+      ref={rowRef}
       render={<div id={props.optionId} />}
+      index={props.index}
+      // A long list mounts only the rows near the viewport, so the browser cannot count the set itself.
+      aria-posinset={props.index + 1}
+      aria-setsize={props.itemCount}
       aria-selected={props.isActive}
       value={props.item.id}
       data-composer-item-id={props.item.id}

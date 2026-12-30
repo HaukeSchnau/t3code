@@ -304,52 +304,61 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
             </DialogDescription>
           </div>
           <div className="flex flex-col gap-4">
-            <InputGroup>
-              <InputGroupAddon>
-                <PullRequestGlyph.link />
-              </InputGroupAddon>
-              <InputGroupInput
-                ref={inputRef}
-                size="sm"
-                aria-invalid={validation !== null || submitError !== null}
-                aria-label={gt`${select(
-                  { term: changeRequestTermKind(terminology) },
-                  {
-                    mr: "Merge request",
-                    cr: "Change request",
-                    other: "Pull request",
-                  },
-                )} URL or number`}
-                font="mono"
-                placeholder={gt`${select(
-                  { term: changeRequestTermKind(terminology) },
-                  {
-                    mr: "Merge request",
-                    cr: "Change request",
-                    other: "Pull request",
-                  },
-                )} URL or #42`}
-                value={reference}
-                readOnly={pending}
-                onChange={(event) => {
-                  setDirty(true);
-                  setReference(event.target.value);
-                  setSubmitError(null);
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key !== "Enter" ||
-                    event.repeat ||
-                    event.nativeEvent.isComposing ||
-                    event.keyCode === 229
-                  ) {
-                    return;
-                  }
-                  event.preventDefault();
-                  void submit();
-                }}
-              />
-            </InputGroup>
+            <div>
+              <InputGroup>
+                <InputGroupAddon>
+                  <PullRequestGlyph.link />
+                </InputGroupAddon>
+                <InputGroupInput
+                  ref={inputRef}
+                  size="sm"
+                  aria-invalid={validation !== null || submitError !== null}
+                  aria-label={gt`${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "Merge request",
+                      cr: "Change request",
+                      other: "Pull request",
+                    },
+                  )} URL or number`}
+                  font="mono"
+                  placeholder={gt`${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "Merge request",
+                      cr: "Change request",
+                      other: "Pull request",
+                    },
+                  )} URL or #42`}
+                  value={reference}
+                  readOnly={pending}
+                  onChange={(event) => {
+                    setDirty(true);
+                    setReference(event.target.value);
+                    setSubmitError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key !== "Enter" ||
+                      event.repeat ||
+                      event.nativeEvent.isComposing ||
+                      event.keyCode === 229
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    void submit();
+                  }}
+                />
+              </InputGroup>
+              <p
+                aria-live="polite"
+                aria-atomic="true"
+                className={validation === null ? "sr-only" : "mt-4 text-destructive text-meta"}
+              >
+                {validation}
+              </p>
+            </div>
             {resolved !== null && "link" in resolved ? (
               <LinkPullRequestPreview
                 environmentId={threadRef.environmentId}
@@ -357,9 +366,9 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
                 link={resolved.link}
               />
             ) : null}
-            {(validation ?? submitError) ? (
+            {validation === null && submitError ? (
               <p role="alert" className="text-destructive text-meta">
-                {validation ?? submitError}
+                {submitError}
               </p>
             ) : null}
           </div>

@@ -5,6 +5,7 @@ import {
   PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
+  iconTileColor,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
@@ -115,6 +116,7 @@ function applyAndroidThemeVariables(
     "--color-header-foreground": variables["--color-drawer-foreground"],
     "--color-drawer": screen,
     "--color-grouped-card": groupedCard,
+    "--color-icon-tile": iconTileColor(groupedCard, variables["--color-subtle-strong"]),
     "--color-composer-surface": themeColorWithAlpha(
       groupedCard,
       appearance === "dark" ? 0.94 : 0.96,
@@ -220,6 +222,7 @@ function buildTheme(
     borderSubtle: v["--color-border-subtle"],
     secondaryFill: v["--color-secondary"],
     secondaryFillForeground: v["--color-secondary-foreground"],
+    secondaryFillBorder: v["--color-secondary-border"],
     separator: v["--color-separator"],
     dotSeparator: v["--color-dot-separator"],
     subtle: v["--color-subtle"],
@@ -250,6 +253,7 @@ function buildTheme(
     glassSurface: v["--color-glass-surface"],
     cardAlt: v["--color-card-alt"],
     subtleStrong: v["--color-subtle-strong"],
+    iconTile: v["--color-icon-tile"],
     splitSelection: themeColorWithAlpha(
       v["--color-foreground"],
       appearance === "dark" ? 0.14 : 0.08,

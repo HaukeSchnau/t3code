@@ -134,6 +134,44 @@ describe("resolveThreadFindReveal", () => {
     });
   });
 
+  it("opens the earlier run that a replaced background update folds under", () => {
+    const wakeRunId = RunId.make("wake");
+    const lastRunId = RunId.make("last");
+    const inRun = (run: RunId, item: OrchestrationV2TurnItem) => ({ ...item, runId: run });
+    const notice = (id: string, ordinal: number): OrchestrationV2TurnItem => ({
+      ...base(id, ordinal),
+      type: "notification",
+      source: { kind: "monitor" },
+      outcome: "updated",
+      summary: "#1: new comments",
+    });
+    const target = resolveThreadFindReveal({
+      feed: buildThreadFeed(
+        projected([
+          user("ask", 0, "Watch the pull request"),
+          command("open", 1, "gh pr view"),
+          assistant("answer", 2, "Watching it."),
+          inRun(wakeRunId, notice("notice", 3)),
+          inRun(wakeRunId, assistant("update", 4, "One comment.")),
+          inRun(lastRunId, notice("last-notice", 5)),
+          inRun(lastRunId, assistant("last-update", 6, "Merged.")),
+        ]),
+      ),
+      latestRun: null,
+      activeWorkStartedAt: null,
+      runlessWorkActive: false,
+      expandedRunIds: new Set(),
+      expandedWorkGroupIds: new Set(),
+      display: {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+        foldBackgroundUpdates: true,
+      },
+      match: { entryId: "update", runId: wakeRunId },
+    });
+    expect(target).toMatchObject({ rowId: "update", runId });
+  });
+
   it("leaves a match that has not loaded yet to history paging", () => {
     expect(threadFeedHoldsFindEntry(feed, "older")).toBe(false);
     expect(reveal("older")).toBeNull();

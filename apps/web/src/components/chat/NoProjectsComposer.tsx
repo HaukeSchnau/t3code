@@ -160,6 +160,7 @@ export function NoProjectsComposer({
     <ComposerSurface.Shell>
       <ComposerSurface.Host>
         <ChatComposer
+          embedded={false}
           onPromptEdit={noop}
           composerRef={composerRef}
           composerDraftTarget={NO_PROJECTS_DRAFT_ID}

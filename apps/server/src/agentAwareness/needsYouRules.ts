@@ -451,9 +451,13 @@ export function subjectVerdict(
     (shell.openAsks?.length ?? 0) > 0 ||
     (shell.pendingGuestMessageCount ?? 0) > 0;
   if (waits || shell.settledOverride === "settled") return "drop";
+  // A run that ended on tool calls the provider blocked needs the user now, whatever still runs.
+  const blocked =
+    shell.latestRunPermissionDenied === true && subject.id === `run:${shell.latestRunId}`;
   if (
-    backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
-    monitorHoldsWakeCompletion(shell)
+    !blocked &&
+    (backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
+      monitorHoldsWakeCompletion(shell))
   ) {
     // Once waiting it stays held however long the hold lasts, also across an outage longer than
     // the window; its window counts from when the hold ends.

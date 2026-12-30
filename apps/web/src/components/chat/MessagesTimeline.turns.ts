@@ -1,4 +1,7 @@
-import { createSubagentWakeMatcher } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  createSubagentWakeMatcher,
+  isMonitorWake,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 import { isCommandCompletion } from "@t3tools/client-runtime/work-log/presentation";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import { timelineEntryIsPersistentResourceCard, type TimelineEntry } from "../../session-logic";
@@ -36,11 +39,17 @@ export interface TimelineTurns {
   readonly liveRunlessTurnId: RunId | null;
   readonly terminalAssistantMessageIds: ReadonlySet<string>;
   readonly steerReplyIds: ReadonlySet<string>;
+  /** Wake notices folded into earlier work instead of opening a response of their own. */
+  readonly foldedWakeEntryIds: ReadonlySet<string>;
 }
 
 export interface DeriveTurnsOptions {
   readonly turnWorkFold: boolean;
   readonly separateWakeRunIds?: ReadonlySet<RunId>;
+  /** Labs: pull request and other monitor updates fold like subagent wakes. */
+  readonly foldBackgroundUpdates?: boolean;
+  /** Wake runs that follow a visible answer, with the run whose fold they join. */
+  readonly foldTargets?: ReadonlyMap<RunId, RunId> | undefined;
 }
 
 export function timelineEntryIsSteer(entry: TimelineEntry): boolean {
@@ -160,7 +169,7 @@ export function deriveTurns(
   entries: ReadonlyArray<TimelineEntry>,
   options: DeriveTurnsOptions,
 ): TimelineTurns {
-  const { turnWorkFold } = options;
+  const { turnWorkFold, foldBackgroundUpdates = false, foldTargets } = options;
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(entries);
 
   const opensTurn: boolean[] = [];
@@ -192,6 +201,7 @@ export function deriveTurns(
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
   let lastReplyId: string | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
+  const foldedWakeEntryIds = new Set<string>();
   const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
 
@@ -204,15 +214,25 @@ export function deriveTurns(
       wake?.runId != null &&
       wake.runId !== previousKey &&
       !options.separateWakeRunIds?.has(wake.runId) &&
-      wakes.matches(wake.projectedItem?.item, previousKey)
+      (wakes.matches(wake.projectedItem?.item, previousKey) ||
+        (foldBackgroundUpdates &&
+          turnsById.has(previousKey) &&
+          isMonitorWake(wake.projectedItem?.item)))
     ) {
       wakeTargetByRunId.set(wake.runId, previousKey);
-    } else if (opensTurn[index]) {
+      // A wake after a visible answer opens its own turn, so its notice says why that turn began.
+      if (foldTargets?.get(wake.runId) !== wake.runId) foldedWakeEntryIds.add(entry.id);
+    }
+    const foldedWake = foldedWakeEntryIds.has(entry.id);
+    if (opensTurn[index] && !foldedWake) {
       const next = entries[index + 1];
       pendingBoundary = next ? { createdAt: entry.createdAt, anchorEntryId: next.id } : null;
       runlessKey = entryRunId === null ? runlessTurnFoldRunId(entry.id) : null;
       responseKey = entryRunId ?? runlessKey;
-      previousKey = responseKey;
+      previousKey =
+        (foldBackgroundUpdates && responseKey !== null
+          ? wakeTargetByRunId.get(responseKey)
+          : undefined) ?? responseKey;
       if (entryRunId === null) runlessPromptIndex = index;
       if (!isMidResponseCommandReport(entry, entries[index - 1])) latestBoundaryIndex = index;
       if (!midTurnNotification[index]) lastReplyId = null;
@@ -221,7 +241,7 @@ export function deriveTurns(
 
     const continuation = timelineEntryIsSteer(entry)
       ? "steer"
-      : midTurnNotification[index]
+      : midTurnNotification[index] && !foldedWake
         ? "notification"
         : null;
     if (continuation !== null) {
@@ -230,7 +250,8 @@ export function deriveTurns(
         lastReplyId = null;
       }
       const ownId = entryRunId ?? responseKey;
-      const turnId = ownId === null ? null : (wakeTargetByRunId.get(ownId) ?? ownId);
+      const turnId =
+        ownId === null ? null : (foldTargets?.get(ownId) ?? wakeTargetByRunId.get(ownId) ?? ownId);
       const turn = turnId === null ? undefined : turnsById.get(turnId);
       if (turn) {
         turn.continuations.push({ kind: continuation, entry, startIndex: turn.entries.length });
@@ -259,9 +280,9 @@ export function deriveTurns(
       responseKey !== null && (promptIndexByRunId.get(ownTurnId) ?? -1) > index
         ? responseKey
         : ownTurnId;
-    const turnId = wakeTargetByRunId.get(resolvedId) ?? resolvedId;
-    if (entry.kind === "event") wakes.record(entry.projectedItem.item, turnId);
-    previousKey = turnId;
+    previousKey = wakeTargetByRunId.get(resolvedId) ?? resolvedId;
+    if (entry.kind === "event") wakes.record(entry.projectedItem.item, previousKey);
+    const turnId = foldTargets?.get(resolvedId) ?? previousKey;
     let turn = turnsById.get(turnId);
     if (!turn) {
       const runId = turnId === runlessKey ? null : turnId;
@@ -298,5 +319,6 @@ export function deriveTurns(
     liveRunlessTurnId: runlessKey,
     terminalAssistantMessageIds,
     steerReplyIds,
+    foldedWakeEntryIds,
   };
 }

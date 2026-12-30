@@ -1831,7 +1831,9 @@ function snapshotHistory(
 // concatenated string makes V8 flatten it.
 class HeldString {
   private readonly chunks: string[];
+  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private readonly isOsc: boolean;
+  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private lastCodeUnit: string;
   length: number;
 
@@ -2249,10 +2251,6 @@ function createTerminalSpawnEnv(
     !Object.hasOwn(spawnEnv, "BROWSER")
   ) {
     spawnEnv.BROWSER = browserCommand;
-  }
-  // launchd starts the background service with no locale; shells in the C locale mismeasure non-ASCII prompts.
-  if (platform === "darwin" && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
-    spawnEnv.LC_CTYPE = "en_US.UTF-8";
   }
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
@@ -3846,6 +3844,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     let ptyProcess: PtyAdapter.PtyProcess | null = null;
     let startedShell: string | null = null;
+    // Holds the managed installs on this terminal's PATH until its process exits.
+    const managedInstallScope = yield* Scope.make();
 
     const startResult = yield* Effect.result(
       increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
@@ -3872,6 +3872,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               session.threadId,
               options.browserCommand,
             );
+            // Services and containers can start without a locale; shells in the C locale mismeasure non-ASCII prompts.
+            if (!terminalEnv.LC_ALL && !terminalEnv.LC_CTYPE && !terminalEnv.LANG) {
+              if (platform === "darwin") {
+                terminalEnv.LC_CTYPE = "en_US.UTF-8";
+              } else if (
+                platform === "linux" &&
+                // perl and man warn on every start about a locale that is not installed.
+                (yield* fileSystem
+                  .exists("/usr/lib/locale/C.utf8/LC_CTYPE")
+                  .pipe(Effect.orElseSucceed(() => false)))
+              ) {
+                terminalEnv.LC_CTYPE = "C.UTF-8";
+              }
+            }
             // Append managed install directories so agent commands resolve without shadowing user/system tools.
             if (
               options.managedBinaryCacheDir !== undefined &&
@@ -3885,6 +3899,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
+                Scope.provide(managedInstallScope),
                 withShellPreparationTimeout,
                 Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
               );
@@ -3909,6 +3924,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
+            if (options.managedBinaryToolsDir !== undefined) {
+              ptyProcess.onExit(() => {
+                runFork(Scope.close(managedInstallScope, Exit.void));
+              });
+            }
 
             const processPid = ptyProcess.pid;
             let eventsActivated = false;
@@ -3966,6 +3986,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const message = error.message;
       if (ptyProcess) {
         yield* startKillEscalation(ptyProcess, session.threadId, session.terminalId);
+      } else {
+        yield* Scope.close(managedInstallScope, Exit.void);
       }
 
       yield* modifyManagerState((state) => {
@@ -5012,6 +5034,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          // Without a viewer there is no delivery to compare, and a refused write must retire nothing.
+          if (viewerId === undefined) session.omittedQueries = [];
         },
         catch: writeError,
       });

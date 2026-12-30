@@ -1,11 +1,7 @@
 import { DeviceHostUpdates, hasDeviceHostUpdates } from "./DeviceHostUpdates";
-import type {
-  DevicePlatform,
-  DeviceServiceState,
-  DeviceSummary,
-  DeviceHostSummary,
-} from "@t3tools/contracts/device";
+import type { DeviceHostSummary, DevicePlatform, DeviceSummary } from "@t3tools/contracts/device";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { groupDevices } from "@t3tools/client-runtime/state/device";
 import {
   ArrowUpRight,
   Play,
@@ -178,7 +174,11 @@ export function DevicePanel(props: {
     state.hosts[0] ??
     null;
   const selectedHostKey = selectedHost?.id ?? null;
-  const grouped = groupDevices(state, selectedHostKey);
+  const grouped = groupDevices(
+    selectedHostKey === null
+      ? state.devices
+      : state.devices.filter((device) => device.hostId === selectedHostKey),
+  );
   const stoppable = grouped
     .flatMap((group) => group.devices)
     .filter((device) => device.booted && !device.physical);
@@ -386,7 +386,11 @@ export function DevicePanel(props: {
               />
             ))}
           </div>
-          <DeviceHostUpdates state={state} environmentId={environmentId} />
+          <DeviceHostUpdates
+            state={state}
+            environmentId={environmentId}
+            activeHostId={activeDevice?.hostId}
+          />
           {bootingDevices.length > 0 ? (
             <div role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
               <T>
@@ -567,15 +571,17 @@ export function DevicePanel(props: {
                 {hostReady && grouped.length > 0
                   ? grouped.map((group) => (
                       <LabeledSection
-                        key={group.platform}
+                        key={group.kind}
                         label={
-                          group.devices.some((device) => device.physical)
-                            ? group.platform === "ios"
-                              ? gt`iOS Devices`
-                              : gt`Android Devices`
-                            : group.platform === "ios"
-                              ? gt`iOS Simulators`
-                              : gt`Android Emulators`
+                          group.kind === "running"
+                            ? gt({ context: "device state" })`Running`
+                            : group.devices.some((device) => device.physical)
+                              ? group.kind === "ios"
+                                ? gt`iOS Devices`
+                                : gt`Android Devices`
+                              : group.kind === "ios"
+                                ? gt`iOS Simulators`
+                                : gt`Android Emulators`
                         }
                       >
                         <DiscoveryList>
@@ -906,17 +912,4 @@ function describeHostAvailability(
     details.push(resolve(msg("Agents can boot a device when they need one.")));
   }
   return { available: available.length > 0, title, details };
-}
-
-function groupDevices(state: DeviceServiceState, hostId: string | null) {
-  const groups: Array<{ platform: DevicePlatform; devices: DeviceSummary[] }> = [];
-  for (const platform of ["ios", "android"] as const) {
-    const devices = state.devices
-      .filter(
-        (device) => device.platform === platform && (hostId === null || device.hostId === hostId),
-      )
-      .toSorted((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
-    if (devices.length > 0) groups.push({ platform, devices });
-  }
-  return groups;
 }

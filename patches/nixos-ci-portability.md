@@ -63,12 +63,13 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   and `apps/web/scripts/verify-built-boot.ts`: every Chromium they launch is `T3CODE_BROWSER_TEST_CHROMIUM` when it
   is set. `packages/shared/src/testing/providerEnv.ts` keeps that variable on its `KEPT_ENV` list,
   because the server test reads it after setup has scrubbed every other `T3CODE_*` variable.
+- `apps/server/src/scheduledTasks/ScheduledTaskService.test.ts`: the unreachable remote is a closed port
+  on `127.0.0.1` instead of `example.invalid`. Calder's jobs reach the internet through a proxy, whose
+  refusal reads differently from the lookup failure the test expects; the proxy skips `127.0.0.1`.
 - `apps/server/src/vcs/VcsProcess.ts`: Git subprocesses run with `LC_ALL=C`. Lock errors combine
   translated Git and libc messages, and transient-exit classification matches the English text.
-- `apps/server/src/entrypoint.ts`: `isEntrypoint` resolves both the module path and `argv[1]`, because
-  sandboxed runners can expose one directory through two mount aliases.
 - `apps/server/src/project/AgentSessionScanner.ts`: the scanner resolves the real paths of `baseDir` and
-  `worktreesDir` for the same reason, so a T3 home reached through an alias still matches the
+  `worktreesDir`, because sandboxed runners can expose one directory through two mount aliases, so a T3 home reached through an alias still matches the
   session paths it filters out.
 - `scripts/notify-discord-release.test.ts`: the shells that run the release workflow's Discord steps get
   PATH. Their environment replaces the inherited one, and without PATH Node looks for `bash` only in `/bin`

@@ -391,7 +391,7 @@ function StickyCell(props: { readonly header?: boolean; readonly children: React
   return (
     <Cell
       {...(props.header ? { scope: "col" } : {})}
-      className="sticky left-0 z-10 h-10 surface-card-fill p-0 text-left align-middle text-meta text-foreground after:absolute after:inset-0 group-hover/row:after:surface-ghost-hover"
+      className="sticky left-0 z-10 h-10 surface-card-fill p-0 text-left align-middle text-meta text-foreground after:absolute after:inset-0 after:transition-colors group-hover/row:after:surface-ghost-hover"
     >
       <div className="relative z-10 px-3 py-2 sm:px-4">{props.children}</div>
     </Cell>
@@ -498,6 +498,7 @@ export interface PairingLinkSharing {
   readonly endpointUrl: string | null | undefined;
   readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
   readonly defaultEndpointKey: string | null;
+  readonly canEnableNetworkAccess: boolean;
 }
 
 const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -553,6 +554,7 @@ function LinkDetails(props: {
             endpointUrl={sharing?.endpointUrl}
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
             defaultEndpointKey={sharing?.defaultEndpointKey ?? null}
+            canEnableNetworkAccess={sharing?.canEnableNetworkAccess ?? false}
             revokingPairingLinkId={revokingId}
             onRevoke={(id) => void revoke(id)}
             canRevoke={canWrite && !broadcasting}

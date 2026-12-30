@@ -29,6 +29,9 @@ execution backend.
   scope running. Antigravity does the same for every agy
   runtime, text generation included, through `separateProjectAcpSpawn` in `AntigravityDriver.ts`;
   `AcpSpawnInput.slice` puts a thread world's agy scope in the world's slice.
+  Upstream runs the threads of one host in a shared agy process. A thread in a project environment or
+  a thread world keeps its own (`shareProcess` in `AntigravityDriver.ts`), because the launcher
+  decides where a process runs only when it starts.
 - Codex, Claude and Antigravity show the agent its visible cwd in thread, turn and `session/new`
   parameters. Local MCP URLs use the environment's host gateway, because v2 reaches its
   orchestration and preview tools over MCP; for Antigravity that covers HTTP entries and the stdio

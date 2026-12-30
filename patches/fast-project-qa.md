@@ -134,9 +134,9 @@ plus the fork lockfile checks.
   there, add it to the config's list. The server's `shared` project has its own
   `sequence.groupOrder`: Vitest rejects a repo-root run (as in `check:changed`) whose projects share
   a group but not a worker count, and `fileParallelism: false` gives it one worker.
-  `apps/server/vitest.config.ts` takes the root config's `include` out and gives each project its own:
+  `apps/server/vitest.config.ts` takes the shared config's `include` out and gives each project its own:
   Vitest appends a project's `include` to an inherited one, so when the 15 Dec sync set one in the
-  root config, `isolated` ran the whole server suite a second time.
+  shared config, `isolated` ran the whole server suite a second time.
 - A test that reads repository files its imports don't show names them through `new URL(…, import.meta.url)`,
   which Calder follows, a directory with everything in it: the triage prompt test names the triage playbook,
   `apps/mobile/src/dependency-graph.test.ts` the mobile source tree, and the web and mobile

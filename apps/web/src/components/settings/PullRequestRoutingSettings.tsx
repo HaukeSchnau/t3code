@@ -5,7 +5,8 @@ import {
   pullRequestRoutingPermissionFor,
   type PullRequestRoutingPermission,
 } from "@t3tools/client-runtime/connection";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { PULL_REQUEST_ROUTING_OPTIONS } from "@t3tools/client-runtime/pull-request-routing-options";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -18,12 +19,6 @@ import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SettingsNote } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-
-const options: ReadonlyArray<{ value: PullRequestRoutingPermission; label: string | Msg }> = [
-  { value: "off", label: msg({ context: "pull request routing permission" })`Off` },
-  { value: "read", label: msg("Read PRs") },
-  { value: "read-write", label: msg("Read and act") },
-];
 
 const summaryLabels = {
   "read-write": ({ machines }: { machines: string }) => msg`${{ machines }} read and act`,
@@ -70,7 +65,10 @@ export function PullRequestRoutingSettings({
   const [saving, setSaving] = useState(false);
   const gt = useGT();
   const m = useMessages();
-  const items = options.map((option) => ({ ...option, label: m(option.label) }));
+  const items = PULL_REQUEST_ROUTING_OPTIONS.map((option) => ({
+    ...option,
+    label: m(option.label),
+  }));
 
   if (environments.length < 2) return null;
 

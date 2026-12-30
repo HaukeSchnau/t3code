@@ -692,13 +692,19 @@ function beginLayoutDrag(
   const takesDrag = (composer: HTMLElement) => composerTakesDrag(source, composer);
   const clearSelection = () => document.getSelection()?.removeAllRanges();
   let started = false;
+  let movesPastThreshold = 0;
 
   const move = (moveEvent: PointerEvent) => {
     if (moveEvent.pointerId !== pointerId) return;
     if (!started) {
       if (Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < DRAG_THRESHOLD) {
+        movesPastThreshold = 0;
         return;
       }
+      // In macOS fullscreen on a second display, Electron follows a press near the top edge with
+      // one move far from the pointer (electron#55100), so a drag needs a second one in a row.
+      movesPastThreshold += 1;
+      if (movesPastThreshold < 2) return;
       started = true;
       if (source.kind !== "tab" || !source.tabIds) clearPaneTabSelection();
       clearSelection();

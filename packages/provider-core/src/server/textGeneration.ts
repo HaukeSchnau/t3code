@@ -70,6 +70,8 @@ export interface ThreadTitleGenerationInput {
   /** A background refresh keeps an accurate previous title instead of improving it. */
   automaticRefresh?: boolean | undefined;
   forkSource?: ThreadTitleForkSource | undefined;
+  /** Titles of the existing threads the message names by chip, link, or id. */
+  referencedThreadTitles?: ReadonlyArray<string> | undefined;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   instructions?: string | undefined;
   modelSelection: ModelSelection;

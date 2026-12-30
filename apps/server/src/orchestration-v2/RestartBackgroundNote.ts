@@ -3,6 +3,7 @@ import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -177,6 +178,28 @@ export function failedRunContinuationText(
       : [restartCancelledBackgroundWorkNote(lostWork, "provider_exit")]),
     CONTINUE_PROMPT,
   ].join("\n\n");
+}
+
+/** The roster's entry for work that also has a turn item, listed under the item's native id or its own. */
+export function rosterTaskOfItem(
+  item: Pick<OrchestrationV2TurnItem, "nativeItemRef">,
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+): OrchestrationV2PendingBackgroundTask | undefined {
+  const nativeId = item.nativeItemRef?.nativeId;
+  if (nativeId == null) return undefined;
+  return tasks.find((task) => task.taskId === nativeId || task.nativeItemId === nativeId);
+}
+
+/** One entry for work that has both: the item describes it, and only the roster may know it is awaited. */
+export function withRosterTask(
+  work: Work,
+  task: OrchestrationV2PendingBackgroundTask | undefined,
+): Work {
+  return {
+    ...(task?.runId === undefined ? {} : { runId: task.runId }),
+    ...work,
+    ...(task?.awaited === true ? { awaited: true as const } : {}),
+  };
 }
 
 const MAX_NOTE_ENTRIES = 10;
@@ -507,6 +530,41 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
+/**
+ * A follow-up another agent's message started on a finished child. The parent tracks it and can
+ * read it, but its result wakes the parent only after the parent opts into wakes. It has no wake
+ * policy: restart recovery turns "settled_only", a blocking wait, into a wake.
+ */
+export function isQuietFollowup(
+  task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
+  child: Pick<OrchestrationV2AppThread, "forkedFrom">,
+): boolean {
+  return (
+    task.completionWake === undefined &&
+    child.forkedFrom?.type === "node" &&
+    task.id !== child.forkedFrom.nodeId
+  );
+}
+
+/** The parent or the user also wrote into a follow-up's runs, so the parent is owed its result. */
+export function parentJoinedFollowup(
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      "role" | "createdBy" | "senderThreadId" | "notification" | "delegatedCompletion"
+    >
+  >,
+  parentThreadId: OrchestrationV2AppThread["id"],
+): boolean {
+  return messages.some(
+    (message) =>
+      message.role === "user" &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      (message.createdBy === "user" || message.senderThreadId === parentThreadId),
+  );
+}
+
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
 export function delegatedTaskRuns(
   projection: {
@@ -661,7 +719,8 @@ const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
 
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
-  readonly delayMs: number;
+  /** Absent once a background-work refusal has used up the timed retries. */
+  readonly delayMs?: number;
 }
 
 /** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
@@ -700,7 +759,8 @@ export function delegatedDeliveryStartRetry(
 ): DelegatedDeliveryStartRetryPlan | undefined {
   if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
   // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
+  const failure = latestRootProviderFailure(deliveryRun, projection.turnItems);
+  const failureClass = failure?.class;
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||
@@ -708,6 +768,7 @@ export function delegatedDeliveryStartRetry(
   ) {
     return;
   }
+  const blockedByBackgroundWork = failure?.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
   for (const message of projection.messages) {
     if (message.delegatedCompletion?.parentRunId === parentRunId) {
@@ -729,15 +790,16 @@ export function delegatedDeliveryStartRetry(
     }
   }
   const retryTaskIds = new Set<NodeId>();
-  let delayMs = 0;
+  let delayMs: number | undefined;
   for (const taskId of deliveryTaskIds) {
     const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
     const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
-    if (taskDelay === undefined) continue;
+    if (taskDelay === undefined && !blockedByBackgroundWork) continue;
     retryTaskIds.add(taskId);
-    if (taskDelay > delayMs) delayMs = taskDelay;
+    if (taskDelay !== undefined) delayMs = Math.max(delayMs ?? 0, taskDelay);
   }
-  return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
+  if (retryTaskIds.size === 0) return;
+  return { retryTaskIds, ...(delayMs === undefined ? {} : { delayMs }) };
 }
 
 export function latestRestartContinuation(
@@ -866,7 +928,10 @@ function continuationLookup(
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
 
-/** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
+/**
+ * Running does not prove prompt acceptance; carry continuation notes until a completed turn, or
+ * `restartNoteRead` on a cut one, proves delivery.
+ */
 export function restartContinuationNote(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -885,6 +950,7 @@ function continuationNote(
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
+    current.restartNoteRead !== true &&
     !completedRuns.has(current.id) &&
     !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
   ) {
@@ -986,7 +1052,9 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
-      (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
+      (candidate.restartNoteRead === true ||
+        deliveredAttemptIds.has(candidate.activeAttemptId) ||
+        deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||
         isNoteContinuation(

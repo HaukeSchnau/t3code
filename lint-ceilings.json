@@ -427,7 +427,6 @@
     "apps/web/src/components/settings/FoldedSettingsSection.tsx": 2,
     "apps/web/src/components/settings/IntegrationsSettings.tsx": 2,
     "apps/web/src/components/settings/KeybindingsSettings.tsx": 6,
-    "apps/web/src/components/settings/LabsSettingsPanel.tsx": 1,
     "apps/web/src/components/settings/LayoutEditor.tsx": 13,
     "apps/web/src/components/settings/LinkSeveralEnvironments.tsx": 1,
     "apps/web/src/components/settings/MicrophoneOrderList.tsx": 4,

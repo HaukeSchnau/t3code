@@ -164,6 +164,10 @@ A refresh keeps the redesign's file for these, so the next one need not port the
   - The pending handoff row in the timeline's footer.
   - Links on the thread names inside a notice (#62957): `TimelineWakeRow` opens them from its own
     button or list, so `splitThreadNames` is gone.
+  - Import rows that wrap on the welcome page: the redesign stacks label and path.
+  - The author beside a long checkout command (#66483): the redesign's meta line gives the author
+    room first.
+  - The bordered Stop button of dictation on mobile (#67700): the redesign's send pill draws its own.
 - A click on a filename includes it in a commit (#58558, #61034): the redesign's dialog always shows
   checkboxes, and the filename opens the file.
 - The scope sentence above settings pages, with "Showing access for" on Sharing & access (#64329): the
@@ -171,6 +175,20 @@ A refresh keeps the redesign's file for these, so the next one need not port the
 - The remove button in upstream's shared project list (`renderProjectAction` in
   `SettingsScopeNotice`): it sits on the rows of the redesign's `ProjectChooser` instead.
 - Hide terminal (#57530): terminals are tabs, so the button appears only in a popped-out thread.
+- Escape in the right panel's file search (#68136): panes don't close on Escape. `FilePreviewDialog`
+  has the fix.
+- Arrow keys in the right panel's launcher (#68530): `SurfaceLauncher` already moves focus with them
+  and skips unavailable rows.
+- A title editor reopened while its save runs (#68068): the redesign's can't be closed while it saves.
+- The caret measured once per keystroke (`preserveReadingPosition.ts`): the redesign waits for typing
+  to settle.
+- The Send-sized mic button (rest of #67700): `ComposerSpeechButton` turns secondary while recording.
+- `centerDetail` on "Thread moved": the redesign's divider has no such option.
+- A completed subagent notice hidden inside an open fold: the redesign always showed it there.
+- The terminal brought out from behind a maximized side panel (#68011, the `ChatView.tsx` part): side
+  chats get their shell command from `ThreadSurfaceTab.tsx`.
+- The `icon-pill` button size, the overlay of `live-tool-shine`, the amber draft row and the read-only
+  availability switch in source control: the redesign has none of these elements.
 - Codex compaction sizes: Maria's count accepts only a reading from the same turn, so upstream's
   second count from the latest usage stays out of `CodexAdapter.ts`.
 

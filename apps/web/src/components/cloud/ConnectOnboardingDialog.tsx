@@ -402,7 +402,9 @@ function PublishStep({
         ) : null}
       </div>
       {operationError ? (
-        <p className="text-meta text-destructive-foreground">{operationError}</p>
+        <p role="alert" className="text-meta text-destructive-foreground">
+          {operationError}
+        </p>
       ) : null}
       {tunnelLimit !== null ? (
         <OnboardingTunnelLimitAlert onOpenAccountPage={onOpenAccountPage} />

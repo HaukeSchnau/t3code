@@ -16,7 +16,8 @@ import { ThreadRouteView } from "../components/ThreadRouteView";
 import { launcherFocusTarget } from "../components/SurfaceLauncher";
 import { observeResize } from "../lib/observeResize";
 import { holdSurfaceFocusOrigin } from "../lib/workspaceFocus";
-import { SidebarInset } from "../components/ui/sidebar";
+import { useDeferredBackgroundInert } from "../components/chat/backgroundThread";
+import { SidebarInset, useCloseMobileSidebarOnOpen } from "../components/ui/sidebar";
 import { StatusDot } from "../components/ui/status-dot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useClientSettings, useScrollingWorkspacesEnabled } from "../hooks/useSettings";
@@ -960,6 +961,10 @@ export function LayoutSurfaceHost({
   // Kept current for the switch, which reads them between renders.
   const stagedRef = useRef(staged);
   const backgroundRef = useRef(background);
+  const inert = useDeferredBackgroundInert(background);
+  useCloseMobileSidebarOnOpen(
+    useLayoutStore((state) => selectFocusedTab(state.layout)?.content.kind === "surface"),
+  );
   const stageGapRef = useRef(stage.gap);
   const stripShown = !staged && !stacked && !narrow && maximizedTabId === null && !dragging;
   const stripShownRef = useRef(stripShown);
@@ -1681,7 +1686,7 @@ export function LayoutSurfaceHost({
       // last tab's pane was, so closing that tab changes nothing around it.
       variant={active && split ? "split" : "pane"}
       className="relative h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
+      inert={inert}
       ref={rootRef}
       data-strip-under-controls={active && split && !staged ? "" : undefined}
       data-split-panes={active && split ? "" : undefined}

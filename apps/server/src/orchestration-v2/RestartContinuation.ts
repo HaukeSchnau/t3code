@@ -8,11 +8,14 @@ import {
   ThreadAskId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
   type OrchestrationV2Run,
   isDelegatedAppThread,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isListedThreadLineage,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import { THREAD_ASK_LINE_MAX_LENGTH } from "@t3tools/contracts/threadAsks";
 import * as DateTime from "effect/DateTime";
@@ -20,6 +23,7 @@ import * as Effect from "effect/Effect";
 import type { ProjectionRecords, ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
@@ -189,12 +193,13 @@ const skipContinuation = (
   reason: string,
 ) => Effect.logInfo("orchestration-v2.restart-continuation.skipped", { ...ids, reason });
 
-/** Starts the turn that continues `source`; false when it did not start. */
+/** Starts the turn that continues `source`, or its cut `/compact` again; false when it did not start. */
 const dispatchContinuation = Effect.fn("RestartContinuation.dispatchContinuation")(function* (
   threadId: ThreadId,
   source: OrchestrationV2Run,
   text: string,
   summary: string,
+  compact?: OrchestrationV2ConversationMessage,
 ) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const ids = { threadId, sourceRunId: source.id };
@@ -204,18 +209,22 @@ const dispatchContinuation = Effect.fn("RestartContinuation.dispatchContinuation
       commandId: CommandId.make(`command:restart-continuation:${source.id}`),
       threadId,
       messageId: continuationMessageId(source.id),
-      text,
-      notification: {
-        source: { kind: "system" },
-        outcome: "updated",
-        summary,
-        detail: text,
-      },
+      text: compact?.text ?? text,
+      idleCompaction: compact && idleCompactionOf(compact),
+      notification: compact
+        ? undefined
+        : {
+            source: { kind: "system" },
+            outcome: "updated",
+            summary,
+            detail: text,
+          },
       attachments: [],
       modelSelection: source.modelSelection,
       dispatchMode: { type: "start_immediately" },
-      createdBy: "agent",
-      creationSource: "server",
+      createdBy: compact?.createdBy ?? "agent",
+      // An agent's source distinguishes manual and idle compactions.
+      creationSource: compact?.createdBy === "agent" ? compact.creationSource : "server",
       restartContinuationOfRunId: source.id,
     })
     .pipe(
@@ -379,6 +388,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     readonly threadId: ThreadId;
     readonly sourceRunId: RunId;
     readonly processLossCount?: number;
+    readonly unheldQueuedRunIds?: ReadonlyArray<RunId>;
     readonly cause?: BackgroundWorkLossCause | "run_failed";
   }) {
     const ids = { threadId: input.threadId, sourceRunId: input.sourceRunId };
@@ -409,12 +419,8 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       !isRestartContinuationSource(source, projection.providerTurns)
     )
       return yield* skipContinuation(ids, "source-ineligible");
-    const reason = restartContinuationBlockReason(
-      projection,
-      source,
-      yield* DateTime.now,
-      isRestartNoteSource(source, projection.providerTurns),
-    );
+    const settled = isRestartNoteSource(source, projection.providerTurns);
+    const reason = restartContinuationBlockReason(projection, source, yield* DateTime.now, settled);
     if (reason) return yield* skipContinuation(ids, reason);
     if (
       projection.runs.some(
@@ -439,8 +445,24 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
-    if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage))
+    const compact =
+      sourceMessage && isCompactionCommandMessage(sourceMessage) ? sourceMessage : undefined;
+    if (sourceMessage && isNativeMaintenanceCommand(sourceMessage) && (!compact || settled))
       return yield* skipContinuation(ids, "maintenance-command");
+    // With nothing waiting, this /compact only pays off while the cache it was sent to beat is warm.
+    if (
+      compact &&
+      idleCompactionOf(compact) === "beforeCacheExpires" &&
+      !projection.runs.some(
+        (run) => run.status === "queued" && input.unheldQueuedRunIds?.includes(run.id),
+      ) &&
+      !isPromptCacheWarm(
+        projection.providerTurns,
+        source.providerThreadId,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      )
+    )
+      return yield* skipContinuation(ids, "prompt-cache-expired");
     const note = restartContinuationNote(
       source,
       projection.runs,
@@ -464,6 +486,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         : note.settled
           ? "T3 Code restarted and stopped background work"
           : "T3 Code restarted and resumed this turn",
+      compact,
     );
   },
   // Declined child continuations still owe parent results; existing continuation runs settle them instead.

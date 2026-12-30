@@ -239,7 +239,9 @@ function ActiveSshPasswordPrompt({
               </p>
             ) : null}
             {responseError && !isExpired ? (
-              <p className="text-body text-destructive">{responseError}</p>
+              <p role="alert" className="text-body text-destructive">
+                {responseError}
+              </p>
             ) : null}
           </form>
         </DialogPanel>

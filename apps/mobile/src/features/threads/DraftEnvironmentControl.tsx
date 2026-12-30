@@ -1,7 +1,6 @@
 import { T, useGT, Var } from "gt-react-native";
 import { Pressable } from "react-native";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -12,21 +11,24 @@ export function DraftEnvironmentControl(props: {
   readonly label: string;
   /** Set while placement picks the machine, such as "Auto → dev-hauke". */
   readonly autoLabel: string | null;
-  readonly connectionState: EnvironmentConnectionPhase;
+  readonly connected: boolean;
+  /** False while the opened app connects, which is not worth a mark yet. */
+  readonly showsOffline: boolean;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
   readonly onChooseEnvironment: () => void;
 }) {
   const gt = useGT();
-  const disconnected = props.connectionState !== "connected";
   const label = props.autoLabel ?? props.label;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        disconnected
+        props.showsOffline
           ? gt`Choose environment, ${{ label }}, Offline`
-          : gt`Choose environment, ${{ label }}, Connected`
+          : props.connected
+            ? gt`Choose environment, ${{ label }}, Connected`
+            : undefined
       }
       disabled={props.disabled}
       onPress={props.onChooseEnvironment}
@@ -51,7 +53,7 @@ export function DraftEnvironmentControl(props: {
         )}
       </Text>
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
-      {disconnected ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
+      {props.showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
     </Pressable>
   );
 }
