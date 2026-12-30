@@ -34,6 +34,8 @@ production dependencies as independent derivations:
 2. Install and build only the `t3...` workspace dependency closure for `apps/server/dist/bin.mjs`.
 3. Use `pnpm deploy --prod --filter t3` to create an isolated production dependency tree.
 4. Rebuild only `node-pty` from source, then remove packaged prebuild directories for other platforms.
+   The deploy and the rebuild run in the build folder, and the result moves to `$out` before the removal: pnpm
+   stages a deploy in a folder beside its target, and macOS's build sandbox allows no folder beside `$out`.
 5. Assemble the three immutable outputs in a tiny wrapper derivation and add Node plus common runtime tools
    to `PATH`.
 
