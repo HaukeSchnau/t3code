@@ -329,8 +329,12 @@
               grep -q '^injectWorkspacePackages: true$' pnpm-workspace.yaml \
                 || printf '\ninjectWorkspacePackages: true\n' >> pnpm-workspace.yaml
               mkdir -p apps/server/dist
-              pnpm_config_ignore_scripts=true pnpm --offline --frozen-lockfile --filter t3 --prod deploy "$out"
-              npm_config_build_from_source=true pnpm --dir "$out" rebuild node-pty
+              # pnpm stages a deploy in a folder beside its target. Beside $out that is the store itself,
+              # which macOS's build sandbox keeps closed.
+              deploy="$NIX_BUILD_TOP/deploy"
+              pnpm_config_ignore_scripts=true pnpm --offline --frozen-lockfile --filter t3 --prod deploy "$deploy"
+              npm_config_build_from_source=true pnpm --dir "$deploy" rebuild node-pty
+              mv "$deploy" "$out"
               find "$out/node_modules" -type d -path "*/node-pty@*/node_modules/node-pty/prebuilds" -prune -exec rm -rf {} +
               find "$out/node_modules/.pnpm" -type f \
                 -path "*/node-pty@*/node_modules/node-pty/build/*" \
