@@ -1210,7 +1210,7 @@ it.effect("a one-time run whose worktree fetch cannot reach the remote is tried 
       ["config", "user.email", "schedule@example.test"],
       ["config", "user.name", "Schedule"],
       ["commit", "--allow-empty", "-m", "initial"],
-      ["remote", "add", "origin", "https://example.invalid/x.git"],
+      ["remote", "add", "origin", "http://127.0.0.1:9/x.git"],
       ["update-ref", "refs/remotes/origin/main", "HEAD"],
     ]) {
       yield* git.execute({ operation: "schedule-test", cwd: repo, args });

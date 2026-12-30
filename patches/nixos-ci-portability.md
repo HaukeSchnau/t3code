@@ -61,6 +61,9 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   and `apps/web/scripts/verify-built-boot.ts`: every Chromium they launch is `T3CODE_BROWSER_TEST_CHROMIUM` when it
   is set. `packages/shared/src/testing/providerEnv.ts` keeps that variable on its `KEPT_ENV` list,
   because the server test reads it after setup has scrubbed every other `T3CODE_*` variable.
+- `apps/server/src/scheduledTasks/ScheduledTaskService.test.ts`: the unreachable remote is a closed port
+  on `127.0.0.1` instead of `example.invalid`. Calder's jobs reach the internet through a proxy, whose
+  refusal reads differently from the lookup failure the test expects; the proxy skips `127.0.0.1`.
 - `apps/server/src/vcs/VcsProcess.ts`: Git subprocesses run with `LC_ALL=C`. Lock errors combine
   translated Git and libc messages, and transient-exit classification matches the English text.
 - `apps/server/src/project/AgentSessionScanner.ts`: the scanner resolves the real paths of `baseDir` and
