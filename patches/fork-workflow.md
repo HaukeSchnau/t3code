@@ -29,7 +29,7 @@ merge conflicts easier to reason about.
   081 as 100 to 108, 082 to 111 as 117 to 146, after fork 115 and 116, 112 to 125 as 149 to
   162, after fork 147 and 148, 126 as 164, after fork 163, 127 to 133 as 167 to 173, after
   fork 165 and 166, 134 to 149 as 176 to 191, after fork 174 and 175, 150 to 179 as 193 to
-  222, after fork 192, and 180 to 187 as 223 to 230; fork-only migrations such as 95, 99, 109 to 116, 147, 148, 163, 165, 166,
+  222, after fork 192, and 180 to 191 as 223 to 234; fork-only migrations such as 95, 99, 109 to 116, 147, 148, 163, 165, 166,
   174, 175 and 192 take the ids around them).
   Upstream's `LONG_MIGRATION_IDS`, `LATEST_DEADLINE_BREAKING_MIGRATION_ID` and the ids that start
   `migrationPrefetch` in `runMigrations` are upstream ids too; map each by name, and some source
@@ -59,21 +59,17 @@ merge conflicts easier to reason about.
   id to a different migration. The divergence warning in `runMigrations` compares the ledger with
   the running build's manifest, so it stays silent on a fork database unless an upstream build has
   touched it.
-- Vitest config lives in `vitest.config.ts` files, separate from the production `vite.config.ts`
-  files that Nix packaging builds with (see [Nix flake packaging](nix-flake-packaging.md)). The
-  root `vitest.config.ts` serves packages without their own, and their test scripts run
-  `vp test run --config ../../vitest.config.ts --dir .`. Upstream's scripts point at
-  `../../vite.config.ts`, so rewrite each new or changed upstream test script to the fork's form.
-  When upstream gives a package test config in its `vite.config.ts`, move it to that package's
-  `vitest.config.ts`. That includes the root `vite.config.ts` `test` block and its repo-root project
-  routing, which `vp test run <file>` from the root relies on; the root `vite.config.ts` keeps only
-  upstream's `run`, lint and fmt settings. `apps/desktop` and `packages/client-runtime` keep
-  upstream's `test` blocks, since neither config merges the root one. `evals`, `infra/relay` and
-  `packages/shared` have no `test` script: upstream runs their tests as a cached task in a small
-  `vite.config.ts`, whose command points at the fork's root `vitest.config.ts`, as
-  `scripts/lib/cached-tests.ts` does. `apps/mobile` keeps its `test` script, because the fork has no
-  `vite.config.ts` there. Tests import from `vite-plus/test`. The fork has no direct `vitest`
-  dependency or catalog entry.
+- The apps' Vitest config lives in `vitest.config.ts` files, separate from the production
+  `vite.config.ts` files that Nix packaging builds with (see
+  [Nix flake packaging](nix-flake-packaging.md)). When upstream changes the `test` block in the
+  `vite.config.ts` of the root, `apps/server`, `apps/web`, `apps/mobile` or `apps/mobile-nitro`,
+  move the change to the `vitest.config.ts` beside it. `apps/mobile` has no `vite.config.ts` in the
+  fork, so it keeps its `test` script. `apps/desktop` and `packages/client-runtime` keep upstream's
+  `test` blocks, since neither config merges the root one. Every other package takes upstream's
+  `vite.config.ts` as is: it re-exports `vite.package.config.ts`, which holds the shared test settings
+  and the cached `test` task. The root `vitest.config.ts` builds on that file too and adds the
+  repo-root project routing that `vp test run <file>` relies on. Fork-only packages do the same. Tests
+  import from `vite-plus/test`. The fork has no direct `vitest` dependency or catalog entry.
 - Package `typecheck` scripts stay upstream's `effect-tsgo tsrs --noEmit`, or upstream's
   `run.tasks.typecheck` in an app's `vite.config.ts`. A limit only Calder needs, such as
   the server's checker count, goes in `.calder/ci.ts` (see [Fast project QA](fast-project-qa.md)).

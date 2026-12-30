@@ -26,9 +26,9 @@ MacBook and the iPhone without a tap.
   day, so a browser the provider does not recognize silently does not bounce through it on every
   load; when that write fails, the fan-out does not start. The desktop renderer does not fan out.
 - Mobile runs the fan-out whenever the connected environments change, with a silent ephemeral sheet
-  per peer, and keeps tried peers in SecureStore for a day. **Settings → Environments → Linked from
-  … → Add to this device** signs in to one linked environment interactively, at an address that
-  answers as it.
+  per peer, and keeps tried peers in SecureStore for a day. **Add to this device** under a link in
+  **Settings → Environments → (machine) → Linked environments** signs in to one linked environment
+  interactively, at an address that answers as it.
 - The desktop and the phone sign in again to saved environments that rejected their credential
   (`apps/web/src/desktopSignInRecovery.ts`, `installSignInRecovery` in
   `apps/mobile/src/features/connection/oidcSignIn.ts`). Whenever an environment's connection fails,

@@ -49,7 +49,7 @@ export function EnvironmentModesSettings() {
   };
 
   return (
-    <View className="mt-5 gap-3">
+    <View className="gap-3">
       <SettingsSection title={gt({ context: "environment modes" })`Modes`}>
         {modes.map((mode) => {
           const memberCount = mode.environmentIds.filter((id) => catalog.entries.has(id)).length;

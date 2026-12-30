@@ -24,7 +24,9 @@ and every interrupted run (54) carried a Stop request.
 everything that acts on it: completed, stopped, recovering (usage limit, Codex overload), resumable,
 or needs you. A failure is resumable when its producer marks it retryable, or when it is a transport
 or unknown failure (process death, a dropped stream) that its producer did not mark not retryable,
-and its thread is not a delegated task. A run that already was T3's resume of a failed run needs
+and its thread is not a delegated task. A workspace that was never prepared is never resumable, also
+when Git calls the failure temporary (upstream #68037 marks those retryable for its scheduler): a
+resume would run in the project checkout. A run that already was T3's resume of a failed run needs
 you, also when that resume failed before the provider took it. An interrupted run without a Stop
 request needs you too. Force stop kills the process before it settles the run, so both of its paths
 (the settle, and the interrupt when no provider turn exists yet) record the Stop on a run the killed

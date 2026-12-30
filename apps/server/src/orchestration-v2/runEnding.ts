@@ -1,6 +1,7 @@
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
@@ -77,6 +78,8 @@ export interface RunEndingFacts {
  * turn are the turn's own.
  */
 function notTheTurnsFault(failure: OrchestrationV2ProviderFailure): boolean {
+  // Without its workspace a resume would run in the project checkout, so only a retry prepares it.
+  if (failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) return false;
   if (failure.retryable !== null) return failure.retryable;
   return failure.class === "transport_error" || failure.class === "unknown";
 }

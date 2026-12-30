@@ -299,6 +299,9 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
       },
     ),
 
+    // Marks a start whose capture hit the size limit. jj captures have none.
+    markCheckpointScope: () => Effect.void,
+
     hasCheckpointRef: Effect.fn("JjVcsDriver.checkpoints.hasCheckpointRef")(function* (input) {
       const marker = yield* requireRoot("JjVcsDriver.checkpoints.hasCheckpointRef", input.cwd);
       return (yield* resolveCheckpoint(marker.root, input.checkpointRef)) !== null;

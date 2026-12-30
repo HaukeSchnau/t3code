@@ -63,10 +63,8 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   because the server test reads it after setup has scrubbed every other `T3CODE_*` variable.
 - `apps/server/src/vcs/VcsProcess.ts`: Git subprocesses run with `LC_ALL=C`. Lock errors combine
   translated Git and libc messages, and transient-exit classification matches the English text.
-- `apps/server/src/entrypoint.ts`: `isEntrypoint` resolves both the module path and `argv[1]`, because
-  sandboxed runners can expose one directory through two mount aliases.
 - `apps/server/src/project/AgentSessionScanner.ts`: the scanner resolves the real paths of `baseDir` and
-  `worktreesDir` for the same reason, so a T3 home reached through an alias still matches the
+  `worktreesDir`, because sandboxed runners can expose one directory through two mount aliases, so a T3 home reached through an alias still matches the
   session paths it filters out.
 - `scripts/notify-discord-release.test.ts`: the shells that run the release workflow's Discord steps get
   PATH. Their environment replaces the inherited one, and without PATH Node looks for `bash` only in `/bin`

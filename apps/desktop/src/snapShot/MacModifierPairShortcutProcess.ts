@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-timers -- The child-process ready deadline runs at a callback boundary outside any Effect fiber.
 // oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the native modifier-key watcher with Node.
 
 import * as NodeChildProcess from "node:child_process";
@@ -6,6 +7,7 @@ import type { SnapShotModifier } from "@t3tools/contracts/settings";
 
 import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 import watcherScript from "./modifierPair.jxa.js?raw";
+import { SHORTCUT_HELPER_READY_TIMEOUT_MS } from "./snapShot.ts";
 
 const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number, number]> = {
   shift: [0x2, 0x4],
@@ -35,6 +37,7 @@ export function startMacModifierPairShortcutProcess(
     const stop = () => {
       if (stopped) return;
       stopped = true;
+      clearTimeout(readyTimeout);
       watcher.kill();
     };
     const fail = (error: Error) => {
@@ -48,6 +51,10 @@ export function startMacModifierPairShortcutProcess(
       stop();
       reject(error);
     };
+    const readyTimeout = setTimeout(
+      () => fail(new Error("Snapshot shortcut helper did not become ready in time")),
+      SHORTCUT_HELPER_READY_TIMEOUT_MS,
+    );
 
     watcher.stderr?.on("data", (chunk: Buffer) => {
       buffered += chunk.toString();
@@ -57,6 +64,7 @@ export function startMacModifierPairShortcutProcess(
         const message = line.trim();
         if (message === "ready" && !settled) {
           settled = true;
+          clearTimeout(readyTimeout);
           resolve(stop);
           continue;
         }

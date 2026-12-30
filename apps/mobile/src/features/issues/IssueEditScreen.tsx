@@ -54,7 +54,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
       return;
     }
     refreshIssueLists(target.environmentId);
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
   const maxLength = isTitle ? 1024 : 65536;
   const dictation = useFieldDictation({

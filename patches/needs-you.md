@@ -439,7 +439,11 @@ declare what they need, and nothing reads their messages for questions.
   you" on, a finished turn makes no sound and no system notification; toasts are their own setting.
   On macOS a system notification stays on screen when the window gains focus and closes once its
   thread opens, since withdrawing one before Notification Center delivered it leaves an empty
-  banner. When the browser refuses a system
+  banner. The Windows desktop app shows native notifications from its main process
+  (`desktopBridge.threadNotifications`), which survive a page reload and return under the same tag;
+  the page then closes those whose thread is gone, archived or filtered out, whose need ended, or
+  whose finished turn was read. One it cannot deliver falls back to a browser notification.
+  When the browser refuses a system
   notification it allows, a focused tab uses its other channels. It claims the subject once it
   presented it, so one whose system notification the browser refused stays for another tab. A tab that
   cannot present it tries again when it gains focus. A subject whose thread the tab has not loaded
@@ -451,7 +455,13 @@ declare what they need, and nothing reads their messages for questions.
   of the same subject, such as its resolution, replaced, also when a later snapshot no longer
   lists the subject. A waiting subject that a snapshot no longer lists, such as an ask answered
   and cancelled in one go, presents nothing. Before presenting, a tab checks its own view of the thread (archived, snoozed,
-  hidden by a tag filter; a failure after the snooze began still presents). A superseded completion
+  hidden by a tag filter; a failure after the snooze began still presents), and the sidebar's project
+  and environment filters: an environment hidden in the sidebar presents nothing, its digest
+  included, though the count still covers it. A run that ended on tool calls the provider blocked
+  (`latestRunPermissionDenied`) presents as "Input needed" instead of a finished turn until the
+  thread is opened, also when only needs notify; the server sends it as a completion that
+  no background work or monitor holds back.
+  A superseded completion
   is never presented: a browser catching up presents only its open ask, with a sound, or nothing
   when the ask ended. A browser that never watched an environment treats what it finds there as
   history.
@@ -1047,7 +1057,8 @@ dismiss paths.
   the tab's thread shows it open, a failure on a snoozed
   thread, resolved subjects, also when the resolution, the thread's load and a snapshot without
   the subject queue behind the claims, a waiting subject a snapshot leaves out, archive and
-  unarchive, the digest in one tab, a reminder and an alert the browser refused left to a tab
+  unarchive, an environment hidden in the sidebar, a run that ended on blocked tool calls, native
+  Windows notifications (a click, a page reload, a failed delivery), the digest in one tab, a reminder and an alert the browser refused left to a tab
   that can present them, or shown as a toast in a focused one), `LocalAgentAwareness.test.ts`
   (rows never alert, a push token that changed while a Live Activity registered, a refused end sent
   again, one alert per device and what became of it, an alert decided only once it

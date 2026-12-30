@@ -32,12 +32,8 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useNowMinuteMs } from "../../lib/clock";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import {
-  useLiveThreadLinkLabels,
-  useProject,
-  useProjects,
-  useThreadShell,
-} from "../../state/entities";
+import { useProject, useProjects, useThreadShell } from "../../state/entities";
+import { useLiveThreadLinkLabels } from "../threads/useLiveThreadLinkLabels";
 import { allFollowUpsAtom, followUpEnvironment, openFollowUpsAtom } from "../../state/follow-ups";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
