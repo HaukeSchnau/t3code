@@ -45,12 +45,16 @@ export const antigravitySharesProcess = (input: {
   readonly version: string | null;
   readonly environment: NodeJS.ProcessEnv;
   readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
+  /** Fork (patches/separate-project-environments.md): the thread runs in a project's own environment. */
+  readonly separateProject: boolean;
 }) => {
   const parsed = parseAntigravityVersion(input.version);
   const setting = input.environment.T3CODE_ANTIGRAVITY_SHARED_PROCESS?.trim().toLowerCase();
   return (
     !SWITCHED_OFF.includes(setting ?? "") &&
     input.platform !== "win32" &&
+    // agent-exec places a process in its project's environment when it starts.
+    !input.separateProject &&
     // Its credentials once stopped working an hour after sign-in. Idle release hides that
     // in a process of one thread, but not in a shared one, and nobody has tried it there yet.
     input.authMethod !== "agent-platform" &&

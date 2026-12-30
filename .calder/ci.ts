@@ -193,7 +193,7 @@ const githubScripts = Task.make("github-scripts", {
   ),
 }).pipe(Step.timeout("10 minutes"));
 
-/** The root Vitest config's setup files, which most packages' suites run with. */
+/** The setup files in vite.package.config.ts, which most packages' suites run with. */
 const setupFiles = [
   "packages/shared/src/testing/longTempDir.ts",
   "packages/shared/src/testing/providerEnv.ts",
@@ -205,8 +205,8 @@ const workers = ["--maxWorkers", "3"];
 
 /**
  * A package's Vitest suite runs file by file: a test file runs again only when it, what it imports
- * or the suite's `inputs` changed. `inputs` are Vitest configs and setup files. The root config is
- * listed as a file, since following its imports would pull in all of apps/web/src through the `~`
+ * or the suite's `inputs` changed. `inputs` are Vitest configs and setup files. The shared configs are
+ * listed as files, since following their imports would pull in all of apps/web/src through the `~`
  * alias. `args` repeat the flags of the package's test script.
  */
 const suite = { shell, setup: install, vitest: ["vp", "test"], aliases };
@@ -217,7 +217,7 @@ const testServer = Vitest.files({
   dir: "apps/server",
   tests: ["**/*.test.ts", "**/*.story.ts"],
   inputs: Files.union(
-    Files.of("vitest.config.ts", "apps/server/vitest.config.ts"),
+    Files.of("vite.package.config.ts", "apps/server/vitest.config.ts"),
     Files.imports([
       ...setupFiles,
       "packages/shared/src/testing/isolatedTestFiles.ts",
@@ -316,8 +316,11 @@ const testShared = Vitest.files({
   name: "test-shared",
   dir: "packages/shared",
   tests: ["src/**/*.test.ts"],
-  inputs: Files.union(Files.of("vitest.config.ts"), Files.imports(setupFiles)),
-  args: ["--config", "../../vitest.config.ts", "--dir", ".", ...workers],
+  inputs: Files.union(
+    Files.of("vite.package.config.ts", "packages/shared/vite.config.ts"),
+    Files.imports(setupFiles),
+  ),
+  args: workers,
 }).pipe(Step.timeout("20 minutes"));
 
 /** Vite+ `--filter` arguments that select the packages in `dirs`. */
@@ -362,7 +365,7 @@ const packageSuites = (name: string, dirs: ReadonlyArray<string>) =>
     shell,
     setup: install,
     inputs: Files.union(
-      Files.of("vitest.config.ts", ...dirs),
+      Files.of("vite.package.config.ts", ...dirs),
       Files.imports([...dirs.map((dir) => `${dir}/**/*.test.ts`), ...setupFiles], { aliases }),
     ),
     // No `--cache`: the task-cache tests start their own `vp run`, which fails under a caching one.
@@ -377,6 +380,7 @@ const testPackages = packageSuites("test-packages", [
   "packages/ssh",
   "packages/tailscale",
   "infra/relay",
+  "infra/status",
   "infra/task-cache",
   "oxlint-plugin-t3code",
 ]);

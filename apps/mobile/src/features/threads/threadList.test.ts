@@ -266,6 +266,25 @@ describe("resolveThreadListStatus", () => {
     expect(resolveThreadListRowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
   });
 
+  it("shows a run that ended on blocked tool calls as needing the user until opened", () => {
+    const blocked = presentThreadShell(
+      environmentId,
+      decodeThreadShell(
+        makeRawThreadShell({
+          status: "completed",
+          latestRunId: RunId.make("blocked-run"),
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-06-02T00:00:00.000Z"),
+          latestRunPermissionDenied: true,
+        }),
+      ),
+    );
+
+    expect(resolveThreadListRowStatus({ ...blocked, lastVisitedAt: null })).toBe("action");
+    expect(
+      resolveThreadListRowStatus({ ...blocked, lastVisitedAt: "2026-06-02T01:00:00.000Z" }),
+    ).toBe("ready");
+  });
+
   it("shows a waiting guest message as Request, after the agent's own requests", () => {
     const thread = presentThreadShell(
       environmentId,

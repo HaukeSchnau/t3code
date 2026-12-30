@@ -25,6 +25,7 @@ import {
   makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
+import { antigravitySharesProcess } from "./AntigravityConfig.ts";
 import { separateProjectAcpSpawn } from "../../project/ProjectExecution.ts";
 
 const modelConfig = {
@@ -70,6 +71,20 @@ describe("antigravityServesT3Code", () => {
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
   });
+});
+
+it("never shares a process with a thread in a project's own environment", () => {
+  const shares = (separateProject: boolean) =>
+    antigravitySharesProcess({
+      platform: "linux",
+      authMethod: "oauth-personal",
+      version: "1.6.1",
+      environment: {},
+      mcpServers: [],
+      separateProject,
+    });
+  expect(shares(false)).toBe(true);
+  expect(shares(true)).toBe(false);
 });
 
 describe("antigravityAuthMethodId", () => {

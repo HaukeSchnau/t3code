@@ -30,6 +30,8 @@ child inherits. It drops `NODE_ENV` and every `T3CODE_*` name except these:
   exception, as before: its instances share one worker, which gets no instance variables. That worker
   (`CursorAgentSdkProcessRunner.ts`), terminals (`terminal/Manager.ts`) and watch commands
   (`watches/WatchRuntime.ts`) build their environment themselves and call the function directly.
+- `T3CODE_ANTIGRAVITY_SHARED_PROCESS=0` works only in the provider's own variables, as the user docs
+  say. Set on the server, it doesn't reach the driver.
 - T3 sets `T3CODE_THREAD_ID` and the agent scope's variables per session, after this step.
 - Dropped names stay in the result as `undefined`, because a spawn with `extendEnv` copies every
   missing name back from `process.env`.

@@ -5441,6 +5441,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const findHistoryPages = useRef({ key: null as string | null, pages: 0 });
   const historyControls = props.historyControls;
   const toolCallVisibility = props.toolCallVisibility ?? "showAll";
+  const foldBackgroundUpdates = props.foldBackgroundUpdates ?? false;
+  const hasSubagents = props.onOpenAgents !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages history into the native list until a find answer is loaded, then reveals it
   useEffect(() => {
     if (find === null || findMatchKey === null || revealedFindMatchKey.current === findMatchKey) {
@@ -5453,7 +5455,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       runlessWorkActive: props.runlessWorkActive ?? false,
       expandedRunIds: expandedTurnIds,
       expandedWorkGroupIds: userExpandedWorkGroupIds,
-      display: { toolCallVisibility, revealedMessageId },
+      display: { toolCallVisibility, foldBackgroundUpdates, hasSubagents, revealedMessageId },
       match: find.match,
     });
     if (reveal === null) {
@@ -5492,6 +5494,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     expandedTurnIds,
     find,
     findMatchKey,
+    foldBackgroundUpdates,
+    hasSubagents,
     historyControls,
     props.activeWorkStartedAt,
     props.feed,

@@ -910,14 +910,13 @@ export const AntigravityDriver: ProviderDriver<
       );
       const shared =
         options?.shareProcess === true &&
-        // agent-exec places a process in its project's environment when it starts.
-        separateProject === undefined &&
         antigravitySharesProcess({
           platform: hostPlatform,
           authMethod: auth.authMethod,
           version: executable.version,
           environment: processEnvironment,
           mcpServers,
+          separateProject: separateProject !== undefined,
         })
           ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
           : undefined;

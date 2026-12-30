@@ -3705,6 +3705,7 @@ it.live("a desktop tab's first snapshot lists what its page logged and requested
       const desktop = yield* Effect.acquireRelease(
         Effect.promise(() =>
           chromium.launchPersistentContext(profile, {
+            ...testChromiumLaunch,
             headless: true,
             args: ["--remote-debugging-port=0"],
           }),

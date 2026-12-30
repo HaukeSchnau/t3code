@@ -181,6 +181,19 @@ it("merges days changed elsewhere into an open form unless its days were edited"
   expect(days({ ...opened, weekdays: new Set([1, 3]) })).toEqual(new Set([1, 3]));
 });
 
+it("keeps a workspace type changed elsewhere when the open form saves another edit", () => {
+  const at = (type: "worktree" | "workspace"): ScheduledTask => ({
+    ...legacyTask,
+    workspaceStrategy: { type, baseRef: "main", startFromOrigin: true },
+  });
+  const opened = taskToDraft(at("worktree"));
+  const { draft } = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, title: "Renamed" } },
+    at("workspace"),
+  );
+  expect(workspaceStrategyFromDraft(draft).type).toBe("workspace");
+});
+
 describe("one-time scheduled tasks", () => {
   afterEach(() => vi.unstubAllEnvs());
 

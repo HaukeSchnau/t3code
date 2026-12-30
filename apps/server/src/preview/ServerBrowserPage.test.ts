@@ -831,7 +831,7 @@ it("earlier requests leave out recorded ones and name each failure", async () =>
   });
   const slow = Promise.withResolvers<() => void>();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ ...launchOptions, headless: true });
   try {
     const { port } = server.address() as NodeNet.AddressInfo;
     const [origin, other] = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];

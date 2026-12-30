@@ -306,7 +306,7 @@ echo 'v1.2.4-nightly.20261226.1'
       const env = {
         HOME: root,
         T3CODE_VERSION: "",
-        PATH: `${tools}:/usr/bin:/bin`,
+        PATH: `${tools}:${await hostToolsWithoutT3(root)}`,
         FORCE_COLOR: "1",
         NO_COLOR: "",
       };
