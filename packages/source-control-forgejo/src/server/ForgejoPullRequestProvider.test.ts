@@ -79,6 +79,7 @@ const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
   timeline: ReadonlyArray<{ type: string } | null> = [],
+  pullFields: object = {},
   headParents: ReadonlyArray<string> = [],
 ) =>
   ForgejoPullRequestProvider.make.pipe(
@@ -123,6 +124,7 @@ const fastForwardOnlyProvider = (
                 closed_at: null,
                 merged_at: null,
                 labels: [],
+                ...pullFields,
               });
             case "repos/maria/project/branches/main":
               return reply({});
@@ -152,6 +154,24 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
       (method) => detail.mergeCapabilities[method],
     );
     assert.deepStrictEqual(allowed, ["fast-forward"]);
+  }),
+);
+
+it.effect("lists teams asked to review alongside people", () =>
+  Effect.gen(function* () {
+    const provider = yield* fastForwardOnlyProvider([], fastForwardOnlySettings, [], {
+      requested_reviewers: [{ login: "sam" }],
+      requested_reviewers_teams: [
+        null,
+        { name: "Docs", organization: { username: "acme" } },
+        { name: "Infra" },
+      ],
+    });
+    const detail = yield* provider.getChangeRequest(fastForwardOnly);
+    assert.deepStrictEqual(
+      detail.reviewers.map((reviewer) => reviewer.login),
+      ["sam", "acme/Docs", "Infra"],
+    );
   }),
 );
 
@@ -211,6 +231,7 @@ it.effect("names the head a merge queue brought the base into, not one the viewe
         [],
         {},
         [{ type: "pull_push", user: { login } } as never],
+        {},
         parents,
       ).pipe(
         Effect.flatMap((provider) => provider.getChangeRequest(fastForwardOnly)),

@@ -13,7 +13,7 @@ import {
   type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { GitCommandError } from "@t3tools/contracts/git";
+import { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Actor,
@@ -173,7 +173,7 @@ export interface ThreadLaunchInput {
    * Completed when the launch's background workspace preparation ends: fails with its error or
    * its cancellation, and succeeds at once when nothing is left to prepare.
    */
-  readonly preparation?: Deferred.Deferred<void, string>;
+  readonly preparation?: Deferred.Deferred<void, WorkspacePreparationFailure>;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
@@ -377,6 +377,28 @@ export class ThreadLaunchService extends Context.Service<
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
+const isGitCommandError = Schema.is(GitCommandError);
+
+export interface WorkspacePreparationFailure {
+  readonly message: string;
+  /** Preparing again can work, as after a fetch that could not reach the remote. */
+  readonly retryable: boolean;
+}
+
+const PREPARATION_CANCELLED: WorkspacePreparationFailure = {
+  message: "Worktree setup cancelled.",
+  retryable: false,
+};
+
+/** Whether the Git driver marked the failure behind a preparation as temporary. */
+function isRetryableGitFailure(error: unknown): boolean {
+  for (let cause = error, depth = 0; depth < 4; depth++) {
+    if (isGitCommandError(cause)) return cause.retryable === true;
+    if (typeof cause !== "object" || cause === null || !("cause" in cause)) return false;
+    cause = cause.cause;
+  }
+  return false;
+}
 
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
@@ -1595,7 +1617,7 @@ const make = Effect.gen(function* () {
         cause,
         message: failureDetail(cause),
         class: "validation_error",
-        retryable: false,
+        retryable: isRetryableGitFailure(cause),
       }),
     });
     const runIsPreparing = threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] }).pipe(
@@ -1736,7 +1758,7 @@ const make = Effect.gen(function* () {
         if (waitingSince !== null) yield* endWait;
         // The run is terminal, so skip prepared-run.fail; the Deferred keeps this first result.
         if (input.preparation !== undefined) {
-          yield* Deferred.fail(input.preparation, "Worktree setup cancelled.");
+          yield* Deferred.fail(input.preparation, PREPARATION_CANCELLED);
         }
         return;
       }
@@ -1792,8 +1814,11 @@ const make = Effect.gen(function* () {
             : Deferred.fail(
                 input.preparation,
                 Cause.hasInterruptsOnly(exit.cause)
-                  ? "Worktree setup cancelled."
-                  : failureDetail(Cause.squash(exit.cause)),
+                  ? PREPARATION_CANCELLED
+                  : {
+                      message: failureDetail(Cause.squash(exit.cause)),
+                      retryable: isRetryableGitFailure(Cause.squash(exit.cause)),
+                    },
               ),
       ),
       Effect.ignoreCause,
@@ -2186,7 +2211,7 @@ const make = Effect.gen(function* () {
       runStatus ??= projection.runs.find((run) => run.id === runId)?.status;
       yield* !messageWasAlreadyAccepted &&
       (runStatus === "interrupted" || runStatus === "cancelled")
-        ? Deferred.fail(input.preparation, "Worktree setup cancelled.")
+        ? Deferred.fail(input.preparation, PREPARATION_CANCELLED)
         : Deferred.succeed(input.preparation, undefined);
     }
     return {

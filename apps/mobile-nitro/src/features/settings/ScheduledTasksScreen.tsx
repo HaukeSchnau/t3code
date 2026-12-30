@@ -16,6 +16,7 @@ import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -770,12 +771,15 @@ function ScheduledTaskEditor(props: {
       { reportFailure: false },
     );
     setSaving(false);
+    submissionPending.current = false;
     if (result._tag === "Failure") {
-      submissionPending.current = false;
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
+    // A covered editor now edits the task it created, so saving again does not create another.
+    else if (task === null)
+      navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
   };
 
   const setPrompt = (prompt: string) => updateDraft((current) => ({ ...current, prompt }));
@@ -847,7 +851,7 @@ function ScheduledTaskEditor(props: {
           <ValueRow
             label={m(msg("Runs on"))}
             value={environmentLabel}
-            chevron="down"
+            chevron="menu"
             disabled={task !== null || saving || !canMoveDraft}
             menu={
               task !== null || !canMoveDraft ? undefined : (
@@ -896,7 +900,7 @@ function ScheduledTaskEditor(props: {
             selectedProject?.title ??
             (projects.length > 0 ? m(msg("Choose project")) : m(msg("No projects available")))
           }
-          chevron="down"
+          chevron="menu"
           disabled={disabled || projects.length === 0}
           menu={
             projects.length === 0 ? undefined : (
@@ -969,7 +973,7 @@ function ScheduledTaskEditor(props: {
         <ValueRow
           label={m(msg("Permissions"))}
           value={m(runtimeModeLabel)}
-          chevron="down"
+          chevron="menu"
           disabled={disabled || allowedRuntimeModes.length <= 1}
           menu={
             <MenuOverlay
@@ -994,7 +998,7 @@ function ScheduledTaskEditor(props: {
               key="thread-mode"
               label={m(msg("Runs go to"))}
               value={m(THREAD_MODE_LABELS[draft.threadMode])}
-              chevron="down"
+              chevron="menu"
               disabled={disabled}
               menu={
                 <MenuOverlay
@@ -1026,7 +1030,7 @@ function ScheduledTaskEditor(props: {
               key="send-mode"
               label={deliveryLabel}
               value={deliveryMode}
-              chevron="down"
+              chevron="menu"
               disabled={disabled}
               menu={
                 <MenuOverlay
@@ -1068,7 +1072,7 @@ function ScheduledTaskEditor(props: {
                 ? m(msg("Project checkout"))
                 : m(msg("Specific checkout"))
           }
-          chevron="down"
+          chevron="menu"
           disabled={disabled}
           menu={
             <MenuOverlay
@@ -1350,8 +1354,7 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-              placeholder='test -n "$(git status --porcelain)"'
+              placeholder={scheduledTaskGateScriptExample(config.environment.platform.os)}
               defaultValue={draft.gateScript}
               disabled={disabled}
               onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
@@ -1545,7 +1548,7 @@ function WebhookFilterRows(props: {
           <ValueRow
             label={m(msg({ context: "noun, the comparison a webhook filter applies" })`Test`)}
             value={m(WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? "")}
-            chevron="down"
+            chevron="menu"
             disabled={props.disabled}
             menu={
               <MenuOverlay

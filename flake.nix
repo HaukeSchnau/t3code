@@ -72,9 +72,9 @@
           pkgs,
           preferLocalWebBuild ? false,
           pnpmDepsHashes ? {
-            web = "sha256-nOVKbKHXdft1rSI9wUF4YqkmWC7+LezLcPjJKIYDrMo=";
-            server = "sha256-YchjgT1OY4wzknZn6hDMW8y1S9fswpy8urLNkm0k5co=";
-            runtime = "sha256-YchjgT1OY4wzknZn6hDMW8y1S9fswpy8urLNkm0k5co=";
+            web = "sha256-3qoxU7Bi6TL7nT5v4ULlmXQ5TIR5MGJw+KvbUDbdCxA=";
+            server = "sha256-EJ3nffbS6iCCcF0XlB36nS2bT0wGSbIHVbdFBUcvPq0=";
+            runtime = "sha256-EJ3nffbS6iCCcF0XlB36nS2bT0wGSbIHVbdFBUcvPq0=";
           },
         }:
         let

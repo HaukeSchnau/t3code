@@ -52,6 +52,7 @@ import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { useSettingsSubsection } from "./settingsSearch";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
   newSimlockDeviceHost,
@@ -171,6 +172,7 @@ export function DeviceSourcesSettings(props: {
   readonly supportsEas: boolean;
   readonly supportsSimlock: boolean;
 }) {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const m = useMessages();
   const { scope, environments, connectedEnvironments, environment: primary } = useSettingsScope();
@@ -646,7 +648,7 @@ export function DeviceSourcesSettings(props: {
   );
 
   return (
-    <SettingsSection id="device-sources" title={gt`Device sources`} headerAction={addMenu}>
+    <SettingsSection {...subsection("device-sources")} headerAction={addMenu}>
       {projectScope ? (
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
           <T>Environment-wide setting. Select All projects to change it.</T>

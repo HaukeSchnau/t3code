@@ -101,6 +101,8 @@ it("puts failures the turn caused, and a second failure, in Needs you", () => {
     failure("provider_error", { code: "cyberPolicy" }),
     failure("permission_error"),
     failure("validation_error", { code: "workspace_preparation_failed" }),
+    // Git called this one temporary, but a resume would run in the project checkout.
+    failure("validation_error", { code: "workspace_preparation_failed", retryable: true }),
     // Their producers say another start fails the same way.
     failure("unknown", { message: "This thread's request is too large", retryable: false }),
     failure("transport_error", { code: "claude_request_unanswered", retryable: false }),

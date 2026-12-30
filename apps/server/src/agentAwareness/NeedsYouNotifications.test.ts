@@ -55,7 +55,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as LocalAgentAwareness from "./LocalAgentAwareness.ts";
 import * as NeedsYouLedger from "./NeedsYouLedger.ts";
 import * as NeedsYouNotifications from "./NeedsYouNotifications.ts";
-import { needsYouThreads, shellNeed } from "./needsYouRules.ts";
+import { needsYouThreads, shellNeed, subjectVerdict } from "./needsYouRules.ts";
 
 const environmentId = EnvironmentId.make("environment");
 const instanceId = ProviderInstanceId.make("codex");
@@ -595,6 +595,43 @@ describe("needs-you rules", () => {
       assert.equal(shellNeed(shell({ ...open, ...hidden })), null);
       assert.deepEqual(needsYouThreads([shell({ ...open, ...hidden })], local(17)), []);
     }
+  });
+
+  it("background work holds a finished run's alert, but not that of a run the provider blocked", () => {
+    const threadId = ThreadId.make("t");
+    const at = local(17);
+    const shell = threadShellFromProjection(
+      emptyProjection({
+        id: EventId.make("event"),
+        type: "thread.created",
+        threadId,
+        occurredAt: utc(at),
+        payload: appThread("t", {}),
+      }),
+    );
+    const verdict = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+      subjectVerdict(
+        {
+          id: "run:r",
+          source: "run",
+          kind: "completed",
+          threadId,
+          sourceThreadId: threadId,
+          at,
+        },
+        {
+          shell: { ...shell, pendingBackgroundTasks: [watch], ...overrides },
+          needOpen: true,
+          childWaits: false,
+          superseded: false,
+        },
+        at,
+      );
+    assert.equal(verdict({}), "hold");
+    const blocked = { latestRunPermissionDenied: true };
+    assert.equal(verdict({ ...blocked, latestRunId: RunId.make("r") }), "alert");
+    // Another run's block frees nothing.
+    assert.equal(verdict({ ...blocked, latestRunId: RunId.make("later") }), "hold");
   });
 
   it("follows every event that can change a need or free a held completion", () => {

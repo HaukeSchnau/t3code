@@ -211,6 +211,7 @@ export function fromRunner(
         previousTitle: input.previousTitle,
         automaticRefresh: input.automaticRefresh,
         forkSource: input.forkSource,
+        referencedThreadTitles: input.referencedThreadTitles,
         linkedContext: input.linkedContext,
         attachments: input.attachments,
         instructions: input.instructions,

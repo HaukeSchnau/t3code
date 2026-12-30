@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
@@ -37,77 +38,82 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
 }
 
 // Untraced: a span that lasts the whole process would parent everything the server does.
-const runServerCommand = Effect.fnUntraced(function* (
-  flags: CliServerFlags,
-  options?: {
-    readonly startupPresentation?: ServerConfig.StartupPresentation;
-    readonly forceAutoBootstrapProjectFromCwd?: boolean;
-    readonly rejectRunningServer?: boolean;
-  },
-) {
-  // First: a supervisor can also stop the server while it is still starting.
-  yield* markServerRunning;
-  const platform = yield* HostProcess.Platform;
-  // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
-  // the application later, while the login shell runs. Windows has no login shell to wait for, and
-  // loading modules beside its registry PATH read can use up that read's timeout.
-  const [DatabaseMaintenance, ServerSettings, ManagedPolicy, ServerOwnership] =
-    yield* Effect.promise(() =>
-      Promise.all([
-        import("../persistence/DatabaseMaintenance.ts"),
-        import("../serverSettings.ts"),
-        import("../policy/ManagedPolicy.ts"),
-        import("../serverOwnership.ts"),
-        platform === "win32" ? import("../server.ts") : undefined,
-      ]),
+const runServerCommand = Effect.fnUntraced(
+  function* (
+    flags: CliServerFlags,
+    options?: {
+      readonly startupPresentation?: ServerConfig.StartupPresentation;
+      readonly forceAutoBootstrapProjectFromCwd?: boolean;
+      readonly rejectRunningServer?: boolean;
+    },
+  ) {
+    // First: a supervisor can also stop the server while it is still starting.
+    yield* markServerRunning;
+    const platform = yield* HostProcess.Platform;
+    // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
+    // the application later, while the login shell runs. Windows has no login shell to wait for, and
+    // loading modules beside its registry PATH read can use up that read's timeout.
+    const [DatabaseMaintenance, ServerSettings, ManagedPolicy, ServerOwnership] =
+      yield* Effect.promise(() =>
+        Promise.all([
+          import("../persistence/DatabaseMaintenance.ts"),
+          import("../serverSettings.ts"),
+          import("../policy/ManagedPolicy.ts"),
+          import("../serverOwnership.ts"),
+          platform === "win32" ? import("../server.ts") : undefined,
+        ]),
+      );
+    const logLevel = yield* GlobalFlag.LogLevel;
+    const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
+    const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+    // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
+    if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
+      return yield* new CliError.UserError({
+        cause:
+          "Project paths cannot end in whitespace. Rename the folder or start T3 Code from another directory.",
+      });
+    }
+    // VACUUM needs the database to itself, so it runs before the server opens it. The server lock,
+    // which t3 doctor also holds, keeps another server or doctor from repairing alongside it.
+    const reclaimOnStart = ServerSettings.readServerSettingsFromDisk.pipe(
+      Effect.flatMap((settings) =>
+        settings.storageCleanup.reclaimDatabaseOnStart
+          ? ServerOwnership.holdServerOwnershipLock(config.serverRuntimeStatePath).pipe(
+              Effect.andThen(DatabaseMaintenance.runStartReclaim(config.dbPath)),
+              Effect.scoped,
+            )
+          : Effect.void,
+      ),
+      Effect.provide(
+        Layer.mergeAll(
+          DatabaseMaintenance.layer,
+          ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config))),
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Database space reclamation failed", { cause }),
+      ),
     );
-  const logLevel = yield* GlobalFlag.LogLevel;
-  const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
-  // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
-  if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
-    return yield* new CliError.UserError({
-      cause:
-        "Project paths cannot end in whitespace. Rename the folder or start T3 Code from another directory.",
-    });
-  }
-  // VACUUM needs the database to itself, so it runs before the server opens it. The server lock,
-  // which t3 doctor also holds, keeps another server or doctor from repairing alongside it.
-  const reclaimOnStart = ServerSettings.readServerSettingsFromDisk.pipe(
-    Effect.flatMap((settings) =>
-      settings.storageCleanup.reclaimDatabaseOnStart
-        ? ServerOwnership.holdServerOwnershipLock(config.serverRuntimeStatePath).pipe(
-            Effect.andThen(DatabaseMaintenance.runStartReclaim(config.dbPath)),
-            Effect.scoped,
-          )
-        : Effect.void,
-    ),
-    Effect.provide(
-      Layer.mergeAll(
-        DatabaseMaintenance.layer,
-        ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config))),
+    const run = Effect.raceFirst(
+      DatabaseMaintenance.withReclaimOnExit(
+        config,
+        reclaimOnStart.pipe(
+          Effect.andThen(runServer),
+          Effect.provideService(ServerConfig.ServerConfig, config),
+        ),
       ),
-    ),
-    Effect.catchCause((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
-  );
-  const run = Effect.raceFirst(
-    DatabaseMaintenance.withReclaimOnExit(
-      config,
-      reclaimOnStart.pipe(
-        Effect.andThen(runServer),
-        Effect.provideService(ServerConfig.ServerConfig, config),
-      ),
-    ),
-    awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
-  );
-  if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
-  return yield* stopOnLauncherLoss(run).pipe(
-    Effect.catchTags({
-      MigrationError: (cause) =>
-        Effect.fail(cause.kind === "BadState" ? new IncompatibleDatabaseError({ cause }) : cause),
-    }),
-  );
-});
+      awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
+    );
+    if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
+    return yield* stopOnLauncherLoss(run).pipe(
+      Effect.catchTags({
+        MigrationError: (cause) =>
+          Effect.fail(cause.kind === "BadState" ? new IncompatibleDatabaseError({ cause }) : cause),
+      }),
+    );
+  },
+  Effect.provideService(References.LogToStderr, false),
+);
 
 export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {
   if (Option.isSome(flags.cwd)) {

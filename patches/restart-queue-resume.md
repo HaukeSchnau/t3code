@@ -48,6 +48,11 @@ a returned run as for any other:
   expires, or for a turn that reads the whole context anyway.
 - Snooze doesn't hold a run that was already on its way.
 
+A `/compact` a restart cut while it ran is sent again as its own continuation (upstream #67005) and
+releases the queue as it starts, like any restart continuation. Upstream keeps the queue held until the
+compaction completes, and holds it for a person when the compaction fails inside a completed turn.
+Here the queue goes on then, as it does without a restart.
+
 Recovery decides only what ends with the process or the thread:
 
 - A usage limit's resume is cancelled, because its worker sends it again.

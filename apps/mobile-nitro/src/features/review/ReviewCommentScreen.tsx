@@ -23,7 +23,7 @@ import { ListMessage } from "../forge/ForgeUI.tsx";
 import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
 import { DictationInput } from "../voice/DictationInput.tsx";
 import { PrimaryButton } from "../pull-requests/PullRequestUI.tsx";
-import { createNativeReviewDiffTheme } from "./nativeReviewDiffAdapter.ts";
+import { useNativeReviewDiffTheme } from "./useDiffColors.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
   reviewCommentSelectionAtom,
@@ -60,12 +60,11 @@ export function ReviewCommentScreen() {
 function ReviewCommentForm(props: { readonly target: ThreadReviewCommentTarget }) {
   const m = useMessages();
   const theme = useTheme();
-  const dark = theme.appearance === "dark";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const { target } = props;
   const [comment, setComment] = useState("");
-  const diffTheme = createNativeReviewDiffTheme(theme, dark);
+  const diffTheme = useNativeReviewDiffTheme();
   const lines = getSelectedReviewCommentLines(target);
   const first = lines[0] === undefined ? null : getReviewUnifiedLineNumber(lines[0]);
   const last = lines.at(-1) === undefined ? null : getReviewUnifiedLineNumber(lines.at(-1)!);

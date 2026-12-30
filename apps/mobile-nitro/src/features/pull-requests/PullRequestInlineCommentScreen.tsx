@@ -78,7 +78,7 @@ export function PullRequestInlineCommentScreen() {
     const written = await store.flush();
     pending.current = false;
     setBusy(false);
-    if (written) navigation.goBack();
+    if (written && navigation.isFocused()) navigation.goBack();
   };
   const title = saved ? m(msg("Edit review comment")) : m(msg("Review comment"));
   const dictation = useDictationField({

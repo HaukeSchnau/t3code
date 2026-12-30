@@ -9,6 +9,7 @@ import {
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
 } from "@t3tools/contracts/worktreeMcp";
+import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { type WorldKeepHomeFileInput } from "@t3tools/contracts/world";
 import * as Cause from "effect/Cause";
@@ -274,6 +275,22 @@ const make = Effect.gen(function* () {
           checkoutPath === null ? "" : " and its worktree"
         } first.`,
       );
+    }
+
+    // Task folders can flatten temporary names or let the project's layout choose the checkout.
+    if (
+      taskPlan === null ||
+      (!taskPlan.laysOutFolder && !isTemporaryWorktreeBranch(input.branch))
+    ) {
+      const conflict = localBranchNames.find(
+        (name) => name.startsWith(`${input.branch}/`) || input.branch.startsWith(`${name}/`),
+      );
+      if (conflict !== undefined) {
+        return yield* failure(
+          "invalid_request",
+          `Branch '${input.branch}' conflicts with existing branch '${conflict}'. Choose a different branch name.`,
+        );
+      }
     }
 
     let baseRef = input.baseRef;

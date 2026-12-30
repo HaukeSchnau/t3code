@@ -26,6 +26,11 @@ repeated failures, and tells the agent thread that created a task when its runs 
   rewrites the run's record to failed only while that run is the latest. A task deleted and
   recreated under the same id ignores the old task's preparations. Preparation that resumes after
   a server restart has no `Deferred`, so its outcome is not recorded.
+- Upstream prepares a used one-time task's workspace again when Git calls the failure temporary
+  (#68037). The run's outcome watch and the fork's `recordPreparation` record the same failure in
+  either order, so `preparation` carries whether it is `retryable`, and whichever writes first sets
+  the retry through `preparationRetryAt`. The failure still counts once and still tells the creator,
+  with the time of the next try. The retries themselves have no `Deferred`, so they are not counted.
 - `scheduled_tasks.consecutive_failures` (fork migration 99) counts failed runs. A launch or send
   failure, or a failed preparation, adds one; a bound run's send or a launched run's finished
   preparation resets it. At `SCHEDULED_TASK_MAX_CONSECUTIVE_FAILURES` (3) the task pauses with its

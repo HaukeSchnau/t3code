@@ -29,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
@@ -48,6 +49,11 @@ import {
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 
+const diskFull: ThreadLaunchService.WorkspacePreparationFailure = {
+  message: "Workspace preparation failed: disk full",
+  retryable: false,
+};
+
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
 type LaunchOutcome = "setup-fails" | "setup-succeeds" | "setup-pending" | "launch-fails";
@@ -59,7 +65,9 @@ const failureTrackingLayer = (input: {
   readonly outcome: Ref.Ref<LaunchOutcome>;
   readonly notices: Queue.Queue<OrchestrationV2ServerCommand>;
   readonly deletedThreads?: ReadonlyArray<string>;
-  readonly pendingPreparations?: Queue.Queue<Deferred.Deferred<void, string>>;
+  readonly pendingPreparations?: Queue.Queue<
+    Deferred.Deferred<void, ThreadLaunchService.WorkspacePreparationFailure>
+  >;
 }) =>
   Layer.unwrap(
     Effect.map(SqlClient.SqlClient, (sql) =>
@@ -77,7 +85,7 @@ const failureTrackingLayer = (input: {
                 }
               } else if (launch.preparation !== undefined) {
                 yield* outcome === "setup-fails"
-                  ? Deferred.fail(launch.preparation, "Workspace preparation failed: disk full")
+                  ? Deferred.fail(launch.preparation, diskFull)
                   : Deferred.succeed(launch.preparation, undefined);
               }
               return makeStubLaunchResult(ThreadId.make("thread-run"), launch);
@@ -161,7 +169,7 @@ it.effect("counts runs whose workspace preparation fails and pauses the task aft
         expect(notice.dispatchMode).toEqual({ type: "queue_after_active" });
         expect(notice.notification?.source).toEqual({ kind: "system" });
         expect(notice.text).toContain(task.id);
-        expect(notice.text).toContain("Workspace preparation failed: disk full");
+        expect(notice.text).toContain(diskFull.message);
         expect(notice.text).toContain(`Failed runs in a row: ${failures}.`);
       }
       const paused = yield* runAndSettle({ consecutiveFailures: 3, enabled: false });
@@ -191,7 +199,10 @@ it.effect("counts a failed preparation that ends after the next run started", ()
   Effect.gen(function* () {
     const outcome = yield* Ref.make<LaunchOutcome>("setup-pending");
     const notices = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
-    const pendingPreparations = yield* Queue.unbounded<Deferred.Deferred<void, string>>();
+    const pendingPreparations =
+      yield* Queue.unbounded<
+        Deferred.Deferred<void, ThreadLaunchService.WorkspacePreparationFailure>
+      >();
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const input = { ...(yield* failingTaskInput(null)), commandId: CommandId.make("overlap") };
@@ -207,14 +218,14 @@ it.effect("counts a failed preparation that ends after the next run started", ()
       const first = yield* launchRun;
       const second = yield* launchRun;
 
-      yield* Deferred.fail(first, "Workspace preparation failed: disk full");
+      yield* Deferred.fail(first, diskFull);
       // The second run's record stays as it is, but the first run's failure counts.
       yield* settled({ lastRunStatus: "succeeded", consecutiveFailures: 1 });
       const notice = yield* Queue.take(notices);
       assert(notice.type === "message.dispatch");
       expect(notice.text).toContain("Failed runs in a row: 1.");
 
-      yield* Deferred.fail(second, "Workspace preparation failed: disk full");
+      yield* Deferred.fail(second, diskFull);
       yield* settled({ lastRunStatus: "failed", consecutiveFailures: 2 });
       yield* Queue.take(notices);
 
@@ -227,8 +238,8 @@ it.effect("counts a failed preparation that ends after the next run started", ()
       });
       expect(recreated.id).toBe(task.id);
       const fresh = yield* launchRun;
-      yield* Deferred.fail(stale, "Workspace preparation failed: disk full");
-      yield* Deferred.fail(fresh, "Workspace preparation failed: disk full");
+      yield* Deferred.fail(stale, diskFull);
+      yield* Deferred.fail(fresh, diskFull);
       yield* settled({ lastRunStatus: "failed", consecutiveFailures: 1 });
       const freshNotice = yield* Queue.take(notices);
       assert(freshNotice.type === "message.dispatch");
@@ -242,7 +253,10 @@ it.effect("resets the count when a successful preparation ends after the next ru
   Effect.gen(function* () {
     const outcome = yield* Ref.make<LaunchOutcome>("setup-pending");
     const notices = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
-    const pendingPreparations = yield* Queue.unbounded<Deferred.Deferred<void, string>>();
+    const pendingPreparations =
+      yield* Queue.unbounded<
+        Deferred.Deferred<void, ThreadLaunchService.WorkspacePreparationFailure>
+      >();
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert(yield* failingTaskInput(null), {
@@ -254,7 +268,7 @@ it.effect("resets the count when a successful preparation ends after the next ru
         yield* service.runNow({ id: task.id });
         return yield* Queue.take(pendingPreparations);
       });
-      yield* Deferred.fail(yield* launchRun, "Workspace preparation failed: disk full");
+      yield* Deferred.fail(yield* launchRun, diskFull);
       yield* settled({ lastRunStatus: "failed", consecutiveFailures: 1 });
       yield* Queue.take(notices);
 
@@ -262,7 +276,7 @@ it.effect("resets the count when a successful preparation ends after the next ru
       const second = yield* launchRun;
       yield* Deferred.succeed(first, undefined);
       yield* settled({ lastRunStatus: "succeeded", consecutiveFailures: 0 });
-      yield* Deferred.fail(second, "Workspace preparation failed: disk full");
+      yield* Deferred.fail(second, diskFull);
       yield* settled({ lastRunStatus: "failed", consecutiveFailures: 1 });
     }).pipe(Effect.provide(failureTrackingLayer({ outcome, notices, pendingPreparations })));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
