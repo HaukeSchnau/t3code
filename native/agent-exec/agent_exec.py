@@ -546,7 +546,14 @@ def hosts_file(host_hosts=Path("/etc/hosts")):
     return "\n".join(kept) + "\n"
 
 
-def launch(record, cwd, command, *, project=None, antigravity=None, agy_helper=False, agy_resume=None):
+# The host's launcher that lets a command signal only what it starts, its switch to turn that off
+# (schnau/fleet, services/t3/own-processes), and the only copy an environment sees.
+OWN_PROCESSES = Path("/run/current-system/sw/bin/own-processes")
+OWN_PROCESSES_OFF = Path("/run/own-processes.off")
+
+
+def launch(record, cwd, command, *, project=None, antigravity=None, agy_helper=False, agy_resume=None,
+           own_processes=False):
     runtime = sys.modules[__name__]
     project_files.ensure(runtime, record)
     project_files.isolate_devenv_cwd(runtime, record, cwd)
@@ -1030,6 +1037,9 @@ def launch(record, cwd, command, *, project=None, antigravity=None, agy_helper=F
             else arg
             for arg in command
         ]
+        # An environment without a workspace has a PID namespace of its own.
+        if own_processes and OWN_PROCESSES.exists() and not OWN_PROCESSES_OFF.exists():
+            command = [str(OWN_PROCESSES), *command]
         if not project:
             command = [LAUNCHER, "activate", "--", *command]
         if world:
@@ -1377,6 +1387,8 @@ def main():
     if len(sys.argv) > 2 and sys.argv[1] == "request":
         return request(sys.argv[2], sys.argv[3:])
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--own-processes", action="store_true",
+                        help="exec: let the command signal only what it starts, where the host has own-processes")
     sub = parser.add_subparsers(dest="operation", required=True)
     world = sub.add_parser("world", help="Create a thread world served by the worldfs daemon")
     world.add_argument("root")
@@ -1587,7 +1599,8 @@ def main():
             if args.antigravity_project and args.antigravity_project != identity(record["root"]):
                 raise ValueError("Antigravity project changed before launch")
             return launch(record, args.cwd, command, antigravity=antigravity,
-                          agy_helper=args.antigravity_helper, agy_resume=args.antigravity_resume)
+                          agy_helper=args.antigravity_helper, agy_resume=args.antigravity_resume,
+                          own_processes=args.own_processes)
         elif args.operation == "exec" and not record:
             raise ValueError("No separate environment registered here")
         else:

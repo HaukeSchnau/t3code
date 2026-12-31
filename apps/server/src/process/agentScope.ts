@@ -447,6 +447,30 @@ export const make = Effect.gen(function* () {
     ? "/bin/sh"
     : anchor((yield* resolve("sh", hostEnvironment)) ?? "/bin/sh");
 
+  const ownProcesses = hostEnvironment.T3CODE_OWN_PROCESSES;
+  /**
+   * Lets an agent signal only what its session started, through the launcher the host names in
+   * T3CODE_OWN_PROCESSES (patches/own-processes.md). A project environment hides that launcher,
+   * so agent-exec confines the command itself.
+   */
+  const confine = Effect.fn("agentScope.confine")(function* (
+    command: string,
+    args: ReadonlyArray<string>,
+  ) {
+    if (!ownProcesses) return { command, args };
+    if (command === hostEnvironment.T3CODE_EXECUTION_LAUNCHER) {
+      return { command, args: ["--own-processes", ...args] };
+    }
+    // A host that goes back to an older system loses the launcher while this server still runs.
+    if ((yield* resolve(ownProcesses, hostEnvironment)) === null) {
+      yield* Effect.logWarning("An agent can signal other sessions' processes: no launcher", {
+        launcher: ownProcesses,
+      });
+      return { command, args };
+    }
+    return { command: ownProcesses, args: [command, ...args] };
+  });
+
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: "5 seconds" }).pipe(Effect.option);
 
@@ -1124,8 +1148,13 @@ export const make = Effect.gen(function* () {
     }) {
       const resolved = yield* resolve(command, env ?? hostEnvironment);
       if (resolved === null) return { command, args };
+      // A shared process that survives restarts is a provider's service, not a terminal.
+      const launched =
+        survivesRestart === true && shared !== true
+          ? { command: anchor(resolved), args }
+          : yield* confine(anchor(resolved), args);
       const scope = yield* systemd;
-      if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      if (scope === undefined) return agentScopeCommand({ ...launched, shell });
       yield* scope.applyMemoryLimits;
       const unit = unitName(slice === undefined ? name : `${owner}-${name}`, "scope");
       if (survivesRestart !== true) launchedUnits.add(unit);
@@ -1156,8 +1185,11 @@ export const make = Effect.gen(function* () {
       return {
         ...agentScopeCommand({
           ...(owned && scope.supportsOomPolicy
-            ? { command: shell, args: ["-c", HOLD_SCRIPT, "t3-agent", anchor(resolved), ...args] }
-            : { command: anchor(resolved), args }),
+            ? {
+                command: shell,
+                args: ["-c", HOLD_SCRIPT, "t3-agent", launched.command, ...launched.args],
+              }
+            : launched),
           scope: systemdScope,
           shell,
         }),
