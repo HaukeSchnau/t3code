@@ -26,6 +26,9 @@ a failed open, on `device_close`, at the lease's maximum age, and when a renewal
 gone but the record names another. A failed open whose lease could not be returned says so. A host
 that stops waits for a cleanup under way, since it releases only the leases it still lists.
 
+A renewal's 404 counts only when it stays one for 40 seconds: a gateway that just restarted knows no
+lease until its workers reported in.
+
 `DeviceService.open` returns the device too when it fails after the grant, such as when the catalog
 can't be read again after a long boot. Without a session no `device_close` would find that lease, and
 T3 would renew it up to its maximum age.

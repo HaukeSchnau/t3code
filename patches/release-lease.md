@@ -35,7 +35,9 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
     the check that follows sees its restart.
   - Placement reports the host as updating, so no placed thread starts here.
   - Claude's `PreToolUse` hook holds every tool call, a subagent's too, until the lease ends. The
-    restart ends a held call before it ran.
+    restart ends a held call before it ran. Claude Code records that as the user's rejection, with an
+    order to stop and wait, so what T3 sends after the restart says that nobody
+    rejected that call (`CUT_CALL_NOTE`).
   - A grant waits for turn-start claims in flight, so a worker that read the lease before the grant
     can't start a turn after the check.
   - A grant holds the lease from its first moment and then waits only for the claims and commands
