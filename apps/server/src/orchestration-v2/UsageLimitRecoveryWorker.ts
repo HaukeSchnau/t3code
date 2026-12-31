@@ -7,11 +7,12 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { UsageLimitHubRoom } from "../usage/UsageLimitSources.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand, limitRecoveryEarlyResume } from "./usageLimitRecovery.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -34,6 +35,9 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  const hubRoom = yield* UsageLimitHubRoom;
+  // A fresh hub reading can show room before an armed thread's reset.
+  yield* forkParked(Stream.runForEach(hubRoom.changes, () => due.invalidate));
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -53,7 +57,30 @@ const makeSweep = Effect.gen(function* () {
         nowMs,
         preferences.snoozeLimitedThreads,
       );
-      if (command === null) continue;
+      if (command === null) {
+        const early = limitRecoveryEarlyResume(thread, nowMs);
+        const failedAtMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+        // A reading from before the failure may predate the exhaustion, so it proves nothing.
+        // Its own events or the next reading re-check it, so a declined wake does not spin.
+        if (
+          early !== null &&
+          (yield* hubRoom.hasRoom(
+            thread.providerInstanceId,
+            thread.modelSelection.model,
+            failedAtMs,
+          ))
+        ) {
+          yield* threads.dispatch(early).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
+                threadId: thread.id,
+                cause,
+              }),
+            ),
+          );
+        }
+        continue;
+      }
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
