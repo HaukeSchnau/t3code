@@ -1211,6 +1211,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* The same crash hits any size container in a hidden pane (SurfaceHost.tsx), so all of them opt out. */
+[class*="@container"],
+[class*="[container"] {
+  @apply container-unskipped;
+}
+
 /* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
    opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
    as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
