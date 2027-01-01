@@ -16,7 +16,14 @@
     # agent-exec runs devenv in isolated workspaces, where infra's Projects
     # devenv manager drives the same `.devenv` state through 2.3.1's private
     # daemon protocol. Keep this on infra's `devenv` revision.
-    devenv.url = "github:cachix/devenv/2418e1b43797c44de5166176622c8d8fa0149871";
+    devenv = {
+      url = "github:cachix/devenv/2418e1b43797c44de5166176622c8d8fa0149871";
+      # Carries our patch for devenv's process manager. The folder is schnau/fleet's
+      # packages/devenv-nixpkgs, with the same patch file, so both share one build.
+      # Drop it once devenv takes a manager it may not signal as running.
+      inputs.nixpkgs.follows = "devenv-nixpkgs";
+    };
+    devenv-nixpkgs.url = "path:./nix/devenv-nixpkgs";
   };
 
   outputs =
@@ -27,6 +34,7 @@
       nixpkgs-node,
       projects-sdk,
       devenv,
+      ...
     }:
     let
       inherit (nixpkgs) lib;
