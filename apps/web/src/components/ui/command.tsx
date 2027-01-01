@@ -53,7 +53,7 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
     <CommandDialogPrimitive.Backdrop
       className={cn(
         DIALOG_BACKDROP_CLASS,
-        "z-[80] data-ending-style:pointer-events-none",
+        "z-(--z-modal) data-ending-style:pointer-events-none",
         className,
       )}
       data-slot="command-dialog-backdrop"
@@ -65,9 +65,9 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
 const COMMAND_POPUP_CLASS =
   "pointer-events-auto max-h-[min(36rem,calc(100dvh-8rem))] text-foreground";
 
-// Keep palette actions above the toast stack (z-70).
+// The palette and confirm/alert dialogs share --z-modal; a question opened over it stacks above by open order.
 const COMMAND_VIEWPORT_CLASS =
-  "pointer-events-none fixed inset-0 z-[80] flex flex-col items-center px-4 [-webkit-app-region:no-drag] pt-[max(--spacing(4),4vh,calc(var(--command-titlebar-height)+--spacing(2)))] pb-[max(--spacing(4),4vh)]";
+  "pointer-events-none fixed inset-0 z-(--z-modal) flex flex-col items-center px-4 [-webkit-app-region:no-drag] pt-[max(--spacing(4),4vh,calc(var(--command-titlebar-height)+--spacing(2)))] pb-[max(--spacing(4),4vh)]";
 
 // Short desktop windows would put the search field under the native window controls.
 function useCommandViewportStyle() {

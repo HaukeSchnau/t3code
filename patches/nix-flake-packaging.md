@@ -11,6 +11,8 @@ The flake exposes:
   also contains `bin/agent-exec`, and the web action sets `T3CODE_EXECUTION_LAUNCHER` to it.
 - `packages.agent-exec` (Linux): the agent-exec launcher from `native/agent-exec`. It pins devenv
   2.3.1 through the `devenv` input, on the same revision as infra's Projects devenv manager.
+  devenv builds from `nix/devenv-nixpkgs`, which patches its process manager: it took a manager it may
+  not signal for dead and broke the running instance (`patches/own-processes.md`).
 - `project.nix`: shared typed requirements, parameters and release policy.
 - `devenv.nix`: native dependency setup, web/server development and Metro, using the same pinned toolchain.
   Managed previews supply endpoint and per-instance state bindings. Standalone `devenv up` uses `.devenv`
@@ -34,6 +36,8 @@ production dependencies as independent derivations:
 2. Install and build only the `t3...` workspace dependency closure for `apps/server/dist/bin.mjs`.
 3. Use `pnpm deploy --prod --filter t3` to create an isolated production dependency tree.
 4. Rebuild only `node-pty` from source, then remove packaged prebuild directories for other platforms.
+   Both steps run in the build folder, and the result moves to `$out`: pnpm stages a deploy in a folder beside its
+   target, and macOS's build sandbox allows no folder beside `$out`.
 5. Assemble the three immutable outputs in a tiny wrapper derivation and add Node plus common runtime tools
    to `PATH`.
 

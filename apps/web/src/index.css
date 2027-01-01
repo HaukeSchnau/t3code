@@ -154,6 +154,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      composer suggestion menu. */
     --z-sheet: 46;
     --z-navigation-sheet: 49;
+    /* The command palette and confirm/alert dialogs share this layer and stack by open
+     order (newest on top), so a question raised over the palette is on top. Ordinary
+     dialogs (z-50), media (z-60) and toasts (z-70) stay below; menus and popovers (z-130)
+     stay above. One place for the two surfaces that must out-stack each other. */
+    --z-modal: 80;
     --desktop-window-right-resize-inset: 0px;
     /* The window chrome row holds the sidebar toggle, the macOS traffic lights
      and the native caption buttons. Headers inside the inset content pane
