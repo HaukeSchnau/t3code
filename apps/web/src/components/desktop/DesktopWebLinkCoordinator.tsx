@@ -149,7 +149,7 @@ export function DesktopWebLinkCoordinator() {
     toastManager.add({
       type: "success",
       title: gt`Backend added`,
-      description: gt`The environment is saved and will reconnect on app startup.`,
+      description: gt`The environment is saved and reconnects on app startup if it is switched on.`,
     });
   };
 

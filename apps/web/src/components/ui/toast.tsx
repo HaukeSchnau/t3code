@@ -686,7 +686,7 @@ function Toasts({ position }: { position: ToastPosition }) {
       <Toast.Viewport
         aria-label={gt({ context: "screen reader name of the toast area" })`Notifications`}
         className={cn(
-          // Above dialogs, sheets and the palette (z-50, media z-60), so an error raised from a dialog can be read and dismissed; under menus and popovers (z-130).
+          // Above dialogs, sheets and media (z-50, z-60), so an error raised from a dialog can be read and dismissed; below the command palette and confirm dialogs (z-80); under menus and popovers (z-130).
           "fixed z-[70] mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 [--toast-inset:--spacing(4)]",
           // From md up the stack's right edge sits under the pane header's last control.
           "md:[--toast-inset:calc(var(--workspace-pane-inset)+var(--workspace-gutter-end))]",
