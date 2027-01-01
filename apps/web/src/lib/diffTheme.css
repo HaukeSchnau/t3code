@@ -113,3 +113,17 @@
     color-mix(in srgb, var(--code-background) 77%, var(--diff-deletion))
   );
 }
+
+/* `container-unskipped` from index.css, which does not reach shadow roots. The split diff and the header
+   are containers in styledDiffCodeView.css, the rest in Pierre's own styles. */
+[data-diff-type="split"],
+[data-diffs-header],
+[data-container-size],
+[data-code],
+[data-search-panel] {
+  scroll-marker-group: after;
+
+  &::scroll-marker-group {
+    display: none;
+  }
+}

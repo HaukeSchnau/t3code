@@ -230,8 +230,8 @@ function WordTextLayer(props: {
   }, [engine, index, page]);
   return (
     <div
-      className="absolute inset-0 select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
-      style={{ containerType: "inline-size", fontFamily: layerFont, fontSize: 0, lineHeight }}
+      className="@container absolute inset-0 select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
+      style={{ fontFamily: layerFont, fontSize: 0, lineHeight }}
     >
       {spans.map((span, index) => {
         const text = (

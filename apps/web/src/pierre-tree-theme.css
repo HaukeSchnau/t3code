@@ -141,3 +141,12 @@ svg[data-icon-name="t3-tree-icon-loading"] {
     transform: rotate(360deg);
   }
 }
+
+/* `container-unskipped` from index.css, which does not reach shadow roots. */
+[data-truncate-marker-cell] {
+  scroll-marker-group: after;
+
+  &::scroll-marker-group {
+    display: none;
+  }
+}
