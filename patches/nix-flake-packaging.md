@@ -11,6 +11,8 @@ The flake exposes:
   also contains `bin/agent-exec`, and the web action sets `T3CODE_EXECUTION_LAUNCHER` to it.
 - `packages.agent-exec` (Linux): the agent-exec launcher from `native/agent-exec`. It pins devenv
   2.3.1 through the `devenv` input, on the same revision as infra's Projects devenv manager.
+  devenv builds from `nix/devenv-nixpkgs`, which patches its process manager: it took a manager it may
+  not signal for dead and broke the running instance (`patches/own-processes.md`).
 - `project.nix`: shared typed requirements, parameters and release policy.
 - `devenv.nix`: native dependency setup, web/server development and Metro, using the same pinned toolchain.
   Managed previews supply endpoint and per-instance state bindings. Standalone `devenv up` uses `.devenv`

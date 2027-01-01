@@ -1,0 +1,14 @@
+kill(pid, 0) answers EPERM for a process that runs but that the caller may not signal, such as one of
+another agent session (services/t3/own-processes). devenv took that for a dead manager and removed its
+PID file, so `devenv processes start`, `devenv up` and `devenv tasks run` broke the running instance.
+--- a/src/pid.rs
++++ b/src/pid.rs
+@@ -49,7 +49,7 @@
+     let pid = Pid::from_raw(pid_num);
+ 
+     match signal::kill(pid, None) {
+-        Ok(_) => Ok(PidStatus::Running(pid)),
++        Ok(_) | Err(nix::errno::Errno::EPERM) => Ok(PidStatus::Running(pid)),
+         Err(nix::errno::Errno::ESRCH) => {
+             warn!("Stale PID {} in {}, removing", pid, pid_file.display());
+             let _ = fs::remove_file(pid_file).await;
