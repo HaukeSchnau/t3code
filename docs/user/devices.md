@@ -89,6 +89,8 @@ A leased device belongs to the thread that opened it. Another thread that opens 
 
 If the pool's workers sleep when idle, give the host a `wakeCommand` in `settings.json` (there's no field for it in Settings). T3 runs it before every lease request with the platform, `ios` or `android`, as its last argument, so it can wake just the workers that platform needs. The command should exit once they're serving. If it fails or runs longer than 3 minutes, opening the device fails. While a worker sleeps, its devices aren't in the list, because the pool lists only connected workers.
 
+Each simulator and emulator in the list runs the newest OS version the pool has for it. Every other version the pool has gets one entry of its own, on the first phone model that has it, such as `simlock:android-28:Pixel 2` for Android 9 (API level 28). With a `wakeCommand`, these entries stay listed while their worker sleeps, until the gateway forgets the worker (after a day, or when it restarts).
+
 ### Enrolled phones and tablets
 
 The enrolled phones and tablets that are ready on a connected, undrained worker appear in the list next to its simulators and emulators, marked **Physical**, one entry per model and OS version. Worker setup is covered in Simlock's [Use a real phone](https://incubator.callstack.com/simlock/docs/using-devices/agent-device#use-a-real-phone).
