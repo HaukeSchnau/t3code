@@ -49,7 +49,7 @@ const CATALOG = {
   platforms: [
     {
       platform: "ios",
-      modelRuntimes: { "iPhone 17 Pro": ["27.0"], "Apple TV 4K": ["27.0"], "iPhone 12": [] },
+      modelRuntimes: { "iPhone 17 Pro": ["27.0", "9.3"], "Apple TV 4K": ["27.0"], "iPhone 12": [] },
       modelClasses: { "iPhone 17 Pro": "phone", "Apple TV 4K": "tv", "iPhone 12": "phone" },
     },
     {
@@ -555,6 +555,70 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.effect("offers each other version once, also of a worker it can wake, and leases it", () =>
+    Effect.gen(function* () {
+      const android = (modelRuntimes: Record<string, ReadonlyArray<string>>) => [
+        { platform: "android", modelRuntimes, modelClasses: { "Pixel C": "tablet" } },
+      ];
+      const pool = yield* fakePool({
+        failOpen: {
+          success: false,
+          error: {
+            code: "INVALID_ARGS",
+            message: "refused by simlock: No worker in the fleet can currently serve this request",
+          },
+        },
+        status: {
+          workers: [
+            { ...POOL_WORKERS[0], drained: true, catalog: android({ "Pixel 9": ["36"] }) },
+            {
+              ...POOL_WORKERS[1],
+              connection: "disconnected",
+              // Without the pool's newest version, and not in order, as iOS runtimes can be.
+              catalog: android({ "Pixel C": ["28"], "Pixel 2": ["31", "28"], "Pixel 3": ["28"] }),
+            },
+            // Waking helps neither: one speaks another protocol, one was drained before it left.
+            {
+              id: "w-old",
+              connection: "incompatible",
+              drained: false,
+              catalog: android({ P: ["26"] }),
+            },
+            {
+              id: "w-gone",
+              connection: "disconnected",
+              drained: true,
+              catalog: android({ P: ["27"] }),
+            },
+          ],
+        },
+      });
+      const list = (overrides: Partial<SimlockDeviceHostConfig>) =>
+        Effect.gen(function* () {
+          const host = yield* makeHost(pool, config(overrides), yield* Scope.make());
+          const { devices } = yield* host.ensureReady(() => Effect.void);
+          return { devices, listed: (yield* devices.list).devices };
+        });
+      const newest = ["simlock:ios:iPhone 17 Pro", "simlock:android:Pixel 9"];
+      expect((yield* list({})).listed.map((device) => device.id)).toEqual(newest);
+      const { devices, listed } = yield* list({ wakeCommand: ["true"] });
+      expect(listed.map((device) => device.id)).toEqual([
+        ...newest,
+        "simlock:android-31:Pixel 2",
+        "simlock:android-28:Pixel 2",
+      ]);
+
+      const older = listed.find((device) => device.version === "Android 28")!;
+      expect(older.physical).toBe(false);
+      const failure = yield* devices.boot(older, opener).pipe(Effect.flip);
+      const open = pool.ran("open")[0]!.args;
+      expect(open.slice(3, 7)).toEqual(["--device", "Pixel 2", "--os", "28"]);
+      expect(open).not.toContain("--physical");
+      // Only the worker that has the version is named, not the drained one without it.
+      expect(failure.message).toContain("Simlock says: linux is disconnected. Try");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
   it.effect("caps leases at the limit", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool();
@@ -920,7 +984,7 @@ describe("Simlock device host", () => {
         { workerId: "w-lab", reason: "no-free-physical" },
       ],
     });
-    const target = { ...pixel, osVersion: undefined };
+    const target = { ...pixel, osVersion: undefined, physical: false };
     const why = [
       "mac has every device slot in use",
       "linux is short on memory",
@@ -971,6 +1035,16 @@ describe("Simlock device host", () => {
     });
     expect(
       SimlockDeviceHost.queueSighting(one, { ...target, model: "Pixel 8" }, 1),
+    ).toBeUndefined();
+    // An older emulator, the newest one and an enrolled phone of one model are three devices.
+    const older = { ...target, osVersion: "28" };
+    const waitsForOlder = {
+      waiting: [{ ...queued(1_000, 1), spec: { ...pixel, osVersion: "28" } }],
+    };
+    expect(SimlockDeviceHost.queueSighting(waitsForOlder, older, 1)).toMatchObject({ position: 1 });
+    expect(SimlockDeviceHost.queueSighting(waitsForOlder, target, 1)).toBeUndefined();
+    expect(
+      SimlockDeviceHost.queueSighting(waitsForOlder, { ...older, physical: true }, 1),
     ).toBeUndefined();
   });
 

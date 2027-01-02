@@ -71,7 +71,8 @@ const Catalog = Schema.Struct({
   ),
 });
 const decodeCatalog = Schema.decodeUnknownEffect(Catalog);
-// `/v1/catalog` lists only models a worker can create; enrolled phones are in `/v1/status`.
+// `/v1/catalog` lists only what connected workers can create; enrolled phones and what a sleeping
+// worker can create are in `/v1/status`.
 const Status = Schema.Struct({
   devices: Schema.optional(
     Schema.Array(
@@ -100,6 +101,10 @@ const Status = Schema.Struct({
             Schema.Struct({
               platform: Schema.String,
               models: Schema.optional(Schema.Array(Schema.String)),
+              modelRuntimes: Schema.optional(
+                Schema.Record(Schema.String, Schema.Array(Schema.String)),
+              ),
+              modelClasses: Schema.optional(Schema.Record(Schema.String, Schema.String)),
             }),
           ),
         ),
@@ -210,7 +215,9 @@ const workerLabel = (status: PoolStatus, id: string) =>
 interface OpenSpec {
   readonly platform: DevicePlatform;
   readonly model: string;
+  /** Unset for a simulator or emulator with the newest version the pool has. */
   readonly osVersion: string | undefined;
+  readonly physical: boolean;
 }
 
 /**
@@ -250,7 +257,7 @@ export const queueSighting = (
       spec.platform === target.platform &&
       spec.model === target.model &&
       spec.osVersion === target.osVersion &&
-      (spec.physical === true) === (target.osVersion !== undefined),
+      (spec.physical === true) === target.physical,
   );
   const mine = opens === 1 && requests.length === 1 ? requests[0] : undefined;
   if (mine && mine.stage !== "queued") return { stage: "started", requestId: mine.id };
@@ -284,7 +291,8 @@ const describeQueued = (
 
 /** Whether a worker can serve a device: has the enrolled phone, or can create the model. */
 const servesDevice = (status: PoolStatus, target: OpenSpec) => {
-  if (target.osVersion !== undefined) {
+  const { osVersion } = target;
+  if (target.physical) {
     const holders = new Set(
       (status.devices ?? [])
         .filter(
@@ -304,7 +312,10 @@ const servesDevice = (status: PoolStatus, target: OpenSpec) => {
     worker.catalog?.some(
       (entry) =>
         entry.platform === target.platform &&
-        (entry.models === undefined || entry.models.includes(target.model)),
+        (entry.models === undefined || entry.models.includes(target.model)) &&
+        (osVersion === undefined ||
+          entry.modelRuntimes === undefined ||
+          entry.modelRuntimes[target.model]?.includes(osVersion) === true),
     ) ?? false;
 };
 
@@ -334,19 +345,25 @@ interface Lease {
   readonly token: string;
 }
 
-// An enrolled phone's id carries its OS version: two phones of one model can run different ones.
-const catalogId = (platform: DevicePlatform, model: string, osVersion?: string) =>
-  `simlock:${platform}${osVersion === undefined ? "" : `@${encodeURIComponent(osVersion)}`}:${model}`;
-const parseCatalogId = (id: string) => {
-  const match = /^simlock:(ios|android)(?:@([^:]*))?:(.+)$/.exec(id);
+// `simlock:android:Pixel 9` is the newest version, `simlock:android-28:Pixel 9` another one, and
+// `simlock:android@16:Pixel 9` an enrolled phone: two phones of one model can run different ones.
+const catalogId = (platform: DevicePlatform, model: string, version = "") =>
+  `simlock:${platform}${version}:${model}`;
+const chosenVersion = (osVersion: string) => `-${encodeURIComponent(osVersion)}`;
+const phoneVersion = (osVersion: string) => `@${encodeURIComponent(osVersion)}`;
+const parseCatalogId = (id: string): OpenSpec | null => {
+  const match = /^simlock:(ios|android)(?:([-@])([^:]*))?:(.+)$/.exec(id);
   return match
     ? {
         platform: match[1] as DevicePlatform,
-        model: match[3]!,
-        osVersion: match[2] === undefined ? undefined : decodeURIComponent(match[2]),
+        model: match[4]!,
+        osVersion: match[3] === undefined ? undefined : decodeURIComponent(match[3]),
+        physical: match[2] === "@",
       }
     : null;
 };
+// Simlock lists a model's versions sorted as text, with 26.10 before 26.2, but leases the newest.
+const newestFirst = (a: string, b: string) => b.localeCompare(a, "en", { numeric: true });
 const platformVersion = (platform: DevicePlatform, runtime: string | undefined) =>
   `${platform === "ios" ? "iOS" : "Android"}${runtime ? ` ${runtime}` : ""}`;
 
@@ -576,10 +593,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   });
 
   /** One entry per model and OS version of the enrolled phones and tablets a worker can lease now. */
-  const fetchPhones = Effect.fn("SimlockDeviceHost.fetchPhones")(function* (agentToken: string) {
-    const status = yield* request(agentToken, "GET", "/v1/status").pipe(
-      Effect.flatMap(decodeStatus),
-    );
+  const phonesIn = (status: PoolStatus) => {
     const usableWorkers = new Set(
       (status.workers ?? [])
         .filter((worker) => worker.connection === "connected" && !worker.drained)
@@ -593,7 +607,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         continue;
       if (!LEASABLE_PHONE_STATES.has(device.state)) continue;
       if (device.workerId !== undefined && !usableWorkers.has(device.workerId)) continue;
-      const id = catalogId(platform, model, osVersion);
+      const id = catalogId(platform, model, phoneVersion(osVersion));
       phones.set(id, {
         id,
         platform,
@@ -604,7 +618,41 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       });
     }
     return [...phones.values()];
-  });
+  };
+
+  /**
+   * The OS versions no device in `listed` runs. A pool offers a hundred models, so each version is
+   * listed once, on the first phone with it. A sleeping worker counts when something can wake it.
+   */
+  const otherVersionsIn = (status: PoolStatus, listed: ReadonlyArray<DeviceHost.HostDevice>) => {
+    const shown = new Set(listed.map((device) => device.version));
+    const others: Array<{ readonly osVersion: string; readonly device: DeviceHost.HostDevice }> =
+      [];
+    for (const { connection, drained, catalog: offers } of status.workers ?? []) {
+      const sleeps = connection === "disconnected" && !drained && config.wakeCommand !== undefined;
+      if (connection !== "connected" && !sleeps) continue;
+      for (const { platform, modelRuntimes, modelClasses } of offers ?? []) {
+        if (platform !== "ios" && platform !== "android") continue;
+        for (const [model, runtimes] of Object.entries(modelRuntimes ?? {})) {
+          if ((modelClasses?.[model] ?? "phone") !== "phone") continue;
+          for (const osVersion of runtimes) {
+            const version = platformVersion(platform, osVersion);
+            if (shown.has(version)) continue;
+            shown.add(version);
+            const id = catalogId(platform, model, chosenVersion(osVersion));
+            others.push({
+              osVersion,
+              device: { id, platform, name: model, version, booted: false, physical: false },
+            });
+          }
+        }
+      }
+    }
+    // Newest first: an open that names only a platform takes its first device.
+    return others
+      .toSorted((a, b) => newestFirst(a.osVersion, b.osVersion))
+      .map(({ device }) => device);
+  };
 
   const fetchCatalog = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -634,7 +682,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
             id: catalogId(platform, model),
             platform,
             name: model,
-            version: platformVersion(platform, runtimes.at(-1)),
+            version: platformVersion(platform, runtimes.toSorted(newestFirst)[0]),
             booted: false,
             physical: false,
           } satisfies DeviceHost.HostDevice,
@@ -642,16 +690,20 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       });
     });
     const virtual = byPlatform.flatMap((entry) => entry ?? []);
-    const phones = yield* fetchPhones(agentToken).pipe(
-      Effect.tapError((cause) => Effect.logWarning("Could not list Simlock phones", { cause })),
+    const extras = yield* request(agentToken, "GET", "/v1/status").pipe(
+      Effect.flatMap(decodeStatus),
+      Effect.map((status) => [...otherVersionsIn(status, virtual), ...phonesIn(status)]),
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not list Simlock phones and other OS versions", { cause }),
+      ),
       Effect.option,
     );
-    const devices = [...virtual, ...Option.getOrElse(phones, () => [])];
+    const devices = [...virtual, ...Option.getOrElse(extras, () => [])];
     // A platform with nothing to offer is usually its workers reconnecting; caching that would
-    // hide it for the TTL, so only a catalog with devices on every platform is kept. Phones are
-    // extra: a listing without them is returned but not kept either.
+    // hide it for the TTL, so only a catalog with devices on every platform is kept. Phones and other
+    // versions are extra: a listing without them is returned but not kept either.
     catalog =
-      Option.isSome(phones) &&
+      Option.isSome(extras) &&
       devices.length > 0 &&
       byPlatform.every((entry) => entry === null || entry.length > 0)
         ? { at: now, devices }
@@ -820,6 +872,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       platform: target.platform,
       model: target.model,
       osVersion: target.osVersion,
+      physical: target.physical,
     };
     let openedAt: number | undefined;
     let settledAt: number | undefined;
@@ -843,7 +896,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
                 (open) =>
                   open.platform === me.platform &&
                   open.model === me.model &&
-                  open.osVersion === me.osVersion,
+                  open.osVersion === me.osVersion &&
+                  open.physical === me.physical,
               ).length
             : 0;
         sighting = queueSighting(status.value, me, opens, sighting?.requestId) ?? sighting;
@@ -904,7 +958,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
             target.platform,
             "--device",
             target.model,
-            ...(target.osVersion === undefined ? [] : ["--physical", "--os", target.osVersion]),
+            ...(target.physical ? ["--physical"] : []),
+            ...(target.osVersion === undefined ? [] : ["--os", target.osVersion]),
           ],
           { cwd: openDirectory, timeout: OPEN_TIMEOUT },
         ),
